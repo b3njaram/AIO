@@ -16,5 +16,19 @@ class Tests(unittest.TestCase):
         for path in ('/dev/null','/dev/full','/nonexistent-jobbi-serial'):
             with self.subTest(path=path):
                 subprocess.run(['sh','-c',cmd.replace('/dev/ttyS0',path)],check=True,timeout=6)
+    def test_launcher_uses_single_root_controlled_revision(self):
+        for rev in ('a'*40,'b'*40):
+            files=m.config(rev)['autoinstall']['user-data']['write_files']
+            contents={f['path']:f for f in files}
+            pin=contents['/etc/jobbi/pilot-revision']
+            launcher=contents['/usr/local/sbin/jobbi-laptop-first-boot']['content']
+            self.assertEqual(pin['content'],rev+'\n')
+            self.assertEqual(pin['owner'],'root:root')
+            self.assertEqual(pin['permissions'],'0644')
+            self.assertNotIn(rev,launcher)
+            self.assertIn('revision=$(cat "$revision_file")',launcher)
+            self.assertIn('origin "$revision"',launcher)
+            self.assertIn('HEAD)" = "$revision"',launcher)
+            subprocess.run(['bash','-n'],input=launcher,text=True,check=True)
     def test_bad_revision(self):
         with self.assertRaises(ValueError):m.config('main')

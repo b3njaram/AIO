@@ -10,6 +10,13 @@ def config(commit):
 set -euo pipefail
 umask 022
 root=/opt/jobbi-aio
+revision_file=/etc/jobbi/pilot-revision
+test -f "$revision_file" && test ! -L "$revision_file"
+test "$(stat -c %u "$revision_file")" = 0
+mode=$(stat -c %a "$revision_file")
+(( (8#$mode & 022) == 0 ))
+revision=$(cat "$revision_file")
+[[ "$revision" =~ ^[a-f0-9]{40}$ ]]
 test ! -e "$root" || test -d "$root/.git"
 if [[ ! -d "$root/.git" ]]; then
  git init "$root"
@@ -17,10 +24,10 @@ if [[ ! -d "$root/.git" ]]; then
 fi
 test "$(git -C "$root" remote get-url origin)" = https://github.com/b3njaram/AIO.git
 if ! git -C "$root" rev-parse --verify HEAD >/dev/null 2>&1; then
- git -C "$root" fetch --depth 1 origin """+commit+"""
+ git -C "$root" fetch --depth 1 origin "$revision"
  git -C "$root" checkout --detach FETCH_HEAD
 fi
-test "$(git -C "$root" rev-parse HEAD)" = """+commit+"""
+test "$(git -C "$root" rev-parse HEAD)" = "$revision"
 exec python3 "$root/scripts/laptop-first-boot.py"
 """
     unit='[Unit]\nDescription=Jobbi connected laptop first boot\nWants=network-online.target\nAfter=network-online.target docker.service cloud-final.service\nRequires=docker.service\nConditionPathExists=!/var/lib/jobbi/pilot-provisioned\n[Service]\nType=oneshot\nExecStart=/usr/local/sbin/jobbi-laptop-first-boot\nTimeoutStartSec=infinity\nUMask=0077\n[Install]\nWantedBy=multi-user.target\n'
