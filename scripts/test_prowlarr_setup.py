@@ -15,6 +15,11 @@ class Tests(unittest.TestCase):
         if data is None:return self.installed
         self.installed.append({'name':data['name'],'enable':True})
         return {'id':2}
+    def test_privacy_classification(self):
+        for supplied,expected in [('public','public'),('private','private'),('semiPrivate','semiprivate'),(None,'unknown')]:
+            self.row['privacy']=supplied
+            result=m.handle(self.call,{'action':'list'})
+            self.assertEqual(result['templates'][0]['privacy'],expected)
     def test_catalog_and_fields_redacted(self):
         for action in ({'action':'list'},{'action':'fields','id':self.id}):
             result=m.handle(self.call,action)
