@@ -20,23 +20,38 @@ RUN --network=none CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o /out/he
 # Keep the full upstream release, including browser monitoring and MariaDB.
 FROM louislam/uptime-kuma:2.5.12@sha256:8e4b6bef96417ec98a35dc103c99cc64fc229a01e584e56d95d9004d2003c02a
 
-# DLA-4932-1 and DLA-4941-1: signed Debian Bookworm security updates. Exact package versions
-# are intentional: fail closed if the repository no longer carries them.
-# Do not downgrade, remove unrelated packages or use unsigned repositories.
+# DLA-4932-1 and DLA-4941-1: signed Bookworm security version floors.
+# Superseded revisions may disappear from the live security repository.
+# Resolve a coherent newer Chromium set and never downgrade or remove packages.
 RUN set -eu; \
-    version='156.0.8078.108-1~deb12u1'; \
-    . /etc/os-release; test "$VERSION_CODENAME" = bookworm; \
+    chromium_floor='156.0.8078.108-1~deb12u1'; \
+    pam_floor='1.5.2-6+deb12u3'; \
+    . /etc/os-release; test "$ID" = debian; test "$VERSION_CODENAME" = bookworm; \
     printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian-security bookworm-security main' > /tmp/jobbi-security.list; \
-    apt-get -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=4 update; \
-    pam='1.5.2-6+deb12u3'; \
-    set -- "chromium=$version" "chromium-common=$version"; \
+    aptget() { apt-get -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=4 "$@"; }; \
+    aptget update; \
+    candidate() { apt-cache -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- policy "$1" | awk '$1=="Candidate:" {print $2}'; }; \
+    check_version() { \
+      test -n "$2"; test "$2" != '(none)'; \
+      dpkg --compare-versions "$2" ge "$3"; \
+      installed="$(dpkg-query -W -f='${Version}' "$1" 2>/dev/null || true)"; \
+      if [ -n "$installed" ]; then dpkg --compare-versions "$2" ge "$installed"; fi; \
+    }; \
+    version="$(candidate chromium)"; \
+    set --; \
+    for pkg in chromium chromium-common chromium-sandbox chromium-driver chromium-l10n chromium-shell chromium-headless-shell; do \
+      if [ "$pkg" = chromium ] || [ "$pkg" = chromium-common ] || [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" = installed ]; then \
+        check_version "$pkg" "$version" "$chromium_floor"; \
+        set -- "$@" "$pkg=$version"; \
+      fi; \
+    done; \
     for pkg in libpam-modules libpam-modules-bin libpam-runtime libpam0g; do \
-      if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" = installed ]; then set -- "$@" "$pkg=$pam"; fi; \
+      if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" = installed ]; then \
+        pam="$(candidate "$pkg")"; check_version "$pkg" "$pam" "$pam_floor"; \
+        set -- "$@" "$pkg=$pam"; \
+      fi; \
     done; \
-    for pkg in chromium-sandbox chromium-driver chromium-l10n chromium-shell chromium-headless-shell; do \
-      if [ "$(dpkg-query -W -f='${db:Status-Status}' "$pkg" 2>/dev/null || true)" = installed ]; then set -- "$@" "$pkg=$version"; fi; \
-    done; \
-    apt-get -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=4 install -y --no-install-recommends --no-remove "$@"; \
+    aptget install -y --no-install-recommends --no-remove "$@"; \
     for item in "$@"; do test "$(dpkg-query -W -f='${Version}' "${item%=*}")" = "${item#*=}"; done; \
     chromium --version; \
     rm -f /tmp/jobbi-security.list; rm -rf /var/lib/apt/lists/*

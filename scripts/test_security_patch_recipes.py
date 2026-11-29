@@ -19,6 +19,15 @@ class Tests(unittest.TestCase):
         alpine=(PATCHES/'alpine-patch.sh').read_text()
         self.assertIn('comm -23',alpine)
         self.assertIn('case "$(apk version -t "$actual" "$minimum")"',alpine)
+    def test_kuma_security_floor_survives_superseded_revision(self):
+        recipe=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
+        block=recipe.split('RUN set -eu;',1)[1].split('COPY --from=healthcheck',1)[0]
+        self.assertIn("chromium_floor='156.0.8078.108-1~deb12u1'",block)
+        self.assertIn('version="$(candidate chromium)"',block)
+        self.assertIn('dpkg --compare-versions "$2" ge "$3"',block)
+        self.assertIn('dpkg --compare-versions "$2" ge "$installed"',block)
+        self.assertIn('--no-remove',block)
+        subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
     def test_alpine_build_ignores_runtime_only_tmpdir(self):
         script=(PATCHES/'alpine-patch.sh').read_text()
         # Exercise exact workspace setup and cleanup with a missing inherited TMPDIR.

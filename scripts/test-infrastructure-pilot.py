@@ -95,9 +95,12 @@ def monitor(instance,env,fixture,recover):
     # Validate the installed package versions and retained embedded browser on
     # both source and exact-image recovery, not merely a rebuilt test image.
     ctl=['bash',str(Path(__file__).with_name('ctl.sh')),str(instance),'exec','-T','uptime-kuma']
+    versions=[]
     for pkg in ('chromium','chromium-common'):
         version=subprocess.check_output([*ctl,'dpkg-query','-W','-f=${Version}',pkg],text=True).strip()
-        assert version=='156.0.8078.108-1~deb12u1', 'Unexpected embedded browser package version'
+        subprocess.run([*ctl,'dpkg','--compare-versions',version,'ge','156.0.8078.108-1~deb12u1'],check=True)
+        versions.append(version)
+    assert len(set(versions))==1, 'Chromium packages must match'
     dom=subprocess.check_output([*ctl,'chromium','--headless','--no-sandbox','--disable-gpu','--disable-dev-shm-usage','--dump-dom','data:text/html,<p>jobbi-browser-fixture</p>'],text=True,timeout=60,stderr=subprocess.DEVNULL)
     assert 'jobbi-browser-fixture' in dom
     subprocess.run([*ctl,'/app/extra/healthcheck'],check=True,timeout=35)
