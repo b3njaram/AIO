@@ -29,6 +29,12 @@ class Tests(unittest.TestCase):
         self.assertEqual(p['invidious'],{'port':19453,'target':'http://127.0.0.1:18091','url':'https://customer.example.ts.net:19453'})
         self.assertNotIn('invidious-companion',p)
         self.assertNotIn('prowlarr',p)
+    def test_soulseek_route(self):
+        e={**self.env,'MUSIC_PORT':'18081'}
+        p=m.routes(e,{'apps':[{'id':'music'}]},'customer.example.ts.net',19443,False,True)
+        self.assertEqual(p['soulseek']['target'],'http://127.0.0.1:18092')
+        self.assertEqual(p['soulseek']['port'],19454)
+        with self.assertRaises(ValueError):m.routes(e,{'apps':[{'id':'soulseek'}]},'customer.example.ts.net',19443)
     def test_refusals(self):
         for host in ('example.com','x.ts.net/abc','x.ts.net;touch'):
             with self.assertRaises(ValueError):m.routes(self.env,self.config,host,19443)

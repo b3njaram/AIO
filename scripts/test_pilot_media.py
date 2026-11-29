@@ -11,7 +11,7 @@ class Tests(unittest.TestCase):
         self.assertNotEqual(a['username'],b['username'])
         self.assertNotEqual(a['password'],a['api_key'])
         s=soulseek(Path('/srv/jobbi-data/laptop-test'),1000,1000,a)
-        self.assertNotIn('ports',s['slskd'])
+        self.assertEqual(s['slskd']['ports'],['127.0.0.1:18092:5030'])
         self.assertEqual(s['slskd']['build']['args']['BASE_IMAGE'],SLSKD)
         self.assertEqual(s['slskd']['build']['dockerfile'],'Dockerfile.slskd')
         self.assertIn('/shares:ro',s['slskd']['volumes'][1])

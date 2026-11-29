@@ -26,7 +26,7 @@ def pinned(image,repo):
 def soulseek(i,uid,gid,c):
     for k in ('username','password','api_key','ui_password'):
         if not re.fullmatch('[a-z0-9-]{16,80}',c[k]):raise ValueError('Invalid generated provider credential')
-    return {'slskd':{'build':{'context':'./security-patches','dockerfile':'Dockerfile.slskd','args':{'BASE_IMAGE':SLSKD}},'user':str(uid)+':'+str(gid),'restart':'unless-stopped','environment':{'SLSKD_SLSK_USERNAME':c['username'],'SLSKD_SLSK_PASSWORD':c['password'],'SLSKD_API_KEY':c['api_key'],'SLSKD_USERNAME':'jobbi-local','SLSKD_PASSWORD':c['ui_password'],'SLSKD_NO_HTTPS':'true','SLSKD_REMOTE_CONFIGURATION':'false','SLSKD_SHARED_DIR':'/shares','SLSKD_DOWNLOADS_DIR':'/downloads','SLSKD_INCOMPLETE_DIR':'/incomplete'},'volumes':[str(i/'data/pilot-media/slskd')+':/app',str(i/'data/pilot-media/shares')+':/shares:ro',str(i/'data/pilot-media/downloads')+':/downloads',str(i/'data/pilot-media/incomplete')+':/incomplete'],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'mem_limit':'512m'},'jobbi-music':{'environment':{'SLSKD_URL':'http://slskd:5030','SLSKD_API_KEY':c['api_key'],'JOBBI_LOCAL_SOULSEEK':'true'}}}
+    return {'slskd':{'build':{'context':'./security-patches','dockerfile':'Dockerfile.slskd','args':{'BASE_IMAGE':SLSKD}},'user':str(uid)+':'+str(gid),'restart':'unless-stopped','ports':['127.0.0.1:18092:5030'],'environment':{'SLSKD_SLSK_USERNAME':c['username'],'SLSKD_SLSK_PASSWORD':c['password'],'SLSKD_API_KEY':c['api_key'],'SLSKD_USERNAME':'jobbi-local','SLSKD_PASSWORD':c['ui_password'],'SLSKD_NO_HTTPS':'true','SLSKD_REMOTE_CONFIGURATION':'false','SLSKD_SHARED_DIR':'/shares','SLSKD_DOWNLOADS_DIR':'/downloads','SLSKD_INCOMPLETE_DIR':'/incomplete'},'volumes':[str(i/'data/pilot-media/slskd')+':/app',str(i/'data/pilot-media/shares')+':/shares:ro',str(i/'data/pilot-media/downloads')+':/downloads',str(i/'data/pilot-media/incomplete')+':/incomplete'],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'mem_limit':'512m'},'jobbi-music':{'environment':{'SLSKD_URL':'http://slskd:5030','SLSKD_API_KEY':c['api_key'],'JOBBI_LOCAL_SOULSEEK':'true'}}}
 def invidious_builds(images, context='./security-patches'):
     return {
         'invidious': {'build': {'context': context, 'dockerfile': 'Dockerfile.invidious',
@@ -113,3 +113,14 @@ def local_transfer_source(source):
     catch{return res.status(502).json({error:'Local Soulseek did not confirm the queue request'})}
   }
 """)
+
+
+def soulseek_ui_available(instance):
+    """Recognize only the qualified explicit loopback UI binding; older overlays remain isolated."""
+    try:
+        p=instance/'deployment/pilot-media.json'
+        if p.is_symlink() or p.stat().st_size>65536:return False
+        s=json.loads(p.read_text())['services']['slskd']
+        e=s['environment']
+        return s.get('ports')==['127.0.0.1:18092:5030'] and bool(e.get('SLSKD_USERNAME')) and bool(e.get('SLSKD_PASSWORD'))
+    except (OSError,ValueError,TypeError,KeyError):return False

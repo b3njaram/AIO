@@ -15,8 +15,8 @@ def config(addr,client,optional=()):
     addr,client=private_ip(addr),private_ip(client)
     if addr==client:raise ValueError('Pair a separate lab client')
     servers=[]
-    if set(optional)-{'dns','invidious'}:raise ValueError('Unexpected optional route')
-    extra=tuple(port for key,port in (('dns',18089),('invidious',18091)) if key in optional)
+    if set(optional)-{'dns','invidious','soulseek'}:raise ValueError('Unexpected optional route')
+    extra=tuple(port for key,port in (('dns',18089),('invidious',18091),('soulseek',18092)) if key in optional)
     for port in PORTS+extra:
         guard='location ~ ^/admin(?:/|$) { return 404; }' if port==18087 else ''
         servers.append(f'''server {{
@@ -61,7 +61,10 @@ def main():
     nginx=DIR/'nginx.conf';unit=Path('/etc/systemd/system/jobbi-pilot-gateway.service')
     if nginx.exists() or unit.exists():raise ValueError('Existing gateway configuration; review')
     from pilot_options import read as read_options
-    optional={k for k,v in read_options(i).items() if k in ('dns','invidious') and v=='ready'}
+    optional={k for k,v in read_options(i).items() if k in ('dns','invidious','soulseek') and v=='ready'}
+    if 'soulseek' in optional:
+        from pilot_media import soulseek_ui_available
+        if not soulseek_ui_available(i):optional.remove('soulseek')
     nginx.write_text(config(addr,client,optional));nginx.chmod(0o640)
     def run(*args):subprocess.run(args,check=True)
     origin=['runuser','-u',user.pw_name,'--',sys.executable,str(ROOT/'scripts/pilot-lan-origins.py'),str(i),addr]

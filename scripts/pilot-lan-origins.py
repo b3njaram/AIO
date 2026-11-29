@@ -35,6 +35,9 @@ def main():
             original=next(a for a in cfg['apps'] if a['id']=='dns');proposed['apps'].append({**original,'url':urls['dns']+'/admin/'})
         else:proposed['apps'].append({'id':'dns','name':'Pi-hole','en':'DNS filtering','es':'Filtrado DNS','url':'https://'+addr+':18089/admin/','probe':'http://pilot-pihole/admin/'})
     if optional.get('invidious')=='ready':proposed['apps'].append({'id':'invidious','name':'Invidious','en':'Private video frontend','es':'Videos privados','url':'https://'+addr+':18091/','probe':'http://invidious:3000/'})
+    if optional.get('soulseek')=='ready':
+        from pilot_media import soulseek_ui_available
+        if soulseek_ui_available(i):proposed['apps'].append({'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files','es':'Mensajes, transferencias y archivos compartidos','url':'https://'+addr+':18092/'})
     try:
         prepare(i,proposed,updates)
         if 'files' in apps:nextcloud_origin.prepare(i,urls['files'],allow_lab=True)
