@@ -59,6 +59,7 @@ def provision(i,address,selected,pw):
         if 'soulseek' in media:
             probe=['bash',str(ROOT/'scripts/ctl.sh'),str(i),'exec','-T','jobbi-music','node','--input-type=module','-e',SOULSEEK_LOGIN_PROBE]
             result['soulseek']='ready' if ok and run(probe) else 'review'
+            save()
         if 'invidious' in media:
             result['invidious']='ready' if ok and wait_ready(lambda:http_ready(18091,'/')) else 'review'
         save()

@@ -23,31 +23,32 @@ function renderOptions(){
  $('dnsPasswordRow').hidden=!$('optDns').checked;$('dnsPassword').required=$('optDns').checked;$('dnsPassword').disabled=busy;
  $('activateOptions').disabled=busy;$('optConsent').disabled=busy;$('recheckOptions').disabled=busy||!Object.keys(options).length;text('recheckOptions','Recheck installed services','Volver a comprobar servicios');
  $('optionalStatus').textContent=Object.entries(options).map(([k,v])=>k+': '+tr({ready:'service probe passed',review:'needs review',starting:'starting'}[v]||v,{ready:'prueba aprobada',review:'requiere revisión',starting:'iniciando'}[v]||v)).join(' · ');
+ const entries=Object.entries(options),settled=entries.filter(([,v])=>v==='ready'||v==='review').length,ready=entries.filter(([,v])=>v==='ready').length;const progress=$('optionalProgress');progress.hidden=!entries.length;progress.max=entries.length||1;progress.value=settled;$('optionalDetail').textContent=entries.length?`${settled} / ${entries.length} ${tr('service checks completed','comprobaciones completadas')} · ${ready} ${tr('ready','listos')}`:'';
  const t=state.tailnet||{};$('tailnetText').textContent=tr('Connection: ','Conexión: ')+(t.state||'Unavailable')+'. '+tr('Enrollment uses your own account. Review private route access before enabling.','La inscripción usa tu cuenta. Revisa el acceso antes de activarlo.');
  $('connectTailnet').disabled=busy||['Running','Unavailable','NeedsMachineAuth'].includes(t.state);$('refreshTailnet').disabled=busy;
  const link=$('tailnetLink');link.hidden=!t.url;if(t.url)link.href=t.url;else link.removeAttribute('href');
  const eligible=t.state==='Running'&&!!t.host&&Object.values(options).every(v=>v==='ready');$('tailnetFinish').hidden=!eligible;
  $('tailnetHost').textContent=t.host||'';text('tailnetConsentText','I own this tailnet, enabled HTTPS certificates, reviewed device access policy and approve private app routes. This disables Vaultwarden administration after invitation.','Soy propietario de esta red, activé certificados HTTPS, revisé permisos de dispositivos y autorizo rutas privadas. Esto desactiva la administración de Vaultwarden tras la invitación.');text('finishTailnetButton','Finish using private Tailscale HTTPS','Finalizar con HTTPS privado de Tailscale');$('tailnetConsent').disabled=busy;$('finishTailnetButton').disabled=busy||!eligible||!$('tailnetConsent').checked
 }
-let indexerFields=[],indexerTemplates=[];
+let indexerFields=[],indexerTemplates=[];let optionalPolling=false;
+function privacyLabel(k){return ({public:tr('Public','Público'),private:tr('Private','Privado'),semiprivate:tr('Semi-private','Semiprivado'),unknown:tr('Unknown','Desconocido')})[k]||tr('Unknown','Desconocido')}
+function filterIndexers(){const select=$('indexerTemplate'),filter=$('indexerPrivacy').value;select.replaceChildren();const p=document.createElement('option');p.value='';p.textContent=tr('Choose provider','Selecciona proveedor');select.append(p);for(const row of indexerTemplates.filter(x=>filter==='all'||x.privacy===filter)){const o=document.createElement('option');o.value=row.id;o.textContent=row.name+' · '+row.protocol+' · '+privacyLabel(row.privacy);select.append(o)}$('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';$('indexerConsent').checked=false;}
+$('indexerPrivacy').onchange=filterIndexers;
 function renderIndexers(){
  $('indexerPanel').hidden=!state.done.includes('movies');
  text('indexerTitle','Prowlarr indexers','Indexadores de Prowlarr');
  text('indexerHelp','Add only providers you are authorized to use. Credentials stay on this appliance.','Agrega solo proveedores autorizados. Las credenciales permanecen en este equipo.');
  text('indexerLoad','Load / refresh indexers','Cargar / actualizar indexadores');
- text('indexerTemplateLabel','Provider','Proveedor');text('indexerNameLabel','Name','Nombre');
+ text('indexerPrivacyLabel','Access type','Tipo de acceso');for(const o of $('indexerPrivacy').options)o.textContent=o.value==='all'?tr('All','Todos'):privacyLabel(o.value);text('indexerTemplateLabel','Provider','Proveedor');text('indexerNameLabel','Name','Nombre');
  text('indexerConsentText','I am authorized to use this provider.','Tengo autorización para utilizar este proveedor.');
  text('indexerAdd','Test and add indexer','Probar y agregar indexador');
- for(const id of ['indexerLoad','indexerTemplate','indexerName','indexerConsent','indexerAdd'])$(id).disabled=busy;
+ for(const id of ['indexerLoad','indexerPrivacy','indexerTemplate','indexerName','indexerConsent','indexerAdd'])$(id).disabled=busy;
  for(const el of $('indexerFields').querySelectorAll('input,select'))el.disabled=busy;
 }
 async function loadIndexers(){
  const result=await api('indexers',{action:'list'});indexerTemplates=result.templates;
  $('indexerInstalled').textContent=tr('Installed: ','Instalados: ')+(result.installed.map(x=>x.name).join(', ')||tr('None','Ninguno'));
- const select=$('indexerTemplate');select.replaceChildren();
- const placeholder=document.createElement('option');placeholder.value='';placeholder.textContent=tr('Choose provider','Selecciona proveedor');select.append(placeholder);
- for(const row of indexerTemplates){const o=document.createElement('option');o.value=row.id;o.textContent=row.name+' · '+row.protocol;select.append(o)}
- $('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';$('indexerConsent').checked=false;$('indexerForm').hidden=false;
+ filterIndexers();$('indexerForm').hidden=false;
 }
 $('indexerLoad').onclick=async()=>{if(busy)return;busy=true;render();try{await loadIndexers();$('indexerStatus').textContent=''}catch{text('indexerStatus','Prowlarr not ready. Check local movie setup.','Prowlarr no está listo. Revisa la configuración de películas.')}finally{busy=false;render()}};
 $('indexerTemplate').onchange=async()=>{
@@ -65,7 +66,7 @@ $('indexerForm').onsubmit=async e=>{
  busy=true;render();try{await api('indexers',{action:'add',id:$('indexerTemplate').value,name:$('indexerName').value,values,consent:$('indexerConsent').checked});await loadIndexers();text('indexerStatus','Indexer tested and added.','Indexador probado y agregado.')}catch{text('indexerStatus','Indexer not confirmed. Refresh before retrying; verify credentials and provider access.','Indexador no confirmado. Actualiza antes de reintentar; verifica las credenciales.')}finally{for(const key of Object.keys(values))delete values[key];busy=false;$('indexerConsent').checked=false;render()}
 };
 $('optDns').onchange=()=>renderOptions();
-$('optionalForm').onsubmit=async e=>{e.preventDefault();if(busy)return;const services=[['optSoulseek','soulseek'],['optInvidious','invidious'],['optDns','dns']].filter(([id])=>$(id).checked).map(([,key])=>key);if(!services.length||!$('optConsent').checked){text('status','Select services and authorize them.','Selecciona y autoriza los servicios.');return}const data={services,consent:true,dns_password:services.includes('dns')?$('dnsPassword').value:''};$('dnsPassword').value='';busy=true;render();text('status','Installing optional services. Keep this page open.','Instalando servicios opcionales. Mantén esta página abierta.');try{state=await api('options',data);text('status','Optional service results are shown above.','Los resultados aparecen arriba.')}catch{try{state=await api('status')}catch{}text('status','Optional setup interrupted. Existing accounts are retained.','Configuración interrumpida. Se conservan las cuentas.')}finally{data.dns_password='';busy=false;$('optConsent').checked=false;render()}};
+$('optionalForm').onsubmit=async e=>{e.preventDefault();if(busy)return;const services=[['optSoulseek','soulseek'],['optInvidious','invidious'],['optDns','dns']].filter(([id])=>$(id).checked).map(([,key])=>key);if(!services.length||!$('optConsent').checked){text('status','Select services and authorize them.','Selecciona y autoriza los servicios.');return}const data={services,consent:true,dns_password:services.includes('dns')?$('dnsPassword').value:''};$('dnsPassword').value='';busy=true;render();text('status','Installing optional services. Keep this page open.','Instalando servicios opcionales. Mantén esta página abierta.');optionalPolling=true;const poll=setInterval(async()=>{if(!optionalPolling)return;try{const next=await api('status');if(optionalPolling){state=next;render()}}catch{}},3000);try{state=await api('options',data);text('status','Optional service results are shown above.','Los resultados aparecen arriba.')}catch{try{state=await api('status')}catch{}text('status','Optional setup interrupted. Existing accounts are retained.','Configuración interrumpida. Se conservan las cuentas.')}finally{optionalPolling=false;clearInterval(poll);data.dns_password='';busy=false;$('optConsent').checked=false;render()}};
 $('recheckOptions').onclick=async()=>{if(busy)return;busy=true;render();try{state=await api('options-recheck',{});text('status','Existing service probes updated; no accounts changed.','Pruebas actualizadas; no se cambiaron cuentas.')}catch{text('status','Could not recheck services.','No se pudieron comprobar los servicios.')}finally{busy=false;render()}};
 $('connectTailnet').onclick=async()=>{if(busy)return;busy=true;render();try{state=await api('tailnet',{consent:true})}catch{text('status','Tailscale enrollment unavailable.','Inscripción Tailscale no disponible.')}finally{busy=false;render()}};
 $('tailnetConsent').onchange=()=>renderOptions();

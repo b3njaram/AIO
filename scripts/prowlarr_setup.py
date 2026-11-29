@@ -57,12 +57,16 @@ def editable(row):
         fields[name]=item
     return fields
 
+def privacy(row):
+    value=str(row.get('privacy','')).lower()
+    return value if value in ('public','private','semiPrivate'.lower()) else 'unknown'
+
 def handle(call,request):
     action=request.get('action')
     if action=='list' and set(request)=={'action'}:
         rows=catalog(call)
         existing=call('/api/v1/indexer')
-        return {'templates':sorted([{'id':k,'name':v['name'][:160],'protocol':str(v.get('protocol',''))[:24]} for k,v in rows.items()],key=lambda x:x['name'].casefold()),
+        return {'templates':sorted([{'id':k,'name':v['name'][:160],'protocol':str(v.get('protocol',''))[:24],'privacy':privacy(v)} for k,v in rows.items()],key=lambda x:x['name'].casefold()),
                 'installed':[{'name':str(v.get('name',''))[:160],'enabled':v.get('enable') is True} for v in existing]}
     if action not in ('fields','add') or set(request)!=({'action','id'} if action=='fields' else {'action','id','name','values','consent'}):
         raise ValueError('Invalid indexer operation')
