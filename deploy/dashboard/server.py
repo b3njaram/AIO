@@ -36,6 +36,14 @@ def read_snapshot(path,limit):
         try:data=json.loads(raw.decode('utf-8'))
         except RecursionError as exc:raise ValueError('Invalid snapshot') from exc
         if not isinstance(data,dict):raise ValueError('Invalid snapshot')
+        # Bound nesting independently of the interpreter recursion limit, including
+        # environments where a deeply nested JSON document parses successfully.
+        stack=[(data,0)]
+        while stack:
+            item,depth=stack.pop()
+            if depth>32:raise ValueError('Snapshot nesting exceeds limit')
+            if isinstance(item,dict):stack.extend((v,depth+1) for v in item.values())
+            elif isinstance(item,list):stack.extend((v,depth+1) for v in item)
         return data
     finally:os.close(fd)
 def account_status():
