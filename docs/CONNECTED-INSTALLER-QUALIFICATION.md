@@ -1,0 +1,10 @@
+# Connected installer qualification — Fleet and Music
+
+Fresh installation uses the exact AIO commit embedded in the ISO and its frozen upstream pins. This is a connected release candidate, not a fully offline image or a qualified commercial release.
+
+- Fleet agent enrolls only after customer opt-in; independent outbound HTTPS endpoint and scoped credentials. Test the invitation from a separate network, report delivery, local and remote revocation, and restart persistence.
+- Jobbi Music now includes the expanded Spanish UI catalog and the desktop import walkthrough. Verify the English/Spanish toggle on login, home, collection, search, now playing, settings, admin, import and community. Dynamic notices, some mixed text and backend messages remain untranslated. Do not claim exhaustive bilingual coverage.
+- Soulseek search now retains incremental peer files and waits for late responses. Test actual login, distributed peer discovery, a search for an authorized recording, selected-file transfer and library indexing. Zero peer responses are not a proven search fix. The private API/UI remains loopback-only. The upstream Soulseek incoming TCP port 50300 is distinct from the API port; this build deliberately does not expose it automatically. Customer network or NAT limitations may require a separately approved peer-port configuration. Do not expose the slskd web API to the internet.
+- Prowlarr access filters and optional provider checks, private Soulseek app link, and recovery status changes from earlier AIO commits are included. Exact backup/restore for optional provider state, customer dashboard recovery actions and remote updates are not qualified by this build.
+
+Before reinstalling, preserve independent verified backups of all important data. The connected ISO requires network access during provisioning. Verify REVISION, SHA256SUMS, installer BIOS/UEFI checks and relevant application CI before writing a USB. Do not label this as the final stable release until physical qualification passes.
