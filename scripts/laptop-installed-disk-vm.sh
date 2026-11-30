@@ -5,11 +5,10 @@ set -euo pipefail
 iso=$(realpath "$1")
 mkdir "$2"
 cd "$2"
-out=$PWD
 code=$(dpkg -L ovmf | awk '/\/OVMF_CODE_4M[.]fd$/ {print; exit}')
 vars=$(dpkg -L ovmf | awk '/\/OVMF_VARS_4M[.]fd$/ {print; exit}')
 test -r "$code" && test -r "$vars"
-xorriso -osirrox on -indev "$iso" -extract /autoinstall.yaml original.json -extract /boot/grub/grub.cfg grub.cfg
+xorriso -osirrox on -indev "$iso" -extract /autoinstall.yaml original.json
 python3 - <<'PY'
 import json, pathlib, secrets, subprocess
 p=pathlib.Path('original.json')
@@ -23,6 +22,7 @@ a['apt']={'fallback':'offline-install','geoip':False}
 a['packages']=[]
 a['updates']='security'
 a['shutdown']='poweroff'
+a['error-commands']=["timeout 20 sh -c 'tail -n 120 /var/log/installer/subiquity-server-debug.log /var/log/installer/curtin-install.log > /dev/ttyS0 2>&1' || true"]
 # The first-boot app stack needs internet and is covered separately. Keep the
 # production boot repair command exactly as-is; replace only nginx/provisioning.
 a.pop('user-data',None)
@@ -36,7 +36,7 @@ pathlib.Path('autoinstall.yaml').write_text(json.dumps(cfg))
 # The upstream GRUB file may chain-load a different configuration, so it
 # is not a reliable place to search for literal linux commands.
 # Only the disposable CI derivative receives this deterministic menu.
-pathlib.Path('grub.cfg').write_text("""set default=0
+pathlib.Path('ci-grub.cfg').write_text("""set default=0
 set timeout=2
 menuentry 'Jobbi CI installed-disk regression' {
     search --no-floppy --file --set=root /casper/vmlinuz
@@ -45,13 +45,19 @@ menuentry 'Jobbi CI installed-disk regression' {
 }
 """)
 PY
-xorriso -indev "$iso" -find /casper/vmlinuz -exec lsdl -- -find /casper/initrd -exec lsdl --
-xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yaml -map grub.cfg /boot/grub/grub.cfg -boot_image any replay -commit -end
+xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yaml -map ci-grub.cfg /boot/grub/grub.cfg -boot_image any replay -commit -end
 truncate -s 96G disk.img
 cp "$vars" install-vars.fd
 common=(-machine q35,accel=tcg -cpu max -smp 4 -m 4096 -display none -nic none -no-reboot -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "file=disk.img,format=raw,if=virtio")
+set +e
 timeout --kill-after=20s 55m qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=install-vars.fd -serial file:install.log -cdrom ci-only.iso -boot order=d
-grep -q JOBBI_TARGET_INSTALL_COMPLETE install.log
+result=$?
+set -e
+if [[ "$result" != 0 ]] || ! grep -q JOBBI_TARGET_INSTALL_COMPLETE install.log; then
+    echo "Installer did not complete (QEMU status $result)" >&2
+    tail -n 120 install.log || true
+    exit 1
+fi
 # A blank variable store intentionally discards the installer's Ubuntu NVRAM
 # entry, exercising the fallback path on the target disk instead.
 cp "$vars" reboot-vars.fd
@@ -70,4 +76,5 @@ for attempt in {1..180}; do
     sleep 5
 done
 echo 'Installed disk failed to reach multi-user boot' >&2
+tail -n 120 disk-boot.log || true
 exit 1
