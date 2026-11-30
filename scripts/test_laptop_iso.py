@@ -32,3 +32,15 @@ class Tests(unittest.TestCase):
             subprocess.run(['bash','-n'],input=launcher,text=True,check=True)
     def test_bad_revision(self):
         with self.assertRaises(ValueError):m.config('main')
+
+    def test_installed_disk_check_is_read_only_and_checks_uefi(self):
+        import shlex
+        cfg=m.config('a'*40)['autoinstall']
+        cmd=shlex.split(cfg['late-commands'][-1])
+        self.assertEqual(cmd[:2],['bash','-c'])
+        self.assertEqual(cmd[2],m.BOOT_CHECK)
+        subprocess.run(['bash','-n'],input=cmd[2],text=True,check=True)
+        for required in ('mountpoint -q /target','/target/boot/grub/grub.cfg','/target/boot/efi/EFI/ubuntu/shimx64.efi','/target/boot/efi/EFI/ubuntu/grubx64.efi','efibootmgr -v'):
+            self.assertIn(required,cmd[2])
+        for forbidden in ('grub-install','mkfs','wipefs','efibootmgr -c'):
+            self.assertNotIn(forbidden,cmd[2])
