@@ -42,7 +42,7 @@ class Tests(unittest.TestCase):
         subprocess.run(['bash','-n'],input=cmd[2],text=True,check=True)
         for required in ('mountpoint -q /target','/target/boot/grub/grub.cfg','/target/boot/efi/EFI/ubuntu/shimx64.efi','/target/boot/efi/EFI/ubuntu/grubx64.efi','efibootmgr -v'):
             self.assertIn(required,cmd[2])
-        for forbidden in ('grub-install','mkfs','wipefs'):
+        for forbidden in ('mkfs','wipefs','grub-install --force'):
             self.assertNotIn(forbidden,cmd[2])
 
     def test_fallback_scope_and_signed_loader(self):
@@ -52,6 +52,14 @@ class Tests(unittest.TestCase):
         self.assertLess(script.index('target root and EFI partition'),script.index('mkdir -p "$fallback"'))
 
     def test_boot_repair_script_single_legacy_branch(self):
-        self.assertEqual(m.BOOT_CHECK.count('BIOS target kernel'),1)
+        self.assertEqual(m.BOOT_CHECK.count('Jobbi BIOS repair: GRUB installed'),1)
         self.assertIn("grep -Eq '^[1-9][0-9]*$'; then",m.BOOT_CHECK)
         subprocess.run(['bash','-n',str(Path(__file__).with_name('laptop-boot-repair.sh'))],check=True)
+
+    def test_legacy_repair_is_scoped_to_target_disk(self):
+        s=m.BOOT_CHECK.rsplit('\nelse\n',1)[1]
+        for required in ('findmnt -n -o SOURCE --mountpoint /target','--target /target/boot','refusing USB target','refusing removable target','refusing installer media','21686148-6449-6e6f-744e-656564454649','grub-install --target=i386-pc --recheck "$rootdisk"','parted -s "$rootdisk" disk_set pmbr_boot on'):
+            self.assertIn(required,s)
+        self.assertLess(s.index('refusing installer media'),s.index('grub-install --target=i386-pc'))
+        self.assertNotIn(' --force ',s)
+        self.assertNotIn('mkfs',s)

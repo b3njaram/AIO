@@ -45,13 +45,46 @@ jobs:
         with:
           name: firmware-boot-${{ github.sha }}
           path: /tmp/jobbi-firmware/
-      - name: Install Ubuntu and boot internal disk without ISO or NVRAM entry
-        run: bash scripts/laptop-installed-disk-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-disk-boot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc/
+          compression-level: 0
+          retention-days: 2
+  installed-disk:
+    needs: iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [BIOS, UEFI]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - uses: actions/download-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc
+      - name: Verify exact candidate checksum
+        run: cd /tmp/jobbi-rc && sha256sum -c SHA256SUMS
+      - name: Install and boot SATA disk without installation media
+        run: bash scripts/laptop-installed-disk-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-disk-boot ${{ matrix.firmware }}
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: installed-disk-boot-${{ github.sha }}
+          name: installed-disk-boot-${{ matrix.firmware }}-${{ github.sha }}
           path: /tmp/jobbi-disk-boot/*.log
+  publish:
+    needs: [iso, installed-disk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc
+      - run: cd /tmp/jobbi-rc && sha256sum -c SHA256SUMS
       - uses: actions/upload-artifact@v4
         with:
           name: JobbiSoft-Home-1.0-RC-${{ github.sha }}

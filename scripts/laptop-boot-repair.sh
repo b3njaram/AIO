@@ -67,5 +67,39 @@ if [ -d /sys/firmware/efi ]; then
     fi
     echo 'Jobbi boot repair: installed signed UEFI fallback on target disk'
 else
-    echo 'Jobbi boot check: BIOS target kernel and GRUB configuration present; disk boot still requires verification'
+    # Dedicated appliance installation: derive the exact OS disk from the
+    # mounted target, never from device enumeration order or a fixed /dev/sda.
+    disks() { lsblk -s -n -r -p -o NAME,TYPE "$1" | awk '$2=="disk"{print $1}' | sort -u; }
+    rootdev=$(findmnt -n -o SOURCE --mountpoint /target)
+    rootdisk=$(disks "$rootdev")
+    [ -b "$rootdisk" ] && [ "$(lsblk -dn -o TYPE "$rootdisk")" = disk ] || { echo 'Jobbi BIOS repair: expected one target disk' >&2; exit 1; }
+    bootdev=$(findmnt -n -o SOURCE --target /target/boot)
+    [ "$(disks "$bootdev")" = "$rootdisk" ] || { echo 'Jobbi BIOS repair: /boot is on another disk' >&2; exit 1; }
+    [ "$(lsblk -dn -o RM "$rootdisk" | tr -d ' ')" = 0 ] || { echo 'Jobbi BIOS repair: refusing removable target' >&2; exit 1; }
+    [ "$(lsblk -dn -o TRAN "$rootdisk" | tr -d ' ')" != usb ] || { echo 'Jobbi BIOS repair: refusing USB target' >&2; exit 1; }
+    media=$(findmnt -n -o SOURCE --mountpoint /cdrom || true)
+    if [ -b "$media" ] && [ "$(disks "$media")" = "$rootdisk" ]; then
+        echo 'Jobbi BIOS repair: refusing installer media' >&2; exit 1
+    fi
+    # Do not create a BIOS boot partition or force blocklists on existing disks.
+    table=$(lsblk -dn -o PTTYPE "$rootdisk" | tr -d ' ')
+    case "$table" in
+        gpt)
+            lsblk -nr -o PARTTYPE "$rootdisk" | grep -ixq '21686148-6449-6e6f-744e-656564454649' || { echo 'Jobbi BIOS repair: GPT disk lacks BIOS boot partition; use guided LVM on dedicated OS disk' >&2; exit 1; }
+            ;;
+        dos) ;;
+        *) echo 'Jobbi BIOS repair: unsupported partition table' >&2; exit 1 ;;
+    esac
+    test -s /target/usr/lib/grub/i386-pc/modinfo.sh
+    # Curtin already installed GRUB for this BIOS installation. Reinstall it
+    # explicitly to the verified whole disk, without formatting or --force.
+    curtin in-target --target=/target -- grub-install --target=i386-pc --recheck "$rootdisk"
+    curtin in-target --target=/target -- update-grub
+    # Some old BIOS firmware ignores GPT disks without an active protective
+    # MBR. Set the compatibility flag ONLY for a Legacy BIOS installation.
+    if [ "$table" = gpt ]; then
+        parted -s "$rootdisk" disk_set pmbr_boot on
+    fi
+    sync
+    echo 'Jobbi BIOS repair: GRUB installed to verified internal OS disk'
 fi

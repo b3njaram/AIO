@@ -1,13 +1,23 @@
 #!/usr/bin/env bash
 # Install from a CI-only derivative of the exact candidate ISO, then boot the
-# installed disk with blank UEFI NVRAM and no installation medium.
+# installed disk with no installation medium; UEFI uses blank NVRAM.
 set -euo pipefail
 iso=$(realpath "$1")
+firmware=${3:-UEFI}
+[[ "$firmware" == UEFI || "$firmware" == BIOS ]] || exit 2
 mkdir "$2"
 cd "$2"
+install_fw=()
+reboot_fw=()
+if [[ "$firmware" == UEFI ]]; then
 code=$(dpkg -L ovmf | awk '/\/OVMF_CODE_4M[.]fd$/ {print; exit}')
 vars=$(dpkg -L ovmf | awk '/\/OVMF_VARS_4M[.]fd$/ {print; exit}')
 test -r "$code" && test -r "$vars"
+cp "$vars" install-vars.fd
+cp "$vars" reboot-vars.fd
+install_fw=(-drive "if=pflash,format=raw,readonly=on,file=$code" -drive if=pflash,format=raw,file=install-vars.fd)
+reboot_fw=(-drive "if=pflash,format=raw,readonly=on,file=$code" -drive if=pflash,format=raw,file=reboot-vars.fd)
+fi
 xorriso -osirrox on -indev "$iso" -extract /autoinstall.yaml original.json
 python3 - <<'PY'
 import json, pathlib, secrets, subprocess
@@ -16,7 +26,7 @@ cfg=json.loads(p.read_text())
 a=cfg['autoinstall']
 a.pop('interactive-sections',None)
 a['identity']={'hostname':'jobbi-ci','username':'jobbi','password':subprocess.check_output(['openssl','passwd','-6',secrets.token_urlsafe(32)],text=True).strip()}
-a['storage']={'layout':{'name':'lvm','match':{'path':'/dev/vda'}}}
+a['storage']={'layout':{'name':'lvm','match':{'path':'/dev/sda'}}}
 a['refresh-installer']={'update':False}
 a['apt']={'fallback':'offline-install','geoip':False}
 a['packages']=[]
@@ -50,15 +60,18 @@ menuentry 'Jobbi CI installed-disk regression' {
 PY
 xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yaml -map ci-grub.cfg /boot/grub/grub.cfg -boot_image any replay -commit -end
 truncate -s 96G disk.img
-cp "$vars" install-vars.fd
-common=(-machine q35,accel=tcg -cpu max -smp 4 -m 4096 -display none -nic none -no-reboot -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "file=disk.img,format=raw,if=virtio")
+accel=tcg
+cpu=max
+if [[ -r /dev/kvm && -w /dev/kvm ]]; then accel=kvm; cpu=host; fi
+echo "Testing $firmware, SATA disk, accelerator $accel"
+common=(-machine "q35,accel=$accel" -cpu "$cpu" -smp 4 -m 4096 -display none -nic none -no-reboot -drive "file=disk.img,format=raw,if=ide")
 # Show progress in Actions while retaining the complete serial log.
 touch install.log
 tail -n 0 -F install.log &
 log_pid=$!
 trap 'kill "$log_pid" 2>/dev/null || true' EXIT
 set +e
-timeout --kill-after=20s 55m qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=install-vars.fd -serial file:install.log -cdrom ci-only.iso -boot order=d
+timeout --kill-after=20s 55m qemu-system-x86_64 "${common[@]}" "${install_fw[@]}" -serial file:install.log -cdrom ci-only.iso -boot order=d
 result=$?
 set -e
 kill "$log_pid" 2>/dev/null || true
@@ -71,8 +84,7 @@ if [[ "$result" != 0 ]] || grep -q JOBBI_TARGET_INSTALL_FAILED install.log || ! 
 fi
 # A blank variable store intentionally discards the installer's Ubuntu NVRAM
 # entry, exercising the fallback path on the target disk instead.
-cp "$vars" reboot-vars.fd
-qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=reboot-vars.fd -serial file:disk-boot.log -boot order=c &
+qemu-system-x86_64 "${common[@]}" "${reboot_fw[@]}" -serial file:disk-boot.log -boot order=c &
 vm=$!
 trap 'kill "$vm" 2>/dev/null || true' EXIT
 for attempt in {1..180}; do
@@ -80,7 +92,7 @@ for attempt in {1..180}; do
         kill "$vm" 2>/dev/null || true;wait "$vm" 2>/dev/null || true
         trap - EXIT
         rm -f disk.img ci-only.iso install-vars.fd reboot-vars.fd
-        echo 'Installed internal disk booted with fresh UEFI variables and no ISO'
+        echo "Installed $firmware internal SATA disk booted without ISO"
         exit 0
     fi
     kill -0 "$vm" || break
