@@ -33,18 +33,19 @@ a['late-commands']=[repair,
     'curtin in-target -- systemctl enable jobbi-ci-boot.service',
     'echo JOBBI_TARGET_INSTALL_COMPLETE > /dev/ttyS0']
 pathlib.Path('autoinstall.yaml').write_text(json.dumps(cfg))
-p=pathlib.Path('grub.cfg')
-s=p.read_text()
-lines=[]
-n=0
-for line in s.splitlines():
-    if line.lstrip().startswith(('linux ','linuxefi ')) and '/casper/vmlinuz' in line:
-        if '---' not in line:raise SystemExit('Unexpected installer kernel line')
-        line=line.replace('---','autoinstall console=ttyS0,115200 ---',1);n+=1
-    lines.append(line)
-assert n>0
-p.write_text('set timeout=2\n'+'\n'.join(lines)+'\n')
+# The upstream GRUB file may chain-load a different configuration, so it
+# is not a reliable place to search for literal linux commands.
+# Only the disposable CI derivative receives this deterministic menu.
+pathlib.Path('grub.cfg').write_text("""set default=0
+set timeout=2
+menuentry 'Jobbi CI installed-disk regression' {
+    search --no-floppy --file --set=root /casper/vmlinuz
+    linux /casper/vmlinuz autoinstall console=ttyS0,115200 ---
+    initrd /casper/initrd
+}
+""")
 PY
+xorriso -indev "$iso" -find /casper/vmlinuz -exec lsdl -- -find /casper/initrd -exec lsdl --
 xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yaml -map grub.cfg /boot/grub/grub.cfg -boot_image any replay -commit -end
 truncate -s 96G disk.img
 cp "$vars" install-vars.fd
