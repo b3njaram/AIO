@@ -1,0 +1,89 @@
+name: Audit published ISO e013148 (no rebuild)
+on:
+  push:
+    branches: [audit/iso-e013148]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  scan:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - uses: actions/download-artifact@v4
+        with:
+          name: JobbiSoft-Home-1.0-RC-e013148b14e3854350a68c05f1887c3b8be422c7
+          run-id: 46366673726
+          github-token: ${{ github.token }}
+          path: /tmp/published
+      - name: Inspect exact published ISO and checksum
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/iso-audit
+          cd /tmp/published
+          sha256sum -c SHA256SUMS
+          echo '40cb45446681e02551a4c772bf2020d8d78b4ec1f4f82d94ab5516f6165ee8bb  JobbiSoft-Home-1.0-RC.iso' | sha256sum -c -
+          test "$(cat REVISION)" = e013148b14e3854350a68c05f1887c3b8be422c7
+          iso="$PWD/JobbiSoft-Home-1.0-RC.iso"
+          xorriso -indev "$iso" -report_system_area plain -report_el_torito plain 2>&1 | tee /tmp/iso-audit/boot-layout.log
+          xorriso -osirrox on -indev "$iso" -extract /autoinstall.yaml /tmp/iso-audit/embedded.json -extract /boot/grub /tmp/iso-audit/grub
+          cmp autoinstall.yaml /tmp/iso-audit/embedded.json
+          python3 - <<'PY'
+          import json, subprocess, shlex, pathlib, struct, zlib
+          a=json.loads(pathlib.Path('/tmp/iso-audit/embedded.json').read_text())['autoinstall']
+          assert a['interactive-sections']==['storage','identity']
+          assert 'storage' not in a
+          cmd=shlex.split(a['late-commands'][-1])
+          assert cmd[:2]==['bash','-c']
+          subprocess.run(['bash','-n'],input=cmd[2],text=True,check=True)
+          print('Embedded seed syntax valid; storage and identity interactive')
+          with open('JobbiSoft-Home-1.0-RC.iso','rb') as f:
+              mbr=f.read(512)
+              assert mbr[510:]==b'\x55\xaa'
+              print('MBR partition entries:',[(e[0],e[4],*struct.unpack_from('<II',e,8)) for e in [mbr[i:i+16] for i in range(446,510,16)]])
+              header=f.read(512)
+              assert header[:8]==b'EFI PART'
+              size,crc=struct.unpack_from('<II',header,12)
+              assert 92<=size<=512
+              assert zlib.crc32(header[:16]+b'\0'*4+header[20:size])==crc
+              lba,n,sz,crc=struct.unpack_from('<QIII',header,72)
+              assert 0<n<=1024 and 128<=sz<=1024
+              f.seek(lba*512)
+              assert zlib.crc32(f.read(n*sz))==crc
+              print('Primary GPT header and partition-array CRC valid')
+          PY
+          xorriso -indev "$iso" -check_media use=indev what=disc report=blocks -- 2>&1 | tee /tmp/iso-audit/media-read.log
+      - name: Boot exact image as a removable USB device in legacy firmware
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd /tmp/iso-audit
+          truncate -s 96G target.img
+          touch usb-bios.log
+          qemu-system-x86_64 -machine pc,accel=tcg -cpu max -smp 2 -m 3072 -display none -nic none -no-reboot -serial file:usb-bios.log -monitor unix:monitor.sock,server=on,wait=off -drive file=target.img,format=raw,if=ide -usb -drive if=none,id=installusb,format=raw,readonly=on,file=/tmp/published/JobbiSoft-Home-1.0-RC.iso -device usb-storage,drive=installusb,removable=on,bootindex=1 &
+          vm=$!
+          trap 'kill "$vm" 2>/dev/null || true' EXIT
+          for i in {1..120}; do
+            if grep -a -q JOBBI_RC_INSTALLER_READY usb-bios.log; then
+              echo 'Exact published ISO reached installer from removable USB on legacy PC firmware'
+              exit 0
+            fi
+            kill -0 "$vm" || break
+            if [[ "$i" == 3 || "$i" == 6 ]]; then
+              python3 -c 'import socket; s=socket.socket(socket.AF_UNIX); s.settimeout(3); s.connect("monitor.sock"); s.recv(4096); s.sendall(b"sendkey ret\\n"); s.close()' || true
+            fi
+            sleep 5
+          done
+          tail -n 80 usb-bios.log
+          exit 1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: exact-iso-audit-e013148
+          path: |
+            /tmp/iso-audit/*.log
+            /tmp/iso-audit/grub/
+            /tmp/iso-audit/embedded.json
