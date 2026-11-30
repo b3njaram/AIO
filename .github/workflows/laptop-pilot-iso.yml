@@ -13,6 +13,11 @@ jobs:
       - uses: actions/checkout@v4
       - run: |
           bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - name: Validate installer scripts before downloading Ubuntu
+        run: |
+          bash -n scripts/laptop-boot-repair.sh
+          bash -n scripts/laptop-installed-disk-vm.sh
+          python3 -m unittest discover -s scripts -p test_laptop_iso.py
       - name: Build reusable connected installer
         run: |
           curl --fail --location --retry 3 --max-time 900 https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso -o /tmp/ubuntu.iso

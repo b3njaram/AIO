@@ -50,3 +50,8 @@ class Tests(unittest.TestCase):
         for required in ('rootdisk=$(disks','espdisk=$(disks','refusing installer media','refusing removable target','shimx64.efi:BOOTX64.EFI','grubx64.efi:grubx64.efi','grub.cfg:grub.cfg','conflicting EFI fallback','cmp -s','efibootmgr -c -d "$espdisk" -p "$partnum"'):
             self.assertIn(required,script)
         self.assertLess(script.index('target root and EFI partition'),script.index('mkdir -p "$fallback"'))
+
+    def test_boot_repair_script_single_legacy_branch(self):
+        self.assertEqual(m.BOOT_CHECK.count('BIOS target kernel'),1)
+        self.assertIn("grep -Eq '^[1-9][0-9]*$'; then",m.BOOT_CHECK)
+        subprocess.run(['bash','-n',str(Path(__file__).with_name('laptop-boot-repair.sh'))],check=True)

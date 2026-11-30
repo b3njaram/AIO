@@ -22,7 +22,10 @@ a['apt']={'fallback':'offline-install','geoip':False}
 a['packages']=[]
 a['updates']='security'
 a['shutdown']='poweroff'
-a['error-commands']=["timeout 20 sh -c 'tail -n 120 /var/log/installer/subiquity-server-debug.log /var/log/installer/curtin-install.log > /dev/ttyS0 2>&1' || true"]
+a['error-commands']=[
+    'echo JOBBI_TARGET_INSTALL_FAILED > /dev/ttyS0',
+    "timeout 30 sh -c 'tail -n 220 /var/log/installer/curtin-install.log /var/log/installer/subiquity-server-debug.log > /dev/ttyS0 2>&1' || true",
+    'systemctl poweroff --no-block || true']
 # The first-boot app stack needs internet and is covered separately. Keep the
 # production boot repair command exactly as-is; replace only nginx/provisioning.
 a.pop('user-data',None)
@@ -49,11 +52,19 @@ xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yam
 truncate -s 96G disk.img
 cp "$vars" install-vars.fd
 common=(-machine q35,accel=tcg -cpu max -smp 4 -m 4096 -display none -nic none -no-reboot -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "file=disk.img,format=raw,if=virtio")
+# Show progress in Actions while retaining the complete serial log.
+touch install.log
+tail -n 0 -F install.log &
+log_pid=$!
+trap 'kill "$log_pid" 2>/dev/null || true' EXIT
 set +e
 timeout --kill-after=20s 55m qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=install-vars.fd -serial file:install.log -cdrom ci-only.iso -boot order=d
 result=$?
 set -e
-if [[ "$result" != 0 ]] || ! grep -q JOBBI_TARGET_INSTALL_COMPLETE install.log; then
+kill "$log_pid" 2>/dev/null || true
+wait "$log_pid" 2>/dev/null || true
+trap - EXIT
+if [[ "$result" != 0 ]] || grep -q JOBBI_TARGET_INSTALL_FAILED install.log || ! grep -q JOBBI_TARGET_INSTALL_COMPLETE install.log; then
     echo "Installer did not complete (QEMU status $result)" >&2
     tail -n 120 install.log || true
     exit 1
