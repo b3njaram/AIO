@@ -8,7 +8,7 @@ permissions:
 jobs:
   iso:
     runs-on: ubuntu-24.04
-    timeout-minutes: 38
+    timeout-minutes: 100
     steps:
       - uses: actions/checkout@v4
       - run: |
@@ -33,12 +33,6 @@ jobs:
           path: |
             /tmp/jobbi-rc/SHA256SUMS
             /tmp/jobbi-rc/REVISION
-      - uses: actions/upload-artifact@v4
-        with:
-          name: JobbiSoft-Home-1.0-RC-${{ github.sha }}
-          path: /tmp/jobbi-rc/
-          compression-level: 0
-          retention-days: 14
       - name: Boot the downloadable ISO under BIOS and UEFI
         run: bash scripts/laptop-iso-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-firmware
       - uses: actions/upload-artifact@v4
@@ -46,3 +40,16 @@ jobs:
         with:
           name: firmware-boot-${{ github.sha }}
           path: /tmp/jobbi-firmware/
+      - name: Install Ubuntu and boot internal disk without ISO or NVRAM entry
+        run: bash scripts/laptop-installed-disk-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-disk-boot
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-disk-boot-${{ github.sha }}
+          path: /tmp/jobbi-disk-boot/*.log
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobbiSoft-Home-1.0-RC-${{ github.sha }}
+          path: /tmp/jobbi-rc/
+          compression-level: 0
+          retention-days: 14

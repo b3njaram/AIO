@@ -33,7 +33,7 @@ class Tests(unittest.TestCase):
     def test_bad_revision(self):
         with self.assertRaises(ValueError):m.config('main')
 
-    def test_installed_disk_check_is_read_only_and_checks_uefi(self):
+    def test_installed_disk_check_repairs_only_validated_uefi_target(self):
         import shlex
         cfg=m.config('a'*40)['autoinstall']
         cmd=shlex.split(cfg['late-commands'][-1])
@@ -42,5 +42,11 @@ class Tests(unittest.TestCase):
         subprocess.run(['bash','-n'],input=cmd[2],text=True,check=True)
         for required in ('mountpoint -q /target','/target/boot/grub/grub.cfg','/target/boot/efi/EFI/ubuntu/shimx64.efi','/target/boot/efi/EFI/ubuntu/grubx64.efi','efibootmgr -v'):
             self.assertIn(required,cmd[2])
-        for forbidden in ('grub-install','mkfs','wipefs','efibootmgr -c'):
+        for forbidden in ('grub-install','mkfs','wipefs'):
             self.assertNotIn(forbidden,cmd[2])
+
+    def test_fallback_scope_and_signed_loader(self):
+        script=m.BOOT_CHECK
+        for required in ('rootdisk=$(disks','espdisk=$(disks','refusing installer media','refusing removable target','shimx64.efi:BOOTX64.EFI','grubx64.efi:grubx64.efi','grub.cfg:grub.cfg','conflicting EFI fallback','cmp -s','efibootmgr -c -d "$espdisk" -p "$partnum"'):
+            self.assertIn(required,script)
+        self.assertLess(script.index('target root and EFI partition'),script.index('mkdir -p "$fallback"'))

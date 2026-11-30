@@ -1,0 +1,72 @@
+#!/usr/bin/env bash
+# Install from a CI-only derivative of the exact candidate ISO, then boot the
+# installed disk with blank UEFI NVRAM and no installation medium.
+set -euo pipefail
+iso=$(realpath "$1")
+mkdir "$2"
+cd "$2"
+out=$PWD
+code=$(dpkg -L ovmf | awk '/\/OVMF_CODE_4M[.]fd$/ {print; exit}')
+vars=$(dpkg -L ovmf | awk '/\/OVMF_VARS_4M[.]fd$/ {print; exit}')
+test -r "$code" && test -r "$vars"
+xorriso -osirrox on -indev "$iso" -extract /autoinstall.yaml original.json -extract /boot/grub/grub.cfg grub.cfg
+python3 - <<'PY'
+import json, pathlib, secrets, subprocess
+p=pathlib.Path('original.json')
+cfg=json.loads(p.read_text())
+a=cfg['autoinstall']
+a.pop('interactive-sections',None)
+a['identity']={'hostname':'jobbi-ci','username':'jobbi','password':subprocess.check_output(['openssl','passwd','-6',secrets.token_urlsafe(32)],text=True).strip()}
+a['storage']={'layout':{'name':'lvm','match':{'path':'/dev/vda'}}}
+a['refresh-installer']={'update':False}
+a['apt']={'fallback':'offline-install','geoip':False}
+a['packages']=[]
+a['updates']='security'
+a['shutdown']='poweroff'
+# The first-boot app stack needs internet and is covered separately. Keep the
+# production boot repair command exactly as-is; replace only nginx/provisioning.
+a.pop('user-data',None)
+repair=a['late-commands'][-1]
+assert 'BOOTX64.EFI' in repair and 'refusing installer media' in repair
+a['late-commands']=[repair,
+    "printf '[Unit]\\nDescription=Jobbi installed disk boot proof\\n[Service]\\nType=oneshot\\nExecStart=/bin/sh -c \"echo JOBBI_INSTALLED_DISK_BOOTED > /dev/ttyS0\"\\n[Install]\\nWantedBy=multi-user.target\\n' > /target/etc/systemd/system/jobbi-ci-boot.service",
+    'curtin in-target -- systemctl enable jobbi-ci-boot.service',
+    'echo JOBBI_TARGET_INSTALL_COMPLETE > /dev/ttyS0']
+pathlib.Path('autoinstall.yaml').write_text(json.dumps(cfg))
+p=pathlib.Path('grub.cfg')
+s=p.read_text()
+lines=[]
+n=0
+for line in s.splitlines():
+    if line.lstrip().startswith(('linux ','linuxefi ')) and '/casper/vmlinuz' in line:
+        if '---' not in line:raise SystemExit('Unexpected installer kernel line')
+        line=line.replace('---','autoinstall console=ttyS0,115200 ---',1);n+=1
+    lines.append(line)
+assert n>0
+p.write_text('set timeout=2\n'+'\n'.join(lines)+'\n')
+PY
+xorriso -indev "$iso" -outdev ci-only.iso -map autoinstall.yaml /autoinstall.yaml -map grub.cfg /boot/grub/grub.cfg -boot_image any replay -commit -end
+truncate -s 96G disk.img
+cp "$vars" install-vars.fd
+common=(-machine q35,accel=tcg -cpu max -smp 4 -m 4096 -display none -nic none -no-reboot -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "file=disk.img,format=raw,if=virtio")
+timeout --kill-after=20s 55m qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=install-vars.fd -serial file:install.log -cdrom ci-only.iso -boot order=d
+grep -q JOBBI_TARGET_INSTALL_COMPLETE install.log
+# A blank variable store intentionally discards the installer's Ubuntu NVRAM
+# entry, exercising the fallback path on the target disk instead.
+cp "$vars" reboot-vars.fd
+qemu-system-x86_64 "${common[@]}" -drive if=pflash,format=raw,file=reboot-vars.fd -serial file:disk-boot.log -boot order=c &
+vm=$!
+trap 'kill "$vm" 2>/dev/null || true' EXIT
+for attempt in {1..180}; do
+    if grep -q JOBBI_INSTALLED_DISK_BOOTED disk-boot.log; then
+        kill "$vm" 2>/dev/null || true;wait "$vm" 2>/dev/null || true
+        trap - EXIT
+        rm -f disk.img ci-only.iso install-vars.fd reboot-vars.fd
+        echo 'Installed internal disk booted with fresh UEFI variables and no ISO'
+        exit 0
+    fi
+    kill -0 "$vm" || break
+    sleep 5
+done
+echo 'Installed disk failed to reach multi-user boot' >&2
+exit 1
