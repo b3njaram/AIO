@@ -23,6 +23,9 @@ class Session:
         if self.lan:
             result['options']=pilot_options.read(self.instance)
             result['tailnet']=pilot_options.tailnet_status()
+            import fleet_agent
+            try:result['fleet_agent']=fleet_agent.status(self.instance)
+            except (OSError,ValueError,TypeError):result['fleet_agent']='review'
         return result
     def optional(self,data):
         if not self.lan or not self.active() or self.done!=set(self.apps):raise ValueError('Complete core accounts in the paired local setup first')
@@ -45,6 +48,19 @@ class Session:
         with self.lock:
             if not self.active():raise ValueError('Setup expired')
             pilot_options.tailnet_connect()
+        return self.status()
+    def fleet_support(self,data):
+        if not self.lan or not self.active() or self.done!=set(self.apps):raise ValueError('Complete paired core accounts first')
+        import fleet_agent
+        with self.lock:
+            if not self.active():raise ValueError('Setup expired')
+            self.adapter.env_for(self.instance)
+            if set(data)=={'action','code','consent'} and data['action']=='enable' and data['consent'] is True:
+                fleet_agent.operate(self.instance,'enable',data['code'],True)
+            elif data=={'action':'disable'}:
+                result=fleet_agent.operate(self.instance,'disable')
+                return {**self.status(),'fleet_notice':result}
+            else:raise ValueError('Explicit enrollment consent required')
         return self.status()
     def indexers(self,data):
         if not self.lan or not self.active() or 'movies' not in self.done:raise ValueError('Verify the movie owner first')
@@ -144,6 +160,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(200,self.server.session.recheck(data))
             elif self.path=='/api/tailnet':
                 self.send(200,self.server.session.enroll(data))
+            elif self.path=='/api/fleet-support':
+                self.send(200,self.server.session.fleet_support(data))
             elif self.path=='/api/indexers':
                 self.send(200,self.server.session.indexers(data))
             elif self.path=='/api/finish-tailnet':

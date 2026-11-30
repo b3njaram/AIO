@@ -1,0 +1,14 @@
+# JobbiSoft outbound management agent (phase 1)
+
+This agent reports only an explicitly authorized health summary to https://fleet-api.jobbisoft.com.mx. It does not use SSH, customer Tailscale membership, customer port forwarding, or a remote command channel. It does not send file contents, usernames, passwords, or raw logs. It sends device hostname and configured service inventory on enrollment, then sanitized health reports every 15 minutes on the installed timer. The fixed HTTPS endpoint uses normal certificate verification and never follows redirects.
+
+In the private Fleet dashboard generate a one-use invitation in Discovery, then enter it in the local first-boot wizard's optional JobbiSoft Support section. Customers may skip it. For an existing installation, as its original non-root operator, run:
+
+    python3 /opt/jobbi-aio/scripts/fleet_agent.py /srv/jobbi-data/laptop-test enable --consent
+    python3 /opt/jobbi-aio/scripts/fleet_agent.py /srv/jobbi-data/laptop-test status
+
+Enter the code at the hidden prompt. The host must already have a recent health snapshot and a reachable management endpoint. New first-boot installations install a timer; for existing instances install the matching reviewed health units with the same arguments originally used or use an equivalent dedicated non-root timer. Do not replace differing existing units blindly. To stop reporting immediately and attempt server-side revocation:
+
+    python3 /opt/jobbi-aio/scripts/fleet_agent.py /srv/jobbi-data/laptop-test disable
+
+If the remote endpoint is unreachable, local reporting stops; ask the technician to revoke the server credential. The admin website remains private and only the receiver is published. No update execution or remote technician session is implemented by this phase. Physical and cross-network qualification are required.
