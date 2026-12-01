@@ -47,6 +47,20 @@ class Tests(unittest.TestCase):
             self.assertIn('HEALTHCHECK',source)
             self.assertIn(endpoint,source)
         self.assertRegex((PATCHES/'Dockerfile.slskd').read_text(),r'USER 1000:1000\s*$')
+    def test_dashboard_runtime_security_floors(self):
+        recipe=(ROOT/'deploy/dashboard/Dockerfile').read_text()
+        self.assertRegex(recipe,r'^FROM python:3\.13-alpine@sha256:[0-9a-f]{64}\n')
+        block=recipe.split('RUN set -eu;',1)[1].split('\nRUN python -m pip',1)[0]
+        for spec in ('libcrypto3>=3.5.9-r1','libssl3>=3.5.9-r1','zlib>=1.4-r0'):
+            self.assertIn(spec,block)
+        self.assertIn('apk info -e "$pkg"',block)
+        self.assertIn('apk version -t "$actual" "$floor"',block)
+        self.assertIn('ssl.CERT_REQUIRED',block)
+        self.assertIn('zlib.decompress(zlib.compress(data))',block)
+        self.assertNotIn('--allow-untrusted',block)
+        self.assertIn('USER 65534:65534\n',recipe)
+        self.assertIn('127.0.0.1:8080/healthz',recipe)
+        subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)
