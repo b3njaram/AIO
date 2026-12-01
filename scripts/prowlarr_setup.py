@@ -48,7 +48,11 @@ def editable(row):
         if not isinstance(name,str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}',name):continue
         if f.get('hidden') or kind not in ('textbox','password','number','checkbox','select','url','tag'):continue
         if kind=='tag':continue
-        item={'name':name,'label':str(f.get('label') or name)[:160],'type':kind}
+        item={'name':name,'label':str(f.get('label') or name)[:160],'type':kind,
+              'required':f['required'] if type(f.get('required')) is bool else None,
+              'has_default':f.get('value') is not None and f.get('value')!='',
+              'help':str(f.get('helpText') or '')[:400]}
+        # Never return raw default values, password fields, or credential contents.
         if kind=='select':
             choices=[{'value':o['value'],'label':str(o.get('name',''))[:160]}
                      for o in f.get('selectOptions') or [] if isinstance(o,dict) and type(o.get('value')) in (str,int)]
@@ -63,11 +67,17 @@ def privacy(row):
 
 def handle(call,request):
     action=request.get('action')
+    if action=='test-installed' and set(request)=={'action','indexer_id'} and type(request['indexer_id']) is int:
+        row=next((x for x in call('/api/v1/indexer') if x.get('id')==request['indexer_id']),None)
+        if row is None:raise ValueError('Installed indexer not found')
+        try:call('/api/v1/indexer/test',row)
+        except ValueError:return {'tested':False,'name':str(row.get('name',''))[:160]}
+        return {'tested':True,'name':str(row.get('name',''))[:160]}
     if action=='list' and set(request)=={'action'}:
         rows=catalog(call)
         existing=call('/api/v1/indexer')
         return {'templates':sorted([{'id':k,'name':v['name'][:160],'protocol':str(v.get('protocol',''))[:24],'privacy':privacy(v)} for k,v in rows.items()],key=lambda x:x['name'].casefold()),
-                'installed':[{'name':str(v.get('name',''))[:160],'enabled':v.get('enable') is True} for v in existing]}
+                'installed':[{'id':v.get('id'),'name':str(v.get('name',''))[:160],'enabled':v.get('enable') is True} for v in existing]}
     if action not in ('fields','add') or set(request)!=({'action','id'} if action=='fields' else {'action','id','name','values','consent'}):
         raise ValueError('Invalid indexer operation')
     row=catalog(call).get(request['id'])
@@ -80,6 +90,9 @@ def handle(call,request):
     name=name.strip()
     if any(str(x.get('name','')).casefold()==name.casefold() for x in call('/api/v1/indexer')):
         raise ValueError('Indexer name already exists; no duplicate created')
+    for key,field in fields.items():
+        if field['required'] is True and not field['has_default'] and (key not in values or values[key]==''):
+            raise ValueError('A required provider field is missing')
     for key,v in values.items():
         field=fields[key];kind=field['type']
         if kind=='checkbox':
@@ -96,8 +109,11 @@ def handle(call,request):
     payload={**row,'name':name,'enable':True}
     payload.pop('id',None)
     payload['fields']=[{**f,**({'value':values[f['name']]} if f.get('name') in values else {})} for f in row.get('fields',[])]
-    call('/api/v1/indexer/test',payload)
-    created=call('/api/v1/indexer',payload)
+    try:call('/api/v1/indexer/test',payload)
+    except ValueError:return {'created':False,'tested':False,'state':'test_failed'}
+    try:created=call('/api/v1/indexer',payload)
+    except ValueError:return {'created':False,'tested':True,'state':'creation_unconfirmed'}
     if not isinstance(created,dict) or not isinstance(created.get('id'),int):
         raise ValueError('Creation not confirmed; refresh installed indexers before retry')
-    return {'created':True,'name':name}
+    confirmed=next((x for x in call('/api/v1/indexer') if x.get('id')==created['id'] and x.get('name')==name),None)
+    return {'created':confirmed is not None,'tested':True,'name':name,'state':'added' if confirmed is not None else 'creation_unconfirmed'}
