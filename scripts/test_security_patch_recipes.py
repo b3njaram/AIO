@@ -111,6 +111,25 @@ class Tests(unittest.TestCase):
         postgres=(PATCHES/'Dockerfile.postgres').read_text()
         self.assertEqual(postgres.count('\nUSER postgres\n'),2)
         self.assertTrue(postgres.endswith('USER postgres\n'))
+    def test_third_party_os_package_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        for name,floors in {
+            'prowlarr':('libcrypto3=3.5.9-r2','busybox=1.37.0-r32'),
+            'navidrome':('libxml2=2.13.9-r2','libpng=1.6.59-r0','busybox=1.37.0-r21'),
+            'torrserver':('busybox=1.36.1-r21',),
+            'immich-redis':('openssl=3.5.9-r2',),
+            'pihole':('libexpat=2.11.0-r0',),
+            'vaultwarden':('zlib=1.4-r0','busybox=1.37.0-r32'),
+            'immich-db':('libc6=2.36-9+deb12u14','libxml2=2.9.14+dfsg-1.3~deb12u6')
+        }.items():
+            block=re.search(r'^  '+name+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            for floor in floors:self.assertIn(floor,block)
+        for filename in ('Dockerfile.postgres','Dockerfile.invidious'):
+            self.assertIn('busybox=1.37.0-r32',(PATCHES/filename).read_text())
+        slskd=(PATCHES/'Dockerfile.slskd').read_text().split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        self.assertIn('libc6=2.39-0ubuntu8.12',slskd)
+        self.assertIn('--only-upgrade --no-remove',slskd)
+        subprocess.run(['sh','-n'],input=slskd,text=True,check=True)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)

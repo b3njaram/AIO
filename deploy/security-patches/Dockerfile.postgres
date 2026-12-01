@@ -25,5 +25,5 @@ USER postgres
 
 FROM runtime AS alpine_patched
 RUN --mount=type=bind,source=alpine-patch.sh,target=/tmp/jobbi-patch.sh,ro \
-    sh /tmp/jobbi-patch.sh 'libxml2=2.13.9-r3'
+    sh /tmp/jobbi-patch.sh 'libxml2=2.13.9-r3 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32'
 USER postgres

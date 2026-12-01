@@ -36,8 +36,9 @@ def invidious_builds(images, context='./security-patches'):
             'args': {'BASE_IMAGE': pinned(images['postgres'],'docker.io/library/postgres'),
                      'DEBIAN_CODENAME': 'bookworm',
                      'PACKAGE_FLOORS': ' '.join(
-                         name+'=1.5.2-6+deb12u3' for name in
-                         ('libpam-modules','libpam-modules-bin','libpam-runtime','libpam0g'))}}},
+                         [name+'=1.5.2-6+deb12u3' for name in
+                         ('libpam-modules','libpam-modules-bin','libpam-runtime','libpam0g')]
+                         + ['libzstd1=1.5.4+dfsg2-5+deb12u1','zstd=1.5.4+dfsg2-5+deb12u1','zlib1g=1:1.2.13.dfsg-1+deb12u1'])}}},
         'invidious-companion': {'image': pinned(images['companion'],'quay.io/invidious/invidious-companion')},
     }
 
