@@ -97,6 +97,20 @@ class Tests(unittest.TestCase):
         for command in re.findall(r'(?ms)^        RUN set -eu;.*?(?=^        (?:RUN|COPY|EXPOSE|CMD|#)|\Z)',inline):
             shell=command.removeprefix('        RUN ').replace('$$','$')
             subprocess.run(['sh','-n'],input=shell,text=True,check=True)
+    def test_explicit_vendor_health_probes_and_postgres_user(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        recipe=(PATCHES/'Dockerfile.alpine').read_text()
+        self.assertIn('HEALTHCHECK --interval=',recipe)
+        self.assertIn('valkey-cli -h 127.0.0.1 ping',recipe)
+        for name,mode in (('navidrome','navidrome'),('prowlarr','prowlarr'),('torrserver','torrserver'),('immich-redis','valkey'),('pihole','pihole')):
+            block=re.search(r'^  '+name+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            self.assertIn("HEALTH_MODE: '"+mode+"'",block)
+        deb=(PATCHES/'Dockerfile.debian').read_text()
+        for path in ('127.0.0.1:3003/ping','127.0.0.1:2283/api/server/ping','127.0.0.1/status.php'):
+            self.assertIn(path,deb)
+        postgres=(PATCHES/'Dockerfile.postgres').read_text()
+        self.assertEqual(postgres.count('\nUSER postgres\n'),2)
+        self.assertTrue(postgres.endswith('USER postgres\n'))
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)

@@ -21,7 +21,9 @@ ARG PACKAGE_FLOORS
 RUN --mount=type=bind,from=build,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/jobbi-build-ca.pem,ro \
     --mount=type=bind,source=debian-patch.sh,target=/tmp/jobbi-patch.sh,ro \
     sh /tmp/jobbi-patch.sh "$DEBIAN_CODENAME" "$PACKAGE_FLOORS"
+USER postgres
 
 FROM runtime AS alpine_patched
 RUN --mount=type=bind,source=alpine-patch.sh,target=/tmp/jobbi-patch.sh,ro \
     sh /tmp/jobbi-patch.sh 'libxml2=2.13.9-r3'
+USER postgres

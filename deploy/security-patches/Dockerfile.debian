@@ -37,6 +37,9 @@ RUN --mount=type=bind,source=immich-ml-requirements.txt,target=/tmp/requirements
 RUN --network=none --mount=type=bind,source=check-ml.py,target=/tmp/check-ml.py,ro \
     /usr/local/bin/python -m pip --python /opt/venv check && /opt/venv/bin/python /tmp/check-ml.py
 
+# Check the model API rather than merely whether its Python process exists.
+HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["/opt/venv/bin/python","-c","import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:3003/ping',timeout=5); assert r.status==200"]
+
 # Keep Immich on the same PostgreSQL package vendor and major version.
 FROM patched AS immich_server
 ADD --chmod=0644 --checksum=sha256:0144068502a1eddd2a0280ede10ef607d1ec592ce819940991203941564e8e76 https://www.postgresql.org/media/keys/ACCC4CF8.asc /tmp/jobbi-pgdg.asc
@@ -66,4 +69,8 @@ RUN --network=none --mount=type=bind,from=npm_archives,source=/archives,target=/
     --mount=type=bind,source=immich-npm-security.json,target=/tmp/jobbi-immich-npm.json,ro \
     node /tmp/jobbi-immich-npm.cjs /tmp/jobbi-immich-npm.json
 
+HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["node","-e","fetch('http://127.0.0.1:2283/api/server/ping',{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+
 FROM patched AS application
+# Nextcloud's public status endpoint does not require customer credentials.
+HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["php","-r","$context=stream_context_create(['http'=>['timeout'=>5]]); $body=@file_get_contents('http://127.0.0.1/status.php',false,$context); $status=json_decode($body?:'',true); exit(is_array($status)&&($status['installed']??false)&&!($status['maintenance']??true)?0:1);"]
