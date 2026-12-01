@@ -25,8 +25,9 @@ def snapshot(i):
     rows=[]
     for cid in ids:
         if not re.fullmatch('[a-f0-9]{12,64}',cid):raise ValueError('Invalid container identity')
-        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',cid]).split('|')
-        ident,service,running,policy,retries,health=fields
+        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}',cid]).split('|')
+        ident,service,running,policy,retries,rawstate=fields
+        health=(json.loads(rawstate).get("Health") or {}).get("Status","none")
         if not re.fullmatch('[a-f0-9]{64}',ident) or not re.fullmatch('[a-z0-9][a-z0-9_-]*',service) or policy not in ('no','always','unless-stopped','on-failure') or running not in ('true','false') or not retries.isdigit():raise ValueError('Invalid container state')
         rows.append({'id':ident,'service':service,'running':running=='true','health':health,'restart':policy+(':'+retries if policy=='on-failure' and int(retries)>0 else '')})
     if not rows or len({x['service'] for x in rows})!=len(rows):raise ValueError('Require one existing container per service')
@@ -117,6 +118,12 @@ def restore_source(anchor,j,s,t):
     state(anchor,j,'rolling-back');stop(t)
     set_candidate(t,'retained')
     policies(s,j['source_rows'],True)
+    if j.get('update'):
+        hold=s/'.upgrade-hold.json'
+        if hold.exists():
+            if private_json(hold).get('update') is not True:raise ValueError('Unexpected upgrade hold')
+            hold.unlink()
+        (s/'.app-update-intent.json').unlink(missing_ok=True)
     (s/HOLD).unlink(missing_ok=True)
     names=[x['service'] for x in j['source_rows'] if x['running']]
     try:
@@ -131,7 +138,7 @@ def restore_source(anchor,j,s,t):
 def lock(i,stack):
     f=stack.enter_context((i/'.backup.lock').open('a'))
     fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
-def promote(anchor,source,name,b,confirmed):
+def promote(anchor,source,name,b,confirmed,update_rows=None):
     if confirmed is not True:raise ValueError('Explicit restore-point and downtime approval required')
     if resolve(anchor)!=source:raise ValueError('Production instance changed')
     target=sibling(anchor,name)
@@ -141,16 +148,28 @@ def promote(anchor,source,name,b,confirmed):
         lock(source,stack);lock(target,stack)
         mark=private_json(target/MARK)
         if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
-        if any((x/n).exists() for x in (source,target) for n in ('.backup-running-services','.upgrade-hold.json',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')):raise ValueError('Resolve existing maintenance')
+        if any((x/n).exists() for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')) or (target/'.upgrade-hold.json').exists():raise ValueError('Resolve existing maintenance')
+        update=update_rows is not None
+        hold=source/'.upgrade-hold.json'
+        if update:
+            h=private_json(hold)
+            if h.get('update') is not True or h.get('state')!='held' or sorted(h['services'])!=sorted(x['service'] for x in update_rows if x['running']):raise ValueError('Fresh update hold required')
+        elif hold.exists() or (source/'.app-update-intent.json').exists() or 'update_tag' in mark:raise ValueError('Resolve existing update')
         archive=b/mark['archive']
         if archive.parent!=b or archive.is_symlink() or not re.fullmatch(re.escape('jobbi-'+source.name)+r'-\d{8}T\d{6}Z',archive.name) or hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest()!=mark['manifest']:raise ValueError('Recovery archive changed')
         files=verified_archives(archive)
         if 'all-images.tar.gz' not in files:raise ValueError('Production recovery requires an all-images backup')
         ae,ac,ar=metadata(files['instance.tar.gz'])
-        if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name or ar!=json.loads((target/'release.json').read_text()):raise ValueError('Recovery archive identity mismatch')
+        target_release=json.loads((target/'release.json').read_text())
+        if update:
+            from release_updates import contract
+            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads((target/'image-inventory.json').read_text())['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
+        elif ar!=target_release:raise ValueError('Recovery archive release mismatch')
+        if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name:raise ValueError('Recovery archive identity mismatch')
         compare(target)
-        sr=snapshot(source);tr=snapshot(target)
-        if not any(x['running'] for x in sr) or any(x['running'] for x in tr):raise ValueError('Require running original and stopped candidate')
+        current_source=snapshot(source);tr=snapshot(target)
+        sr=update_rows if update else current_source
+        if any(x['running'] for x in tr) or (update and (any(x['running'] or x['restart']!='no' for x in current_source) or {x['id'] for x in current_source}!={x['id'] for x in sr})) or (not update and not any(x['running'] for x in sr)):raise ValueError('Source/candidate runtime state differs')
         # Preflight production origin compatibility before any service interruption.
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
         if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
@@ -170,10 +189,12 @@ def promote(anchor,source,name,b,confirmed):
         if prior:
             history=anchor/('.cutover-history-'+str(time.time_ns())+'.json')
             write(history,prior)
-        j={'schema':1,'anchor':anchor.name,'source':source.name,'target':target.name,'archive':archive.name,'source_rows':sr,'target_rows':tr,'state':'prepared'}
+        j={'schema':1,'anchor':anchor.name,'source':source.name,'target':target.name,'archive':archive.name,'source_rows':sr,'target_rows':tr,'state':'prepared','update':update}
         save(anchor,j)
         try:
-            hold_source(source,j);state(anchor,j,'held')
+            hold_source(source,j)
+            if update:hold.unlink()
+            state(anchor,j,'held')
             # Isolated trial: use restored loopback ports, never production ports.
             policies(target,tr,True);set_candidate(target,'trial');state(anchor,j,'trial')
             start_candidate(target);ready(target);compare(target)

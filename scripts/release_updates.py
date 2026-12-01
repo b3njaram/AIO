@@ -4,7 +4,7 @@ A published release is a deliberate distribution decision, not an upstream
 mutable latest tag. No code, command, filesystem path or URL is accepted from
 the browser. The same frozen deployment contract and source pins are required.
 """
-import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
 from pathlib import Path
 from active_instance import env,resolve,read
 from private_origins import atomic_write
@@ -131,6 +131,7 @@ def resume_original(anchor):
     if j and j['state'] not in ('active','rolled-back'):
         raise ValueError('Use production rollback for the pending handoff')
     if j and j['state']=='active' and j['target']==p.get('candidate'):
+        (i/'.app-update-intent.json').unlink(missing_ok=True)
         clear_pending(anchor);write_job(anchor,'complete',p['tag']);return
     with contextlib.ExitStack() as stack:
         cutover.lock(i,stack)
@@ -143,13 +144,13 @@ def resume_original(anchor):
             if sorted(h['services'])!=sorted(names):raise ValueError('Source hold mismatch')
             cutover.run(cutover.ctl(i,'--resume-held','start',*names),300)
             hold.unlink()
-        elif (i/'.backup-running-services').exists():
-            raise ValueError('Resume interrupted backup before resuming update')
         else:
             names=[x['service'] for x in p['source_rows'] if x['running']]
             cutover.run(cutover.ctl(i,'start',*names),300)
         cutover.policies(i,p['source_rows'])
         cutover.ready(i)
+        (i/'.backup-running-services').unlink(missing_ok=True)
+        (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
 def apply(anchor,b,tag,confirmed,manifest=None):
     if confirmed is not True:raise ValueError('Approve update downtime')
@@ -174,6 +175,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         candidate='recovered-update-'+str(time.time_ns())[-16:]
         journal={'source':i.name,'candidate':candidate,'tag':tag,'source_rows':sr}
         cutover.write(anchor/PENDING,journal)
+        cutover.write(i/'.app-update-intent.json',journal)
         write_job(anchor,'backing_up',tag)
         result=subprocess.run(['bash',str(ROOT/'scripts/backup.sh'),str(i),str(b),'--hold-for-update'],check=True,stdout=subprocess.PIPE,text=True,stderr=subprocess.DEVNULL)
         rows=[line.removeprefix('Backup: ').split(' (',1)[0] for line in result.stdout.splitlines() if line.startswith('Backup: ')]
@@ -194,6 +196,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         backup_drive_client.check(archive)
         write_job(anchor,'activating',tag)
         cutover.promote(anchor,i,candidate,b,True,update_rows=sr)
+        (i/'.app-update-intent.json').unlink(missing_ok=True)
         clear_pending(anchor);write_job(anchor,'complete',tag)
         return job(anchor)
     except BaseException:
@@ -204,3 +207,15 @@ def apply(anchor,b,tag,confirmed,manifest=None):
             except BaseException:write_job(anchor,'review',tag)
         else:write_job(anchor,'failed',tag)
         raise
+
+def hold_for_backup(i,names):
+    """Called only inside backup.sh while holding that instance's backup lock."""
+    record=cutover.private_json(i/'.app-update-intent.json')
+    rows=record['source_rows']
+    if record['source']!=i.name or sorted(names)!=sorted(x['service'] for x in rows if x['running']):raise ValueError('Update service set changed')
+    current=cutover.snapshot(i)
+    if {x['id'] for x in current}!={x['id'] for x in rows} or not all(x['running'] for x in current):raise ValueError('Update container identities changed')
+    cutover.policies(i,rows,True)
+if __name__=='__main__':
+    if len(sys.argv)<4 or sys.argv[1]!='--hold-source':sys.exit('Internal backup hold only')
+    hold_for_backup(Path(sys.argv[2]).resolve(),sys.argv[3:])

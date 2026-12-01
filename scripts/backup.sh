@@ -26,16 +26,18 @@ resume_services(){
   ctl start "${services[@]}" && rm -- "$JOURNAL"
 }
 if [[ "${2:-}" == "--resume" ]]; then
+  [[ ! -e "$INSTANCE/.app-update-intent.json" ]] || { echo "Update pending; resume from owner tools" >&2; exit 1; }
   [[ -f "$JOURNAL" ]] || { echo 'No interrupted backup to resume'; exit 0; }
   resume_services
   exit
 fi
+[[ ! -e "$INSTANCE/.app-update-intent.json" || "${3:-}" == "--hold-for-update" ]] || { echo "Application update pending" >&2; exit 1; }
 [[ ! -e "$INSTANCE/.upgrade-hold.json" ]] || { echo "Upgrade hold active; do not back up or restart original until reconciled" >&2; exit 1; }
 # Validate generated optional configuration before Docker or downtime.
 python3 "$ROOT/scripts/optional_recovery.py" "$INSTANCE"
 if [[ -e "$INSTANCE/deployment/pilot-media.json" ]]; then
   if [[ $# -eq 2 ]]; then set -- "$1" "$2" --all-images; fi
-  [[ "${3:-}" == "--all-images" ]] || { echo "Optional-service staging upgrade requires separate qualification" >&2; exit 1; }
+  [[ "${3:-}" == "--all-images" || "${3:-}" == "--hold-for-update" ]] || { echo "Optional-service staging upgrade requires separate qualification" >&2; exit 1; }
 fi
 if [[ -e "$INSTANCE/.optional-recovery.json" ]]; then
   python3 - "$INSTANCE/.optional-recovery.json" <<'PY'
@@ -68,7 +70,12 @@ python3 "$ROOT/scripts/release-inventory.py" "$INSTANCE" --record >/dev/null
 image_file=local-images.tar.gz
 image_options=()
 hold=false
-if [[ "${3:-}" == "--hold-for-upgrade" ]]; then
+if [[ "${3:-}" == "--hold-for-update" ]]; then
+  [[ -f "$INSTANCE/.app-update-intent.json" ]] || { echo "Missing update transaction" >&2; exit 1; }
+  hold=true
+  image_file=all-images.tar.gz
+  image_options=(--all-images)
+elif [[ "${3:-}" == "--hold-for-upgrade" ]]; then
   python3 - "$INSTANCE" "$DEST" <<'PY'
 import json,subprocess,sys
 from pathlib import Path
@@ -111,6 +118,9 @@ trap restart_on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 check_destination
+if [[ "${3:-}" == "--hold-for-update" ]]; then
+  python3 "$ROOT/scripts/release_updates.py" --hold-source "$INSTANCE" "${RUNNING[@]}"
+fi
 ctl stop "${RUNNING[@]}"
 check_destination
 docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
@@ -141,13 +151,13 @@ if [[ -n "$managed_identity" ]]; then sync -f "$OUT"; check_destination; fi
 if $hold; then
   # Record the exact originally running services and completed archive. Keep
   # the normal interrupted-backup journal until the hold is safely recorded.
-  python3 - "$INSTANCE" "$OUT" <<'PY'
+  python3 - "$INSTANCE" "$OUT" "${3:-}" <<'PY'
 import json,os,sys
 from pathlib import Path
 i=Path(sys.argv[1]);b=Path(sys.argv[2]);journal=i/'.backup-running-services'
 p=i/'.upgrade-hold.json';tmp=i/'.upgrade-hold.tmp'
 with tmp.open('x') as out:
-    json.dump({'state':'held','backup':str(b),'services':journal.read_text().splitlines()},out)
+    json.dump({'state':'held','backup':str(b),'services':journal.read_text().splitlines(),**({'update':True} if sys.argv[3]=='--hold-for-update' else {})},out)
     out.flush();os.fsync(out.fileno())
 os.replace(tmp,p)
 PY
