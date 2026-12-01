@@ -146,6 +146,15 @@ class Tests(unittest.TestCase):
         self.assertIn('libc6=2.39-0ubuntu8.12',slskd)
         self.assertIn('--only-upgrade --no-remove',slskd)
         subprocess.run(['sh','-n'],input=slskd,text=True,check=True)
+    def test_postgres_gosu_patched_toolchain(self):
+        recipe=(PATCHES/'Dockerfile.postgres').read_text()
+        self.assertIn('FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build',recipe)
+        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.4',recipe)
+        self.assertIn('RUN --network=none go build -mod=readonly',recipe)
+        self.assertIn('COPY --from=build --chmod=0755 /out/gosu /usr/local/bin/gosu',recipe)
+        self.assertIn('gosu postgres postgres --version',recipe)
+        self.assertIn('ARG BASE_IMAGE=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73',recipe)
+        self.assertEqual(recipe.count('\nUSER postgres\n'),2)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)
