@@ -25,10 +25,10 @@ def snapshot(i):
     rows=[]
     for cid in ids:
         if not re.fullmatch('[a-f0-9]{12,64}',cid):raise ValueError('Invalid container identity')
-        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}',cid]).split('|')
-        ident,service,running,policy,retries=fields
+        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{if .State.Health}}{{.State.Health.Status}}{{else}}none{{end}}',cid]).split('|')
+        ident,service,running,policy,retries,health=fields
         if not re.fullmatch('[a-f0-9]{64}',ident) or not re.fullmatch('[a-z0-9][a-z0-9_-]*',service) or policy not in ('no','always','unless-stopped','on-failure') or running not in ('true','false') or not retries.isdigit():raise ValueError('Invalid container state')
-        rows.append({'id':ident,'service':service,'running':running=='true','restart':policy+(':'+retries if policy=='on-failure' and int(retries)>0 else '')})
+        rows.append({'id':ident,'service':service,'running':running=='true','health':health,'restart':policy+(':'+retries if policy=='on-failure' and int(retries)>0 else '')})
     if not rows or len({x['service'] for x in rows})!=len(rows):raise ValueError('Require one existing container per service')
     return rows
 def policies(i,rows,disable=False):
@@ -46,7 +46,7 @@ def ready(i):
     for n in range(24):
         if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
             rows=snapshot(i)
-            if all(x['running'] for x in rows):return
+            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):return
         if n<23:time.sleep(5)
     raise ValueError('Restored services did not reach ready state')
 def routes(cfg):
@@ -144,7 +144,9 @@ def promote(anchor,source,name,b,confirmed):
         if any((x/n).exists() for x in (source,target) for n in ('.backup-running-services','.upgrade-hold.json',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')):raise ValueError('Resolve existing maintenance')
         archive=b/mark['archive']
         if archive.parent!=b or archive.is_symlink() or not re.fullmatch(re.escape('jobbi-'+source.name)+r'-\d{8}T\d{6}Z',archive.name) or hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest()!=mark['manifest']:raise ValueError('Recovery archive changed')
-        files=verified_archives(archive);ae,ac,ar=metadata(files['instance.tar.gz'])
+        files=verified_archives(archive)
+        if 'all-images.tar.gz' not in files:raise ValueError('Production recovery requires an all-images backup')
+        ae,ac,ar=metadata(files['instance.tar.gz'])
         if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name or ar!=json.loads((target/'release.json').read_text()):raise ValueError('Recovery archive identity mismatch')
         compare(target)
         sr=snapshot(source);tr=snapshot(target)
@@ -153,6 +155,17 @@ def promote(anchor,source,name,b,confirmed):
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
         if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
         validate(source)
+        # Inspect actual compose bindings, not only .env. All trial ports must
+        # be loopback and disjoint from the live project's production ports.
+        def bindings(i):
+            raw=json.loads(out(ctl(i,'config','--format','json')))
+            result=set()
+            for row in raw['services'].values():
+                for p in row.get('ports',[]):
+                    if p.get('host_ip')!='127.0.0.1' or not str(p.get('published','')).isdigit():raise ValueError('Require explicit loopback trial bindings')
+                    result.add((int(p['published']),p.get('protocol','tcp')))
+            return result
+        if bindings(source)&bindings(target):raise ValueError('Trial shares a production port')
         prior=read(anchor)
         if prior:
             history=anchor/('.cutover-history-'+str(time.time_ns())+'.json')
