@@ -47,6 +47,56 @@ class Tests(unittest.TestCase):
             self.assertIn('HEALTHCHECK',source)
             self.assertIn(endpoint,source)
         self.assertRegex((PATCHES/'Dockerfile.slskd').read_text(),r'USER 1000:1000\s*$')
+    def test_streamhub_backend_runtime_security_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        block=compose.split('\n  backend:\n',1)[1].split('\n  frontend:\n',1)[0]
+        self.assertIn('context: '+chr(36)+'{INSTANCE_DIR}/sources/movies/backend',block)
+        self.assertRegex(block,r'FROM node:22-alpine@sha256:[0-9a-f]{64}')
+        for spec in ('libcrypto3>=3.5.9-r2','libssl3>=3.5.9-r2','zlib>=1.4-r0','busybox>=1.37.0-r32','busybox-binsh>=1.37.0-r32','ssl_client>=1.37.0-r32'):
+            self.assertIn(spec,block)
+        self.assertIn('apk del .jobbi-build-deps',block)
+        self.assertIn('ffmpeg -version',block)
+        self.assertIn("db.prepare('SELECT 1 AS n')",block)
+        self.assertIn("require('node:tls').createSecureContext()",block)
+        self.assertIn('DB_PATH: /app/data/streamhub.db',block)
+        self.assertNotIn('--allow-untrusted',block)
+        # Compose must preserve shell and awk dollars in the inline Dockerfile.
+        inline=block.split('dockerfile_inline: |\n',1)[1].split('\n    restart:',1)[0]
+        self.assertNotRegex(inline,r'(?<!\$)\$(?!\$)')
+        for command in re.findall(r'(?ms)^        RUN set -eu;.*?(?=^        (?:RUN|COPY|EXPOSE|CMD|#)|\Z)',inline):
+            shell=command.removeprefix('        RUN ').replace('$','(self):
+        plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
+        self.assertEqual(len(plan['packages']),8)
+        for row in plan['packages']:
+            self.assertEqual(row['from'].split('.')[0],row['to'].split('.')[0])
+            self.assertRegex(row['integrity'],r'^sha512-[A-Za-z0-9+/]+=*$')
+            self.assertRegex(row['source'],r'/blob/[a-f0-9]{40}/')
+            self.assertTrue(row['path'].endswith('/'+row['name']))
+        recipe=(PATCHES/'Dockerfile.debian').read_text()
+        self.assertIn('node /tmp/jobbi-immich-npm.cjs',recipe.split('FROM patched AS immich_server')[1].split('FROM patched AS application')[0])
+    def test_npm_artifacts_match_networkless_patch_stage(self):
+        for root, dockerfile, manifest in (
+            (PATCHES, 'Dockerfile.debian', 'immich-npm-security.json'),
+            (ROOT/'deploy/uptime-kuma', 'Dockerfile', 'npm-security-patches.json'),
+        ):
+            recipe = (root/dockerfile).read_text()
+            self.assertIn('RUN --network=none --mount=type=bind,from=npm_archives', recipe)
+            for row in json.loads((root/manifest).read_text())['packages']:
+                digest = row['sha256']
+                self.assertRegex(digest, r'^[a-f0-9]{64}$')
+                self.assertIn(f"ADD --checksum=sha256:{digest} {row['url']} /archives/{digest}.tgz", recipe)
+
+    def test_every_candidate_has_pinned_base_and_package_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        services=('prowlarr','navidrome','immich-redis','pihole','immich-db','immich-server','immich-machine-learning','nextcloud')
+        for service in services:
+            block=re.search(r'^  '+service+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            self.assertIn('context: ./security-patches',block)
+            self.assertRegex(block,r"BASE_IMAGE: '[^']+@sha256:[0-9a-f]{64}'")
+            self.assertRegex(block,r"PACKAGE_FLOORS: '[^']+=[^']+'")
+if __name__=='__main__':unittest.main()
+)
+            subprocess.run(['sh','-n'],input=shell,text=True,check=True)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)

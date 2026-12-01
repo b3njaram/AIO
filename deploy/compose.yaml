@@ -113,7 +113,37 @@ services:
     volumes: ["${INSTANCE_DIR}/data/torrserver:/opt/ts/config"]
   backend:
     profiles: [movies]
-    build: ${INSTANCE_DIR}/sources/movies/backend
+    build:
+      context: ${INSTANCE_DIR}/sources/movies/backend
+      dockerfile_inline: |
+        FROM node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a
+        WORKDIR /app
+        # Keep the signed stable Alpine repositories and preserve installed packages.
+        RUN set -eu; \
+            . /etc/os-release; test "$ID" = alpine; \
+            if grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories; then exit 1; fi; \
+            before="$(awk '/^P:/ {print substr($0,3)}' /lib/apk/db/installed | sort -u)"; \
+            apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'zlib>=1.4-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'; \
+            for pkg in $before; do apk info -e "$pkg" >/dev/null; done
+        # Preserve the existing native SQLite build and FFmpeg runtime.
+        RUN apk add --no-cache ffmpeg && apk add --no-cache --virtual .jobbi-build-deps python3 make g++
+        COPY package*.json ./
+        RUN npm install --omit=dev && apk del .jobbi-build-deps
+        RUN rm -rf /usr/local/lib/node_modules /opt/yarn* /root/.npm && rm -f /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/bin/yarn /usr/local/bin/yarnpkg && node --version
+        # Verify final installed versions after the build dependency transaction.
+        RUN set -eu; \
+            for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do \
+                pkg="${spec%%=*}"; floor="${spec#*=}"; \
+                actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; \
+                test -n "$actual"; \
+                case "$(apk version -t "$actual" "$floor")" in "="|">") ;; *) exit 1;; esac; \
+                printf 'StreamHub security package %s %s (minimum %s)\n' "$pkg" "$actual" "$floor"; \
+            done; \
+            ffmpeg -version >/dev/null
+        RUN node -e "const assert=require('node:assert/strict');const DB=require('better-sqlite3');const db=new DB(':memory:');assert.equal(db.prepare('SELECT 1 AS n').get().n,1);db.close();const z=require('node:zlib');const data=Buffer.from('streamhub-security-fixture');assert.deepEqual(z.gunzipSync(z.gzipSync(data)),data);require('node:tls').createSecureContext()"
+        COPY . .
+        EXPOSE 4000
+        CMD ["node", "server.js"]
     restart: unless-stopped
     environment:
       PROWLARR_URL: http://prowlarr:9696
