@@ -138,9 +138,24 @@ services:
         COPY . .
         RUN npm run build
         FROM nginx:alpine@sha256:7fc0fb4af7bf006aeb31aea88069976060f8f0a0a86b667126742cc17f4e31ae
-        RUN apk add --no-cache --upgrade 'libxml2>=2.13.9-r5'
+        # Keep the previously qualified libxml2 floor and remediate current runtime advisories.
+        RUN set -eu; \
+            . /etc/os-release; test "$ID" = alpine; \
+            if grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories; then exit 1; fi; \
+            before="$(awk '/^P:/ {print substr($0,3)}' /lib/apk/db/installed | sort -u)"; \
+            apk add --no-cache --upgrade 'libxml2>=2.13.9-r5' 'libexpat>=2.11.0-r0' 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'; \
+            for pkg in $before; do apk info -e "$pkg" >/dev/null; done; \
+            for spec in libxml2=2.13.9-r5 libexpat=2.11.0-r0 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do \
+                pkg="${spec%%=*}"; floor="${spec#*=}"; \
+                actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; \
+                test -n "$actual"; \
+                case "$(apk version -t "$actual" "$floor")" in "="|">") ;; *) exit 1;; esac; \
+                printf 'StreamHub frontend security package %s %s (minimum %s)\n' "$pkg" "$actual" "$floor"; \
+            done; \
+            nginx -V 2>&1 | grep -q -- '--with-http_auth_request_module'
         COPY --from=build /app/dist /usr/share/nginx/html
         COPY nginx.conf /etc/nginx/conf.d/default.conf
+        RUN test -s /usr/share/nginx/html/index.html && test -s /etc/nginx/conf.d/default.conf
         EXPOSE 80
     restart: unless-stopped
     ports: ["${BIND_IP}:${MOVIE_PORT}:80"]
