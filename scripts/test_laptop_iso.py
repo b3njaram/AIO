@@ -6,7 +6,9 @@ class Tests(unittest.TestCase):
         cfg=m.config('a'*40)['autoinstall']
         self.assertEqual(cfg['interactive-sections'],['storage','identity'])
         self.assertNotIn('storage',cfg);self.assertNotIn('identity',cfg)
-        self.assertFalse(cfg['ssh']['install-server'])
+        self.assertTrue(cfg['ssh']['install-server'])
+        self.assertTrue(cfg['ssh']['allow-pw'])
+        self.assertNotIn('authorized-keys',cfg['ssh'])
         self.assertIn('a'*40,str(cfg))
         self.assertNotIn('password_hash',str(cfg))
     def test_serial_marker_is_best_effort(self):
