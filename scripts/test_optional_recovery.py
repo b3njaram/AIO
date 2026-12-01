@@ -27,3 +27,30 @@ class OptionalRecoveryTests(unittest.TestCase):
             i=Path(tmp);(i/'deployment').mkdir();(i/'.env').write_text('COMPOSE_PROFILES=music\n')
             (i/MEDIA).write_text('{}')
             with self.assertRaises(ValueError):validate(i)
+
+    def test_invidious_credentials_and_paths_relocated(self):
+        from pilot_media import invidious,merge_services
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);source=Path('/srv/jobbi-data/laptop-test')
+            (i/'deployment').mkdir();(i/STATE/'invidious-source/docker').mkdir(parents=True)
+            (i/STATE/'invidious-source/config/sql').mkdir(parents=True)
+            (i/STATE/'invidious-source/docker/init-invidious-db.sh').write_text('fixture')
+            (i/STATE/'invidious-adapter.before').write_text('fixture')
+            (i/'.env').write_text('OWNER_UID=1000\nOWNER_GID=1000\nCOMPOSE_PROFILES=music\n')
+            pins=json.loads((Path(__file__).resolve().parents[1]/'deploy/invidious-pilot.json').read_text())
+            (i/'deployment/invidious-pilot.json').write_text(json.dumps(pins))
+            secret={'db':'a'*48,'hmac':'b'*48,'companion':'c'*16}
+            cfg=invidious(source,pins['images'],source/STATE/'invidious-source',secret)
+            v=cfg['services']['invidious']['environment']
+            settings=json.loads(v['INVIDIOUS_CONFIG']);settings.update(domain='192.168.1.171',external_port=18091,https_only=True)
+            v['INVIDIOUS_CONFIG']=json.dumps(settings)
+            merge_services(cfg,{'jobbi-music':{'environment':{'JOBBI_LOCAL_INVIDIOUS':'true','JOBBI_INVIDIOUS_PUBLIC_ORIGIN':'https://192.168.1.171:18091','INVIDIOUS_URL':'disabled','INVIDIOUS_BACKUPS':''}}})
+            (i/MEDIA).write_text(json.dumps(cfg))
+            checked=validate(i,source);relocate(i,source,19080,checked)
+            new=json.loads((i/MEDIA).read_text())['services'];settings=json.loads(new['invidious']['environment']['INVIDIOUS_CONFIG'])
+            self.assertEqual(settings['db']['password'],secret['db'])
+            self.assertEqual(settings['hmac_key'],secret['hmac'])
+            self.assertEqual(new['invidious-companion']['environment']['SERVER_SECRET_KEY'],secret['companion'])
+            self.assertEqual(settings['domain'],'127.0.0.1')
+            self.assertEqual(settings['external_port'],19092)
+            self.assertTrue(new['invidious-db']['volumes'][1].startswith(str(i)+'/'))

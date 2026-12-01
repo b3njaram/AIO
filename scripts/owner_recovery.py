@@ -73,12 +73,20 @@ def request(i,data):
             candidate='recovered-'+name.rsplit('-',1)[-1].lower()
             cmd=[sys.executable,str(ROOT/'scripts/restore.py'),str(path),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080']
         else:raise ValueError('Invalid recovery operation')
+        # Retain previous completed backup state and detect a disappeared mount.
+        before={x['name'] for x in catalog(i,b)}
         write_job(i,op,'running')
         try:
             subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if destination(i)!=b:raise ValueError('Backup mount changed during operation')
             if op=='backup':
-                newest=catalog(i,b)[0]['name'];verified_archives(b/newest)
-                atomic_write(i/'maintenance.json',json.dumps({'verified_backup':newest,'alerts':[]}).encode(),0o600)
+                new={x['name'] for x in catalog(i,b)}-before
+                if len(new)!=1:raise ValueError('Expected one new completed backup')
+                newest=new.pop();verified_archives(b/newest)
+                path=i/'maintenance.json'
+                prior=json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
+                prior.update(verified_backup=newest)
+                atomic_write(path,json.dumps(prior).encode(),0o600)
             write_job(i,op,'complete')
         except BaseException:
             write_job(i,op,'review');raise

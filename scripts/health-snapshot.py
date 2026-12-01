@@ -65,6 +65,20 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('backup',type=Path,nargs='?');p.add_argument('--expected-backup-mount');p.add_argument('--no-backup',action='store_true');p.add_argument('--smart-device',action='append',default=[]);p.add_argument('--check-updates',action='store_true');a=p.parse_args()
     if a.no_backup != (a.backup is None) or (not a.no_backup and not a.expected_backup_mount):p.error('Provide backup and mount identity, or explicitly --no-backup')
     i=a.instance.resolve();out=i/'data/.dashboard-metrics'
+    # Owner-selected mounted destination can supply the read-only health view.
+    # Systemd-configured backup destination always takes precedence.
+    if a.no_backup:
+        try:
+            cfg=i/'.owner-backup.json'
+            if not cfg.is_symlink() and cfg.is_file() and cfg.stat().st_size<=4096:
+                chosen=json.loads(cfg.read_text())['mount'];rows=json.loads(subprocess.check_output(['findmnt','--json','--list','--output','TARGET,FSTYPE'],text=True))['filesystems']
+                for row in rows:
+                    m=Path(row['target']);b=m/'JobbiSoft-backups'
+                    if row['fstype'] not in ('ext4','xfs','btrfs') or not any(root in m.parents for root in map(Path,('/mnt','/media','/run/media'))):continue
+                    if m.is_symlink() or m.resolve()!=m or b.is_symlink() or not b.is_dir() or b.stat().st_mode&0o077:continue
+                    if b.stat().st_dev==i.stat().st_dev or mount_identity(b)!=chosen:continue
+                    a.backup=b;a.expected_backup_mount=chosen;break
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
     if not out.is_dir() or out.is_symlink():p.error('Metrics directory missing or unsafe')
     payload=summarize(i,a.backup.resolve() if a.backup else None,a.expected_backup_mount,a.smart_device,a.check_updates)
     payload['power']=power_snapshot(i)
