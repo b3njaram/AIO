@@ -46,6 +46,20 @@ with tempfile.TemporaryDirectory() as tmp:
             browser=pw.chromium.launch();page=browser.new_page(viewport={'width':390,'height':844})
             page.goto(server.origin);page.locator('#code').fill(session.token);page.locator('#unlockButton').click()
             expect(page.locator('#optional')).to_be_visible()
+            # Verify actual geometry, not just the presence of a media query.
+            for width in (1440, 1024, 768, 390):
+                page.set_viewport_size({'width':width,'height':900})
+                left=page.locator('#serviceCard').bounding_box();right=page.locator('#fleetSupport').bounding_box()
+                if width>800:
+                    assert right['x']>=left['x']+left['width']-1,(width,left,right)
+                    assert page.locator('main').bounding_box()['width']>=width*0.85
+                else:
+                    assert abs(right['x']-left['x'])<=2 and right['y']>=left['y']+left['height']-1,(width,left,right)
+                assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+            page.set_viewport_size({'width':1440,'height':900})
+            page.locator('#lang').click();expect(page.locator('#optionalTitle')).to_have_text('Servicios opcionales')
+            assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1')
+            page.locator('#lang').click();page.set_viewport_size({'width':390,'height':844})
             page.locator('#optDns').check();page.locator('#dnsPassword').fill('fixture-dns-password')
             page.locator('#activateOptions').click();expect(page.locator('#status')).to_contain_text('authorize')
             provision_mock.assert_not_called()
