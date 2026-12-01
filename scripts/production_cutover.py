@@ -4,7 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from active_instance import env,sibling,read,save,resolve
 from private_origins import atomic_write
-from recovery_fs import read_record, directory, lock_record, directory_info, optional_record, owned_child, member_exists
+from recovery_fs import read_record, directory, lock_record, directory_info, optional_record, owned_child, member_exists, write_cutover_history
 from restore import verified_archives,metadata
 from optional_recovery import validate
 ROOT=Path(__file__).resolve().parents[1]
@@ -249,8 +249,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         if bindings(source)&bindings(target):raise ValueError('Trial shares a production port')
         prior=read(anchor)
         if prior:
-            history=anchor/('.cutover-history-'+str(time.time_ns())+'.json')
-            write(history,prior)
+            write_cutover_history(anchor,json.dumps(prior,indent=2).encode())
         j={'schema':1,'anchor':anchor.name,'source':source.name,'target':target.name,'archive':archive.name,'source_rows':sr,'target_rows':tr,'state':'prepared','update':update}
         save(anchor,j)
         try:

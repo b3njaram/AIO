@@ -4,6 +4,7 @@ import os
 import re
 import secrets
 import stat
+import time
 from pathlib import Path
 
 @contextlib.contextmanager
@@ -28,12 +29,28 @@ def member(path):
         raise ValueError('Invalid record path')
     return path
 
+# Only application-owned record names may reach a file-open or replace sink.
+# The supplied basename is used to select a constant, never as the sink argument.
+RECORD_NAMES=(
+    '.env','dashboard.json','pilot-media.json','manifest.json',
+    '.production-cutover.json','.cutover-candidate.json','.production-hold.json',
+    '.upgrade-hold.json','.optional-recovery.json','.owner-console.json',
+    '.owner-backup.json','.owner-recovery-job.json','.owner-tmdb-pending',
+    '.private-serve.json','.pilot-lan-client.json','.app-update-job.json',
+    '.app-update-pending.json','.app-update-intent.json','maintenance.json',
+    'release.json','image-inventory.json','recovery-images.json','SHA256SUMS',
+    'soulseek.json','index.js','invidious.js','jobbi-local-transfers.mjs',
+)
+def record_name(path):
+    for approved in RECORD_NAMES:
+        if path.name==approved:
+            return approved
+    raise ValueError('Unexpected recovery record name')
+
 def read_record(path,private=False,limit=131072):
     path=member(path)
     with directory(path.parent) as parent:
-        name=path.name
-        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,255}',name) or name in ('.','..'):
-            raise ValueError('Invalid record name')
+        name=record_name(path)
         fd=os.open(name,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,dir_fd=parent)
         with os.fdopen(fd,'rb') as stream:
             info=os.fstat(stream.fileno())
@@ -51,22 +68,28 @@ def atomic_record(path,data,mode):
     if mode not in (0o600,0o644):
         raise ValueError('Unexpected record mode')
     with directory(path.parent) as parent:
-        destination=path.name
-        if not re.fullmatch(r'[A-Za-z0-9_.-]{1,255}',destination) or destination in ('.','..'):
-            raise ValueError('Invalid record name')
-        name='.jobbi-write-'+secrets.token_hex(16)
-        fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=parent)
-        try:
-            with os.fdopen(fd,'wb') as stream:
-                stream.write(data)
-                stream.flush()
-                os.fchmod(stream.fileno(),mode)
-                os.fsync(stream.fileno())
-            os.replace(name,destination,src_dir_fd=parent,dst_dir_fd=parent)
-            os.fsync(parent)
-        finally:
-            try:os.unlink(name,dir_fd=parent)
-            except FileNotFoundError:pass
+        _atomic_at(parent,record_name(path),data,mode)
+
+def write_cutover_history(anchor,data):
+    # The journal never supplies a history filename. Preserve the existing
+    # timestamped format without accepting arbitrary destination names.
+    with directory(anchor) as parent:
+        _atomic_at(parent,'.cutover-history-'+str(time.time_ns())+'.json',data,0o600)
+
+def _atomic_at(parent,destination,data,mode):
+    name='.jobbi-write-'+secrets.token_hex(16)
+    fd=os.open(name,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW|os.O_CLOEXEC,0o600,dir_fd=parent)
+    try:
+        with os.fdopen(fd,'wb') as stream:
+            stream.write(data)
+            stream.flush()
+            os.fchmod(stream.fileno(),mode)
+            os.fsync(stream.fileno())
+        os.replace(name,destination,src_dir_fd=parent,dst_dir_fd=parent)
+        os.fsync(parent)
+    finally:
+        try:os.unlink(name,dir_fd=parent)
+        except FileNotFoundError:pass
 
 @contextlib.contextmanager
 def lock_record(path):

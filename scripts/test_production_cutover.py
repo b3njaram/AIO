@@ -49,6 +49,32 @@ class CutoverTests(unittest.TestCase):
             (a/'.backup.lock').symlink_to(outside/'state.json')
             with self.assertRaises(OSError):
                 with lock_record(a/'.backup.lock'):pass
+    def test_recovery_records_use_closed_names_and_internal_history(self):
+        import json
+        from recovery_fs import read_record, atomic_record, write_cutover_history
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);a=self.fixture(p,'home')
+            original=(a/'.env').read_bytes()
+            self.assertEqual(read_record(a/'.env'),original)
+            for name in ('unapproved.json','authorized_keys','.cutover-history-1.json'):
+                target=a/name
+                target.write_bytes(b'unchanged')
+                with self.assertRaises(ValueError):read_record(target)
+                with self.assertRaises(ValueError):atomic_record(target,b'changed',0o600)
+                self.assertEqual(target.read_bytes(),b'unchanged')
+            atomic_record(a/'.owner-backup.json',b'{}',0o600)
+            self.assertEqual(read_record(a/'.owner-backup.json',private=True),b'{}')
+            write_cutover_history(a,b'{"state":"prior"}')
+            records=[x for x in a.glob('.cutover-history-*.json') if x.name!='.cutover-history-1.json']
+            self.assertEqual(len(records),1)
+            self.assertEqual(json.loads(records[0].read_text()),{'state':'prior'})
+            self.assertEqual(records[0].stat().st_mode&0o777,0o600)
+            # An approved filename reached through a symlink must still fail.
+            outside=p/'outside';outside.mkdir();(outside/'.env').write_bytes(b'untouched')
+            (a/'alias').symlink_to(outside,target_is_directory=True)
+            with self.assertRaises(OSError):read_record(a/'alias/.env')
+            with self.assertRaises(OSError):atomic_record(a/'alias/.env',b'changed',0o600)
+            self.assertEqual((outside/'.env').read_bytes(),b'untouched')
     def test_fixed_executable_dispatch(self):
         with patch.object(m.subprocess,'run') as run:
             run.return_value.stdout='sha256:'+'a'*64
