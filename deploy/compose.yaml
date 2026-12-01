@@ -120,11 +120,11 @@ services:
         WORKDIR /app
         # Keep the signed stable Alpine repositories and preserve installed packages.
         RUN set -eu; \
-            . /etc/os-release; test "$ID" = alpine; \
-            if grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories; then exit 1; fi; \
-            before="$(awk '/^P:/ {print substr($0,3)}' /lib/apk/db/installed | sort -u)"; \
+            . /etc/os-release; test "$$ID" = alpine; \
+            if grep -Eq '(^|/)edge(/|$$)' /etc/apk/repositories; then exit 1; fi; \
+            before="$$(awk '/^P:/ {print substr($$0,3)}' /lib/apk/db/installed | sort -u)"; \
             apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'zlib>=1.4-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'; \
-            for pkg in $before; do apk info -e "$pkg" >/dev/null; done
+            for pkg in $$before; do apk info -e "$$pkg" >/dev/null; done
         # Preserve the existing native SQLite build and FFmpeg runtime.
         RUN apk add --no-cache ffmpeg && apk add --no-cache --virtual .jobbi-build-deps python3 make g++
         COPY package*.json ./
@@ -133,11 +133,11 @@ services:
         # Verify final installed versions after the build dependency transaction.
         RUN set -eu; \
             for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do \
-                pkg="${spec%%=*}"; floor="${spec#*=}"; \
-                actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; \
-                test -n "$actual"; \
-                case "$(apk version -t "$actual" "$floor")" in "="|">") ;; *) exit 1;; esac; \
-                printf 'StreamHub security package %s %s (minimum %s)\n' "$pkg" "$actual" "$floor"; \
+                pkg="$${spec%%=*}"; floor="$${spec#*=}"; \
+                actual="$$(awk -v pkg="$$pkg" '/^P:/ {name=substr($$0,3)} /^V:/ && name==pkg {print substr($$0,3); exit}' /lib/apk/db/installed)"; \
+                test -n "$$actual"; \
+                case "$$(apk version -t "$$actual" "$$floor")" in "="|">") ;; *) exit 1;; esac; \
+                printf 'StreamHub security package %s %s (minimum %s)\n' "$$pkg" "$$actual" "$$floor"; \
             done; \
             ffmpeg -version >/dev/null
         RUN node -e "const assert=require('node:assert/strict');const DB=require('better-sqlite3');const db=new DB(':memory:');assert.equal(db.prepare('SELECT 1 AS n').get().n,1);db.close();const z=require('node:zlib');const data=Buffer.from('streamhub-security-fixture');assert.deepEqual(z.gunzipSync(z.gzipSync(data)),data);require('node:tls').createSecureContext()"
