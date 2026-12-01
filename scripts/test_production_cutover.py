@@ -1,0 +1,38 @@
+import json,tempfile,unittest,subprocess
+from pathlib import Path
+from unittest.mock import patch
+from active_instance import resolve,save
+import production_cutover as m
+class CutoverTests(unittest.TestCase):
+    def fixture(self,p,name,port=18080):
+        i=p/name;i.mkdir();(i/'.env').write_text('INSTANCE_DIR='+str(i)+'\nCOMPOSE_PROJECT_NAME=jobbi-'+name+'\nOWNER_UID=1000\nOWNER_GID=1000\nBIND_IP=127.0.0.1\nCOMPOSE_PROFILES=monitor\nDASH_PORT='+str(port)+'\nTASK_REGISTRATION=false\n')
+        (i/'dashboard.json').write_text(json.dumps({'name':'Home','apps':[{'id':'monitor','url':'https://192.168.1.5:18090/'}]}))
+        return i
+    def test_active_pointer_and_interrupted_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);a=self.fixture(p,'home');t=self.fixture(p,'recovered-demo',19080)
+            self.assertEqual(resolve(a),a)
+            j={'schema':1,'anchor':'home','source':'home','target':t.name,'state':'publishing'}
+            save(a,j)
+            with self.assertRaises(ValueError):resolve(a)
+            save(a,{**j,'state':'active'});self.assertEqual(resolve(a),t)
+            (t/m.HOLD).touch()
+            with self.assertRaises(ValueError):resolve(a)
+            save(a,{**j,'state':'rolled-back'});self.assertEqual(resolve(a),a)
+    def test_rebind_preserves_secret_and_candidate_identity(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);s=self.fixture(p,'home');t=self.fixture(p,'recovered-demo',19080)
+            with (t/'.env').open('a') as f:f.write('TMDB_API_KEY=restored-secret\n')
+            ae=m.env(s);cfg=json.loads((s/'dashboard.json').read_text())
+            m.rebind(s,t,ae,cfg)
+            e=m.env(t);self.assertEqual(e['DASH_PORT'],'18080');self.assertEqual(e['TMDB_API_KEY'],'restored-secret');self.assertEqual(e['INSTANCE_DIR'],str(t))
+            with self.assertRaises(ValueError):m.rebind(s,t,{**ae,'DASH_PORT':'18100'},cfg)
+    def test_rollback_stops_candidate_before_source_restarts(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);s=self.fixture(p,'home');t=self.fixture(p,'recovered-demo')
+            (s/m.HOLD).touch();events=[];j={'schema':1,'anchor':s.name,'source':s.name,'target':t.name,'source_rows':[{'service':'dashboard','running':True}]}
+            with patch.object(m,'stop',side_effect=lambda i:events.append('stop-target')),patch.object(m,'set_candidate'),patch.object(m,'policies',side_effect=lambda i,rows,disable=False:events.append('policy-off' if disable else 'policy-on')),patch.object(m,'run',side_effect=lambda *a:events.append('start-source')),patch.object(m,'snapshot',return_value=[{'service':'dashboard','running':True}]):
+                m.restore_source(s,j,s,t)
+            self.assertEqual(events,['stop-target','policy-off','start-source','policy-on'])
+            self.assertEqual(resolve(s),s)
+            self.assertFalse((s/m.HOLD).exists())

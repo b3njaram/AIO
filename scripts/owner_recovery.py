@@ -43,7 +43,7 @@ def status(anchor):
         p=i/'.owner-recovery-job.json'
         if not p.is_symlink():state=json.loads(p.read_text())
     except (OSError,ValueError):pass
-    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'candidates':[] if pending else candidates(anchor,i)}
+    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'operation_running':guard.locked(),'candidates':[] if pending else candidates(anchor,i)}
 def write_job(i,kind,state):
     atomic_write(i/'.owner-recovery-job.json',json.dumps({'kind':kind,'state':state}).encode(),0o600)
 # Serialize requests across HTTP threads. Operations survive the browser closing,

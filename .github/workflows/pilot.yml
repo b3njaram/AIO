@@ -74,6 +74,12 @@ jobs:
               bash scripts/ctl.sh "/tmp/jobbi-pilot/$n" down -v
             fi
           done
+  production-cutover:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test-production-cutover-pilot.py
   full-stack:
     if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
     runs-on: ubuntu-24.04
