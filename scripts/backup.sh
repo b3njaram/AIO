@@ -32,7 +32,8 @@ fi
 # Validate generated optional configuration before Docker or downtime.
 python3 "$ROOT/scripts/optional_recovery.py" "$INSTANCE"
 if [[ -e "$INSTANCE/deployment/pilot-media.json" ]]; then
-  [[ "${3:-}" == "--all-images" || "${3:-}" == "--hold-for-upgrade" ]] || { echo 'Optional-service backup requires --all-images for exact recovery' >&2; exit 1; }
+  if [[ $# -eq 2 ]]; then set -- "$1" "$2" --all-images; fi
+  [[ "${3:-}" == "--all-images" ]] || { echo "Optional-service staging upgrade requires separate qualification" >&2; exit 1; }
 fi
 [[ ! -e "$INSTANCE/.optional-recovery.json" ]] || { echo 'Recovered media requires reviewed private access before further backups' >&2; exit 1; }
 [[ ! -e "$JOURNAL" ]] || { echo 'Interrupted backup. Inspect the instance, then run backup.sh INSTANCE --resume.' >&2; exit 1; }
@@ -97,6 +98,17 @@ while IFS= read -r volume; do
   [[ "$volume" == "$PROJECT"_* ]] || { echo "Unexpected volume"; exit 1; }
   docker run --rm "${pull_flags[@]}" --network none -v "$volume:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'tar czf "/backup/$1.tar.gz" -C /src .' sh "$volume"
 done <<< "$VOLUMES"
+python3 - "$ROOT" "$OUT" <<'PY'
+import sys
+from pathlib import Path
+sys.path.insert(0,str(Path(sys.argv[1]) / "scripts"))
+from restore import validate_archive
+out=Path(sys.argv[2])
+# An archive with unsupported paths must never receive a completion manifest.
+for path in out.glob("*.tar.gz"):
+    if path.name in ("all-images.tar.gz","local-images.tar.gz"):continue
+    validate_archive(path,path.name=="instance.tar.gz",optional=(out/"all-images.tar.gz").is_file())
+PY
 (cd "$OUT" && sha256sum ./*.tar.gz > SHA256SUMS.tmp && sha256sum -c SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
 if $hold; then
   # Record the exact originally running services and completed archive. Keep

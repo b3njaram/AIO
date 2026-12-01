@@ -84,7 +84,7 @@ def main():
         for offset in (12,13):reserve('127.0.0.1',a.base_port+offset)
         a.require_exact_images=True
     old=env.get('COMPOSE_PROJECT_NAME','')
-    if not re.fullmatch(r'jobbi-[a-z0-9-]+',old) or old==project:p.error('Restore must have a new project name')
+    if not re.fullmatch(r'jobbi-[a-z0-9-]+',old) or old!='jobbi-'+source.name or old==project:p.error('Restore must have a new project name')
     dns='dns' in env.get('COMPOSE_PROFILES','').split(',')
     if dns:
         if 'DNS_LISTEN_PORT' not in env or a.base_port+11>65535:p.error('Legacy DNS installation requires a manual private restore')
