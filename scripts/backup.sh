@@ -2,6 +2,8 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 INSTANCE="$(realpath "$1")"
+if [[ "${2:-}" == "--resume" && -e "$INSTANCE/.production-cutover.json" ]]; then INSTANCE="$(python3 "$ROOT/scripts/active_instance.py" "$INSTANCE")"; fi
+[[ ! -e "$INSTANCE/.production-hold.json" ]] || { echo "Retained production instance is held" >&2; exit 1; }
 if [[ "${2:-}" != "--resume" ]]; then DEST="$(realpath "$2")"; else DEST=""; fi
 [[ -f "$INSTANCE/.env" ]] || exit 1
 umask 077
@@ -35,7 +37,14 @@ if [[ -e "$INSTANCE/deployment/pilot-media.json" ]]; then
   if [[ $# -eq 2 ]]; then set -- "$1" "$2" --all-images; fi
   [[ "${3:-}" == "--all-images" ]] || { echo "Optional-service staging upgrade requires separate qualification" >&2; exit 1; }
 fi
-[[ ! -e "$INSTANCE/.optional-recovery.json" ]] || { echo 'Recovered media requires reviewed private access before further backups' >&2; exit 1; }
+if [[ -e "$INSTANCE/.optional-recovery.json" ]]; then
+  python3 - "$INSTANCE/.optional-recovery.json" <<'PY'
+import json,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+if p.is_symlink() or json.loads(p.read_text()).get('state')!='production-active':raise SystemExit('Recovered media requires reviewed production activation')
+PY
+fi
 [[ ! -e "$JOURNAL" ]] || { echo 'Interrupted backup. Inspect the instance, then run backup.sh INSTANCE --resume.' >&2; exit 1; }
 [[ -d "$DEST" && "$DEST" != "$INSTANCE" && "$DEST" != "$INSTANCE/"* && "$INSTANCE" != "$DEST/"* ]] || { echo 'Separate backup directory required'; exit 1; }
 helper="$(python3 "$ROOT/scripts/offline_kit.py" "$INSTANCE")"

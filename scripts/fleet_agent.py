@@ -41,11 +41,13 @@ def services(i,env):
 def status(i):
     c=read(i)
     return c["state"] if c else "disabled"
-def operate(i,action,code=None,consent=False):
+def operate(i,action,code=None,consent=False,credential_instance=None):
     env=identity(i);os.umask(0o077)
-    with (i/".fleet-agent.lock").open("a") as guard:
+    credentials=credential_instance or i
+    identity(credentials)
+    with (credentials/".fleet-agent.lock").open("a") as guard:
         fcntl.flock(guard,fcntl.LOCK_EX)
-        c=read(i);p=i/CONFIG
+        c=read(credentials);p=credentials/CONFIG
         if action=="status":return c["state"] if c else "disabled"
         if action=="enable":
             if consent is not True or not valid_token(code):raise ValueError("Explicit consent and invitation required")
@@ -73,7 +75,9 @@ def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument("instance",type=Path);p.add_argument("action",choices=["enable","send","disable","status"]);p.add_argument("--consent",action="store_true");a=p.parse_args()
     if a.action=="enable" and (not a.consent or not sys.stdin.isatty()):p.error("Use an interactive terminal and explicit --consent")
     code=getpass.getpass("One-time Fleet invitation: ") if a.action=="enable" else None
-    print(operate(a.instance.resolve(),a.action,code,a.consent))
+    from active_instance import resolve
+    anchor=a.instance.resolve()
+    print(operate(resolve(anchor),a.action,code,a.consent,credential_instance=anchor))
 if __name__=="__main__":
     try:main()
     except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):sys.exit("Fleet reporting unavailable. Check local snapshot, invitation, or HTTPS connection.")

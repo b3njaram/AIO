@@ -6,6 +6,30 @@ test -f "$INSTANCE/.env" || { echo "Instance .env not found" >&2; exit 1; }
 PROJECT="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$INSTANCE/.env")"
 [[ "$PROJECT" =~ ^jobbi-[a-z0-9-]+$ ]] || { echo "Invalid project" >&2; exit 1; }
 [[ "$(sed -n 's/^INSTANCE_DIR=//p' "$INSTANCE/.env")" == "$INSTANCE" ]] || { echo "Instance path mismatch" >&2; exit 1; }
+# Production handoff never restarts the retained original.
+if [[ -e "$INSTANCE/.production-hold.json" || -L "$INSTANCE/.production-hold.json" ]]; then
+  case "${1:-}" in ps|config|logs|images|stop) ;; *) echo 'Retained production project is held; use recovery rollback' >&2; exit 1;; esac
+fi
+CUTOVER=false
+if [[ -e "$INSTANCE/.cutover-candidate.json" ]]; then
+  candidate_state="$(python3 - "$INSTANCE/.cutover-candidate.json" <<'PY'
+import json,sys
+from pathlib import Path
+p=Path(sys.argv[1])
+if p.is_symlink() or p.stat().st_size>131072:raise SystemExit('Invalid candidate record')
+print(json.loads(p.read_text())['state'])
+PY
+)"
+  if [[ "${1:-}" == --cutover-start ]]; then
+    [[ "$#" == 1 && "$candidate_state" =~ ^(trial|publishing|active)$ && -f "$INSTANCE/deployment/recovery-images.json" ]] || exit 1
+    CUTOVER=true
+    set -- up -d --no-recreate --no-build --pull never
+  elif [[ "$candidate_state" != active ]]; then
+    case "${1:-}" in config|ps|images|logs|create|stop) ;; *) echo 'Restored candidate is held; use production cutover' >&2; exit 1;; esac
+  fi
+elif [[ "${1:-}" == --cutover-start ]]; then
+  echo 'Missing cutover candidate' >&2; exit 1
+fi
 # The held source is not an ordinary running appliance. Read/stop/cleanup
 # remain available, but normal start or recreation is blocked. This is an
 # operator safety guard, not a security boundary against Docker administrators.
@@ -41,15 +65,17 @@ FILES=(-f "$COMPOSE")
 if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
   if [[ -e "$INSTANCE/deployment/recovery-images.json" ]]; then
     [[ -f "$INSTANCE/.optional-recovery.json" && ! -L "$INSTANCE/.optional-recovery.json" ]] || { echo "Missing exact optional recovery journal" >&2; exit 1; }
-    case "${1:-}" in
-      config|ps|images|logs|create|stop|down) ;;
-      --activate-recovered)
-        shift
-        [[ "$#" == 3 && "$1" == up && "$2" == -d && "$3" == --no-build ]] || exit 1
-        set -- up -d --no-build --pull never
-        ;;
-      *) echo "Recovered optional accounts require explicit activation through activate-recovery.py" >&2; exit 1 ;;
-    esac
+    if [[ "$CUTOVER" != true && "${candidate_state:-}" != active ]]; then
+      case "${1:-}" in
+        config|ps|images|logs|create|stop|down) ;;
+        --activate-recovered)
+          shift
+          [[ "$#" == 3 && "$1" == up && "$2" == -d && "$3" == --no-build ]] || exit 1
+          set -- up -d --no-build --pull never
+          ;;
+        *) echo "Recovered optional accounts require explicit activation through activate-recovery.py" >&2; exit 1 ;;
+      esac
+    fi
   fi
   FILES+=(-f "$INSTANCE/deployment/pilot-media.json")
 fi
