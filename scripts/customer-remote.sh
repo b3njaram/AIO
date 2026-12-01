@@ -7,8 +7,8 @@ source /etc/os-release
 if command -v tailscale >/dev/null; then echo 'Existing Tailscale installation retained'; exit 0; fi
 tmp="$(mktemp -d)"
 trap 'rm -rf -- "$tmp"' EXIT
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$tmp/key"
-curl --proto '=https' --tlsv1.2 --fail --silent --show-error --location https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o "$tmp/list"
+curl --retry 4 --retry-connrefused --retry-max-time 300 --connect-timeout 20 --max-time 120 --proto '=https' --tlsv1.2 --fail --silent --show-error --location https://pkgs.tailscale.com/stable/ubuntu/noble.noarmor.gpg -o "$tmp/key"
+curl --retry 4 --retry-connrefused --retry-max-time 300 --connect-timeout 20 --max-time 120 --proto '=https' --tlsv1.2 --fail --silent --show-error --location https://pkgs.tailscale.com/stable/ubuntu/noble.tailscale-keyring.list -o "$tmp/list"
 # Accept only the expected official repository and signed-by scope.
 grep -Fxq 'deb [signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg] https://pkgs.tailscale.com/stable/ubuntu noble main' "$tmp/list"
 if grep -Ev '^[[:space:]]*(#.*)?$|^deb \[signed-by=/usr/share/keyrings/tailscale-archive-keyring.gpg\] https://pkgs.tailscale.com/stable/ubuntu noble main$' "$tmp/list" | grep -q .; then echo 'Unexpected repository data'; exit 1; fi
@@ -17,7 +17,7 @@ for item in key list; do
   if [[ -L "$dest" ]] || { [[ -e "$dest" ]] && ! cmp -s "$tmp/$item" "$dest"; }; then echo "Existing repository config differs: $dest"; exit 1; fi
   install -m 0644 "$tmp/$item" "$dest"
 done
-apt-get update
-apt-get --yes --no-remove install tailscale
+apt-get -o Acquire::Retries=5 update
+apt-get -o Acquire::Retries=5 --yes --no-remove install tailscale
 systemctl enable --now tailscaled
 echo 'Tailscale installed, NOT enrolled. Customer signs in to their own account via sudo tailscale up.'

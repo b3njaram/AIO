@@ -4,6 +4,7 @@ import argparse, ipaddress, json, os, re, secrets, shutil, socket, subprocess, s
 from pathlib import Path
 from customer_patches import apply, VERSION
 from task_storage import initialize as initialize_task_storage
+from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
 PINS={'navidrome':'5f344797aea9f9556445a090ef50358d1e64b2a3','movies':'d80c1eb6a255a3a6e1f0912a7777bd1461c5a49f'}
 DEFAULT='music,movies,photos,files,passwords,tasks,monitor,remote'
@@ -126,7 +127,7 @@ def main():
                 else:
                     run('git','init',str(target))
                     run('git','-C',str(target),'remote','add','origin','https://github.com/b3njaram/'+repo+'.git')
-                    run('git','-C',str(target),'fetch','--depth=1','origin',PINS[repo])
+                    run_network(['git','-C',str(target),'fetch','--depth=1','origin',PINS[repo]],phase='fetching '+repo,on_retry=lambda msg:progress(instance,msg))
                     run('git','-C',str(target),'checkout','--detach','FETCH_HEAD')
                 apply(instance,repo)
             finally:
@@ -161,6 +162,8 @@ def main():
     run(*cmd,'config','--quiet')
     progress(instance,'prepared')
     print('Prepared:',instance,flush=True)
+    def online(*args):
+        run_network([*cmd,*args],phase='Compose '+args[0],on_retry=lambda msg:progress(instance,msg))
     if not a.prepare_only:
         progress(instance,'building and starting services')
         if bundle:
@@ -170,10 +173,10 @@ def main():
             if 'tasks' in apps:initialize_task_storage(instance,helper=helper,offline=True)
             run(*cmd,'up','-d','--no-build','--pull','never')
         elif 'tasks' in apps:
-            run(*cmd,'create','--build')
+            online('create','--build')
             initialize_task_storage(instance)
-            run(*cmd,'up','-d','--no-build')
-        else:run(*cmd,'up','-d','--build')
+            online('up','-d','--no-build')
+        else:online('up','-d','--build')
         run(*cmd,'ps')
         progress(instance,'services started; onboarding pending')
     print('Dashboard: http://'+a.bind+':'+str(ports['DASH_PORT']))

@@ -3,6 +3,7 @@
 import argparse,fcntl,getpass,json,os,re,socket,subprocess,sys
 from install import reserve
 from pathlib import Path
+from provisioning_retry import run_network
 from private_origins import atomic_write
 ROOT=Path(__file__).resolve().parents[1]
 def config(i,password):
@@ -35,7 +36,7 @@ def native(i,e,password,port):
     atomic_write(i/'.env',''.join(k+'='+v+'\n' for k,v in new.items()).encode(),0o600)
     atomic_write(i/'dashboard.json',(json.dumps(proposed,indent=2)+'\n').encode(),0o644)
     subprocess.run(ctl+['config','--quiet'],check=True)
-    subprocess.run(ctl+['up','-d','--build','pihole'],check=True)
+    run_network(ctl+['up','-d','--build','pihole'],phase="Pi-hole build/start")
     subprocess.run(ctl+['up','-d','--force-recreate','--no-deps','--no-build','--pull','never','dashboard'],check=True)
     for p in pending.iterdir():p.unlink()
     pending.rmdir()
@@ -71,7 +72,7 @@ def main():
         data.mkdir(mode=0o700);atomic_write(overlay,json.dumps(c).encode(),0o600)
         ctl=['bash',str(ROOT/'scripts/ctl.sh'),str(i)]
         subprocess.run(ctl+['config','--quiet'],check=True)
-        subprocess.run(ctl+['up','-d','--build','pilot-pihole'],check=True)
+        run_network(ctl+['up','-d','--build','pilot-pihole'],phase="Pilot Pi-hole build/start")
         print('Local container started; verify DNS before offering it to any client. No router or tailnet DNS changes made.')
 if __name__=='__main__':
     try:main()
