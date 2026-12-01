@@ -17,10 +17,24 @@ printf '%s\n' \
 set -- -o Dir::Etc::sourcelist=/tmp/jobbi-slskd.list -o Dir::Etc::sourceparts=- \
     -o Acquire::Retries=4 -o APT::Update::Error-Mode=any
 apt-get "$@" update
-DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends apt libapt-pkg6.0t64
-for name in apt libapt-pkg6.0t64; do
+# Use only installed packages and require each signed candidate to meet its
+# reviewed floor before upgrading. Do not remove, downgrade or cross suites.
+floors='apt=2.8.4ubuntu0.1 libapt-pkg6.0t64=2.8.4ubuntu0.1 libicu74=74.2-1ubuntu3.2 libpcre2-8-0=10.42-4ubuntu2.2 libc-bin=2.39-0ubuntu8.12 libc6=2.39-0ubuntu8.12 perl-base=5.38.2-3.2ubuntu0.7 zlib1g=1:1.3.dfsg-3.1ubuntu2.3'
+for spec in $floors; do
+    name="${spec%%=*}"; minimum="${spec#*=}"
+    installed=$(dpkg-query -W -f='${Version}' "$name")
+    candidate=$(apt-cache "$@" policy "$name" | awk '$1=="Candidate:" {print $2}')
+    test -n "$candidate"; test "$candidate" != '(none)'
+    dpkg --compare-versions "$candidate" ge "$installed"
+    dpkg --compare-versions "$candidate" ge "$minimum"
+done
+set -- "$@" install -y --only-upgrade --no-remove --no-install-recommends
+for spec in $floors; do set -- "$@" "${spec%%=*}"; done
+DEBIAN_FRONTEND=noninteractive apt-get "$@"
+for spec in $floors; do
+    name="${spec%%=*}"; minimum="${spec#*=}"
     actual=$(dpkg-query -W -f='${Version}' "$name")
-    dpkg --compare-versions "$actual" ge 2.8.4ubuntu0.1
+    dpkg --compare-versions "$actual" ge "$minimum"
     printf '%s %s\n' "$name" "$actual"
 done
 rm -rf /var/lib/apt/lists/* /tmp/jobbi-slskd.list

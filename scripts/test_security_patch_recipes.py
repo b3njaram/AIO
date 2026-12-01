@@ -127,6 +127,34 @@ class Tests(unittest.TestCase):
         self.assertNotIn('chown -R',helper)
         for filename in ('install.py','stage-upgrade.py'):
             self.assertIn('initialize_music_stats(', (ROOT/'scripts'/filename).read_text())
+    def test_third_party_os_package_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        for name,floors in {
+            'prowlarr':('libcrypto3=3.5.9-r2','busybox=1.37.0-r32'),
+            'navidrome':('libxml2=2.13.9-r2','libpng=1.6.59-r0','busybox=1.37.0-r21'),
+            'torrserver':('busybox=1.36.1-r21',),
+            'immich-redis':('openssl=3.5.9-r2',),
+            'pihole':('libexpat=2.11.0-r0',),
+            'vaultwarden':('zlib=1.4-r0','busybox=1.37.0-r32'),
+            'immich-db':('libc6=2.36-9+deb12u14','libxml2=2.9.14+dfsg-1.3~deb12u6')
+        }.items():
+            block=re.search(r'^  '+name+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            for floor in floors:self.assertIn(floor,block)
+        for filename in ('Dockerfile.postgres','Dockerfile.invidious'):
+            self.assertIn('busybox=1.37.0-r32',(PATCHES/filename).read_text())
+        slskd=(PATCHES/'Dockerfile.slskd').read_text().split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        self.assertIn('libc6=2.39-0ubuntu8.12',slskd)
+        self.assertIn('--only-upgrade --no-remove',slskd)
+        subprocess.run(['sh','-n'],input=slskd,text=True,check=True)
+    def test_postgres_gosu_patched_toolchain(self):
+        recipe=(PATCHES/'Dockerfile.postgres').read_text()
+        self.assertIn('FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build',recipe)
+        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.4',recipe)
+        self.assertIn('RUN --network=none go build -mod=readonly',recipe)
+        self.assertIn('COPY --from=build --chmod=0755 /out/gosu /usr/local/bin/gosu',recipe)
+        self.assertIn('gosu postgres postgres --version',recipe)
+        self.assertIn('ARG BASE_IMAGE=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73',recipe)
+        self.assertEqual(recipe.count('\nUSER postgres\n'),2)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)

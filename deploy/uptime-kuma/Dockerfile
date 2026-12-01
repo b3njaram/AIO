@@ -51,6 +51,12 @@ RUN set -eu; \
         set -- "$@" "$pkg=$pam"; \
       fi; \
     done; \
+    for spec in libcups2=2.4.2-3+deb12u10 libdbi-perl=1.643-4+deb12u4 libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1; do \
+      pkg="${spec%%=*}"; floor="${spec#*=}"; \
+      test "$(dpkg-query -W -f='${db:Status-Status}' "$pkg")" = installed; \
+      resolved="$(candidate "$pkg")"; check_version "$pkg" "$resolved" "$floor"; \
+      set -- "$@" "$pkg=$resolved"; \
+    done; \
     aptget install -y --no-install-recommends --no-remove "$@"; \
     for item in "$@"; do test "$(dpkg-query -W -f='${Version}' "${item%=*}")" = "${item#*=}"; done; \
     chromium --version; \

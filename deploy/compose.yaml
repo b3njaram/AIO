@@ -19,7 +19,7 @@ services:
       args:
         HEALTH_MODE: 'navidrome'
         BASE_IMAGE: 'deluan/navidrome:0.64.2@sha256:38dc2727bfcfd5ede290f8ada114fc90368146f265ae4701ddddbcbe2a44ee52'
-        PACKAGE_FLOORS: 'pcre2=10.46-r1 musl=1.2.5-r13 musl-utils=1.2.5-r13 libexpat=2.10.0-r0 mbedtls=3.6.8-r0 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 gnutls=3.8.14-r0 curl=8.14.1-r4 libcurl=8.14.1-r4 zlib=1.3.2-r1'
+        PACKAGE_FLOORS: 'pcre2=10.46-r1 musl=1.2.5-r13 musl-utils=1.2.5-r13 libexpat=2.10.0-r0 mbedtls=3.6.8-r0 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 gnutls=3.8.14-r0 curl=8.14.1-r4 libcurl=8.14.1-r4 zlib=1.3.2-r1 libxml2=2.13.9-r2 libpng=1.6.59-r0 busybox=1.37.0-r21 busybox-binsh=1.37.0-r21 ssl_client=1.37.0-r21'
     user: "${OWNER_UID}:${OWNER_GID}"
     restart: unless-stopped
     environment: {ND_SCANSCHEDULE: 1h}
@@ -95,7 +95,7 @@ services:
       args:
         HEALTH_MODE: 'prowlarr'
         BASE_IMAGE: 'linuxserver/prowlarr:latest@sha256:2806c9b763810589c42157730d547c293639e55c7610e9f5069314854639ec48'
-        PACKAGE_FLOORS: 'libxml2=2.13.9-r5'
+        PACKAGE_FLOORS: 'libxml2=2.13.9-r5 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32'
     restart: unless-stopped
     environment:
       PUID: "${OWNER_UID}"
@@ -111,7 +111,7 @@ services:
       args:
         HEALTH_MODE: 'torrserver'
         BASE_IMAGE: 'yourok/torrserver:latest@sha256:245c0f6f5e3b4923d19a77c5e6b847ea02dc93d8afce9e6da5bfc443e4360290'
-        PACKAGE_FLOORS: 'libcrypto3=3.1.7-r0 libssl3=3.1.7-r0 musl=1.2.4_git20230717-r6 musl-utils=1.2.4_git20230717-r6'
+        PACKAGE_FLOORS: 'libcrypto3=3.1.7-r0 libssl3=3.1.7-r0 musl=1.2.4_git20230717-r6 musl-utils=1.2.4_git20230717-r6 busybox=1.36.1-r21 busybox-binsh=1.36.1-r21 ssl_client=1.36.1-r21'
     restart: unless-stopped
     volumes: ["${INSTANCE_DIR}/data/torrserver:/opt/ts/config"]
   backend:
@@ -239,7 +239,7 @@ services:
       args:
         HEALTH_MODE: 'valkey'
         BASE_IMAGE: 'docker.io/valkey/valkey:9.1.2-alpine@sha256:48332870af354a799964c0012ae1194a0bf2bf894eb508f945810596dc2d8d11'
-        PACKAGE_FLOORS: 'musl=1.2.6-r3 musl-utils=1.2.6-r3 zlib=1.3.2-r1'
+        PACKAGE_FLOORS: 'musl=1.2.6-r3 musl-utils=1.2.6-r3 zlib=1.3.2-r1 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 openssl=3.5.9-r2'
     volumes: [immich-queue:/data]
     restart: unless-stopped
   immich-db:
@@ -251,7 +251,7 @@ services:
       args:
         BASE_IMAGE: 'ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23'
         DEBIAN_CODENAME: 'bookworm'
-        PACKAGE_FLOORS: 'libperl5.36=5.36.0-7+deb12u4 perl=5.36.0-7+deb12u4 perl-base=5.36.0-7+deb12u4 perl-modules-5.36=5.36.0-7+deb12u4 libssl3=3.0.22-1~deb12u2 openssl=3.0.22-1~deb12u2 dirmngr=2.2.40-1.1+deb12u2 gnupg=2.2.40-1.1+deb12u2 gnupg-l10n=2.2.40-1.1+deb12u2 gnupg-utils=2.2.40-1.1+deb12u2 gpg=2.2.40-1.1+deb12u2 gpg-agent=2.2.40-1.1+deb12u2 gpg-wks-client=2.2.40-1.1+deb12u2 gpg-wks-server=2.2.40-1.1+deb12u2 gpgconf=2.2.40-1.1+deb12u2 gpgsm=2.2.40-1.1+deb12u2 gpgv=2.2.40-1.1+deb12u2 libsqlite3-0=3.40.1-2+deb12u2 libxslt1.1=1.1.35-1+deb12u3 libpcre2-8-0=10.42-1+deb12u2 apt=2.6.2 libapt-pkg6.0=2.6.2 libgnutls30=3.7.9-2+deb12u7 libgssapi-krb5-2=1.20.1-2+deb12u5 libk5crypto3=1.20.1-2+deb12u5 libkrb5-3=1.20.1-2+deb12u5 libkrb5support0=1.20.1-2+deb12u5 libcap2=1:2.66-4+deb12u3 ca-certificates=20250419~deb12u2 liblzma5=5.4.1-1+deb12u2 xz-utils=5.4.1-1+deb12u2 tzdata=2026f-0+deb12u1 libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3'
+        PACKAGE_FLOORS: 'libperl5.36=5.36.0-7+deb12u4 perl=5.36.0-7+deb12u4 perl-base=5.36.0-7+deb12u4 perl-modules-5.36=5.36.0-7+deb12u4 libssl3=3.0.22-1~deb12u2 openssl=3.0.22-1~deb12u2 dirmngr=2.2.40-1.1+deb12u2 gnupg=2.2.40-1.1+deb12u2 gnupg-l10n=2.2.40-1.1+deb12u2 gnupg-utils=2.2.40-1.1+deb12u2 gpg=2.2.40-1.1+deb12u2 gpg-agent=2.2.40-1.1+deb12u2 gpg-wks-client=2.2.40-1.1+deb12u2 gpg-wks-server=2.2.40-1.1+deb12u2 gpgconf=2.2.40-1.1+deb12u2 gpgsm=2.2.40-1.1+deb12u2 gpgv=2.2.40-1.1+deb12u2 libsqlite3-0=3.40.1-2+deb12u2 libxslt1.1=1.1.35-1+deb12u3 libpcre2-8-0=10.42-1+deb12u2 apt=2.6.2 libapt-pkg6.0=2.6.2 libgnutls30=3.7.9-2+deb12u7 libgssapi-krb5-2=1.20.1-2+deb12u5 libk5crypto3=1.20.1-2+deb12u5 libkrb5-3=1.20.1-2+deb12u5 libkrb5support0=1.20.1-2+deb12u5 libcap2=1:2.66-4+deb12u3 ca-certificates=20250419~deb12u2 liblzma5=5.4.1-1+deb12u2 xz-utils=5.4.1-1+deb12u2 tzdata=2026f-0+deb12u1 libpam-modules=1.5.2-6+deb12u3 libpam-modules-bin=1.5.2-6+deb12u3 libpam-runtime=1.5.2-6+deb12u3 libpam0g=1.5.2-6+deb12u3 libc-bin=2.36-9+deb12u14 libc-l10n=2.36-9+deb12u14 libc6=2.36-9+deb12u14 locales=2.36-9+deb12u14 dpkg=1.21.23 libxml2=2.9.14+dfsg-1.3~deb12u6 libsasl2-2=2.1.28+dfsg-10+deb12u1 libsasl2-modules-db=2.1.28+dfsg-10+deb12u1 libzstd1=1.5.4+dfsg2-5+deb12u1 zstd=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1 libsystemd0=252.39-1~deb12u2 libudev1=252.39-1~deb12u2 libgcrypt20=1.10.1-3+deb12u1 sed=4.9-1+deb12u1'
     restart: unless-stopped
     environment:
       POSTGRES_PASSWORD: ${IMMICH_DB_PASSWORD}
@@ -291,7 +291,13 @@ services:
     volumes: [nextcloud-db:/var/lib/postgresql/data]
   vaultwarden:
     profiles: [passwords]
-    image: vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191
+    build:
+      context: ./security-patches
+      dockerfile: Dockerfile.alpine
+      args:
+        BASE_IMAGE: 'vaultwarden/server:1.37.5-alpine@sha256:bbe684a02d6b0db54256ff88eac9754f4519284a7b26314afc241fd7d0918191'
+        HEALTH_MODE: 'vaultwarden'
+        PACKAGE_FLOORS: 'libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 openssl=3.5.9-r2 zlib=1.4-r0'
     restart: unless-stopped
     environment:
       SIGNUPS_ALLOWED: "false"
@@ -340,7 +346,7 @@ services:
       args:
         HEALTH_MODE: 'pihole'
         BASE_IMAGE: 'pihole/pihole:2026.11.0@sha256:66c798d79a95c2691f280329c3611dba1746117c61c9f331907ca35a06a52778'
-        PACKAGE_FLOORS: 'libxml2=2.13.9-r3'
+        PACKAGE_FLOORS: 'libxml2=2.13.9-r3 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 libexpat=2.11.0-r0'
     restart: unless-stopped
     environment:
       TZ: ${TZ}
