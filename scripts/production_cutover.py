@@ -18,28 +18,46 @@ def write(p,value):
     atomic_write(p,json.dumps(value,indent=2).encode(),0o600)
 def ctl(i,*args):return ['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args]
 def checked_command(cmd):
-    # All commands originate in this module. Validate exact executable and
-    # subcommand shapes at the process boundary; never accept a shell string.
+    # Reconstruct commands from fixed executables and approved argument shapes.
+    # No user-controlled executable, shell string, option, or mutable image tag.
     if not isinstance(cmd,list) or not all(isinstance(x,str) and '\0' not in x for x in cmd):
         raise ValueError('Invalid recovery command')
-    if cmd[:2]==['docker','ps']:
-        if len(cmd)==5 and cmd[2:4]==['-aq','--filter'] and re.fullmatch(r'label=com\.docker\.compose\.project=jobbi-[a-z0-9-]+',cmd[4]):return cmd
-    if cmd[:3]==['docker','inspect','--format']:
-        if len(cmd)==5 and cmd[3]=='{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}' and re.fullmatch('[a-f0-9]{12,64}',cmd[4]):return cmd
-    if cmd[:3]==['docker','update','--restart']:
-        if len(cmd)==5 and re.fullmatch(r'(?:no|always|unless-stopped|on-failure(?::[1-9][0-9]*)?)',cmd[3]) and re.fullmatch('[a-f0-9]{64}',cmd[4]):return cmd
+    if cmd[:4]==['docker','ps','-aq','--filter'] and len(cmd)==5 and re.fullmatch(r'label=com\.docker\.compose\.project=jobbi-[a-z0-9-]+',cmd[4]):
+        return ['docker','ps','-aq','--filter',cmd[4]]
+    fmt='{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}'
+    if cmd[:4]==['docker','inspect','--format',fmt] and len(cmd)==5 and re.fullmatch('[a-f0-9]{12,64}',cmd[4]):
+        return ['docker','inspect','--format',fmt,cmd[4]]
+    if cmd[:3]==['docker','update','--restart'] and len(cmd)==5 and re.fullmatch(r'(?:no|always|unless-stopped|on-failure(?::[1-9][0-9]*)?)',cmd[3]) and re.fullmatch('[a-f0-9]{64}',cmd[4]):
+        return ['docker','update','--restart',cmd[3],cmd[4]]
+    if cmd==['docker','info','--format','{{.DockerRootDir}}']:
+        return ['docker','info','--format','{{.DockerRootDir}}']
+    if cmd[:5]==['docker','image','inspect','--format','{{.Id}}'] and len(cmd)==6:
+        # Inspection only; release_updates separately authenticates the approved
+        # registry before any pull. The local registry is the disposable CI fixture.
+        if re.fullmatch(r'(?:ghcr\.io|docker\.io|quay\.io|127\.0\.0\.1:15000)/[a-z0-9][a-z0-9._/-]{1,200}@sha256:[a-f0-9]{64}',cmd[5]):
+            return ['docker','image','inspect','--format','{{.Id}}',cmd[5]]
     if len(cmd)>=4 and cmd[:2]==['bash',str(ROOT/'scripts/ctl.sh')]:
         instance=Path(cmd[2])
         if not instance.is_absolute() or instance.resolve()!=instance:raise ValueError('Invalid command instance')
         env(instance)
         args=cmd[3:]
-        if args in (['stop'],['--cutover-start'],['start'],['config','--format','json'],['config','--quiet'],['create','--no-build','--pull','never','--force-recreate']):return cmd
-        if args[0]=='start' and all(re.fullmatch('[a-z0-9][a-z0-9_-]*',x) for x in args[1:]):return cmd
-    if len(cmd)==5 and cmd[:2]==[sys.executable,str(ROOT/'scripts/release-inventory.py')] and cmd[3]=='--compare':
+        fixed=(('stop',),('--cutover-start',),('start',),('config','--format','json'),('config','--quiet'),('create','--no-build','--pull','never','--force-recreate'),('create','--force-recreate','--no-build','--pull','never'))
+        for allowed in fixed:
+            if args==list(allowed):return ['bash',str(ROOT/'scripts/ctl.sh'),str(instance),*allowed]
+        for prefix in (('start',),('--resume-held','start')):
+            names=args[len(prefix):]
+            if args[:len(prefix)]==list(prefix) and names and all(re.fullmatch('[a-z0-9][a-z0-9_-]*',x) for x in names):
+                return ['bash',str(ROOT/'scripts/ctl.sh'),str(instance),*prefix,*names]
+    if len(cmd) in (4,5) and cmd[:2]==[sys.executable,str(ROOT/'scripts/release-inventory.py')]:
         instance=Path(cmd[2])
-        if instance.is_absolute() and instance.resolve()==instance and cmd[4]==str(instance/'image-inventory.json'):
+        if instance.is_absolute() and instance.resolve()==instance:
             env(instance)
-            return cmd
+            if cmd[3:]==['--record']:return [sys.executable,str(ROOT/'scripts/release-inventory.py'),str(instance),'--record']
+            if cmd[3:]==['--compare',str(instance/'image-inventory.json')]:return [sys.executable,str(ROOT/'scripts/release-inventory.py'),str(instance),'--compare',str(instance/'image-inventory.json')]
+    if len(cmd)==10 and cmd[:2]==[sys.executable,str(ROOT/'scripts/restore.py')] and cmd[3:5]==['--require-exact-images','--data-root'] and cmd[6]=='--name' and cmd[8:]==['--base-port','19080']:
+        archive=Path(cmd[2]);parent=Path(cmd[5]);name=cmd[7]
+        if archive.is_absolute() and archive.resolve()==archive and re.fullmatch(r'jobbi-[a-z0-9-]+-\d{8}T\d{6}Z',archive.name) and archive.is_dir() and parent.is_absolute() and parent.resolve()==parent and parent.is_dir() and re.fullmatch(r'recovered-update-[0-9]{16}',name) and not (parent/name).exists() and not (parent/name).is_symlink():
+            return [sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(parent),'--name',name,'--base-port','19080']
     raise ValueError('Unsupported recovery command')
 def run(cmd,timeout=600):
     subprocess.run(checked_command(cmd),check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)

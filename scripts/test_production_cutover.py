@@ -18,6 +18,20 @@ class CutoverTests(unittest.TestCase):
             for cmd in (['sh','-c','true'],['docker','update','--restart','always','--privileged'],m.ctl(a,'start','--build')):
                 with self.assertRaises(ValueError):m.checked_command(cmd)
             self.assertEqual(m.checked_command(m.ctl(a,'start','dashboard')),m.ctl(a,'start','dashboard'))
+    def test_approved_update_commands_and_rejected_options(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);a=self.fixture(p,'home');archive=p/'jobbi-home-20261201T210000Z';archive.mkdir()
+            commands=[['docker','info','--format','{{.DockerRootDir}}'],
+                      ['docker','image','inspect','--format','{{.Id}}','ghcr.io/b3njaram/jobbi-dashboard@sha256:'+'a'*64],
+                      ['docker','image','inspect','--format','{{.Id}}','127.0.0.1:15000/dashboard@sha256:'+'a'*64],
+                      m.ctl(a,'create','--force-recreate','--no-build','--pull','never'),
+                      m.ctl(a,'--resume-held','start','dashboard'),
+                      [m.sys.executable,str(m.ROOT/'scripts/release-inventory.py'),str(a),'--record'],
+                      [m.sys.executable,str(m.ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(p),'--name','recovered-update-1234567890123456','--base-port','19080']]
+            for cmd in commands:
+                self.assertEqual(m.checked_command(cmd),cmd)
+            for cmd in (m.ctl(a,'--resume-held','start','--privileged'),m.ctl(a,'create','--build'),['docker','image','inspect','--format','{{.Id}}','ghcr.io/b3njaram/jobbi-dashboard:latest']):
+                with self.assertRaises(ValueError):m.checked_command(cmd)
     def test_active_pointer_and_interrupted_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);a=self.fixture(p,'home');t=self.fixture(p,'recovered-demo',19080)
