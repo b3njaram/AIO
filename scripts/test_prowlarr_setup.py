@@ -13,7 +13,7 @@ class Tests(unittest.TestCase):
         if path.endswith('/schema'):return [copy.deepcopy(self.row)]
         if path.endswith('/test'):return None
         if data is None:return self.installed
-        self.installed.append({'name':data['name'],'enable':True})
+        self.installed.append({'id':2,'name':data['name'],'enable':True})
         return {'id':2}
     def test_privacy_classification(self):
         for supplied,expected in [('public','public'),('private','private'),('semiPrivate','semiprivate'),(None,'unknown')]:
@@ -28,8 +28,8 @@ class Tests(unittest.TestCase):
     def test_test_before_create_and_duplicate_refused(self):
         data={'action':'add','id':self.id,'name':'Customer fixture','values':{'apiKey':'customer-secret','mode':1},'consent':True}
         self.assertTrue(m.handle(self.call,data)['created'])
-        self.assertEqual([op[0] for op in self.ops][-2:],['/api/v1/indexer/test','/api/v1/indexer'])
-        self.assertEqual(self.ops[-1][1]['fields'][0]['value'],'customer-secret')
+        self.assertEqual([op[0] for op in self.ops][-3:],['/api/v1/indexer/test','/api/v1/indexer','/api/v1/indexer'])
+        self.assertEqual(self.ops[-2][1]['fields'][0]['value'],'customer-secret')
         with self.assertRaises(ValueError):m.handle(self.call,data)
         with self.assertRaises(ValueError):m.handle(self.call,{**data,'name':'Other','values':{'internal':'overwrite'}})
         with self.assertRaises(ValueError):m.handle(self.call,{**data,'name':'Other','consent':False})
@@ -37,5 +37,12 @@ class Tests(unittest.TestCase):
         def fail(path,data=None):
             if path.endswith('/test'):raise ValueError('fixture')
             return self.call(path,data)
-        with self.assertRaises(ValueError):m.handle(fail,{'action':'add','id':self.id,'name':'Customer fixture','values':{},'consent':True})
+        self.assertEqual(m.handle(fail,{'action':'add','id':self.id,'name':'Customer fixture','values':{},'consent':True})['state'],'test_failed')
         self.assertFalse(self.installed)
+
+    def test_required_metadata_and_installed_test(self):
+        self.row['fields'][0].update(required=True,value='')
+        self.assertTrue(m.handle(self.call,{'action':'fields','id':self.id})['fields'][0]['required'])
+        with self.assertRaises(ValueError):m.handle(self.call,{'action':'add','id':self.id,'name':'Fixture','values':{},'consent':True})
+        self.installed=[{'id':2,'name':'Existing','enable':True}]
+        self.assertTrue(m.handle(self.call,{'action':'test-installed','indexer_id':2})['tested'])

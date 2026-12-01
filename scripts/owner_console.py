@@ -109,7 +109,13 @@ def operate(i,data):
     if not isinstance(data,dict):raise ValueError('Invalid request')
     action=data.get('action')
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
-    if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file()}
+    if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(',')}
+    if action=='indexers' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        from prowlarr_setup import client,handle
+        with (i/'.backup.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services')):raise ValueError('Maintenance in progress')
+            return handle(client(i,environment(i)),data['request'])
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','deployment/recovery-images.json','.owner-tmdb-pending')):raise ValueError('Resolve maintenance or recovery before making changes')
