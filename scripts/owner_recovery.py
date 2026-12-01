@@ -76,7 +76,10 @@ def request(anchor,data):
                 return updates.apply(anchor,b,q['tag'],True)
             raise ValueError('Invalid update request')
         if op=='rollback' and set(data)=={'operation','consent'}:
-            rollback(anchor,data['consent']);return status(anchor)
+            rollback(anchor,data['consent'])
+            from release_updates import pending,resume_original
+            if pending(anchor):resume_original(anchor)
+            return status(anchor)
         from release_updates import pending
         if pending(anchor):raise ValueError('Reconcile the interrupted application update first')
         i=resolve(anchor)
