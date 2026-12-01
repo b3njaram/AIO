@@ -1,0 +1,49 @@
+name: Dell stock boot compatibility ISO
+on:
+  push:
+    branches: [compat/dell-stock-boot]
+permissions:
+  contents: read
+jobs:
+  iso:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - name: Test unchanged standard installer and stock boot variant
+        run: |
+          python3 -m unittest discover -s scripts -p test_laptop_iso.py
+          PYTHONPATH=scripts python3 - <<'PY'
+          import importlib.util
+          s=importlib.util.spec_from_file_location('builder','scripts/make-laptop-iso.py')
+          m=importlib.util.module_from_spec(s)
+          s.loader.exec_module(m)
+          c=m.config('a'*40,stock_boot=True)['autoinstall']
+          assert c['interactive-sections']==['storage','identity']
+          assert 'storage' not in c
+          assert c['late-commands']==['curtin in-target -- systemctl mask nginx.service']
+          assert c['user-data']==m.config('a'*40)['autoinstall']['user-data']
+          print('Stock boot mode leaves Ubuntu bootloader and storage unchanged')
+          PY
+      - name: Build stock boot compatibility ISO
+        run: |
+          curl --fail --location --retry 3 --max-time 900 https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso -o /tmp/ubuntu.iso
+          python3 scripts/make-laptop-iso.py --release-candidate --stock-boot --ubuntu-iso /tmp/ubuntu.iso --iso-sha256 97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8 --out /tmp/stock
+          git rev-parse HEAD > /tmp/stock/REVISION
+          cd /tmp/stock
+          sha256sum -c SHA256SUMS
+          xorriso -osirrox on -indev JobbiSoft-Home-Dell-Stock-Boot.iso -extract /autoinstall.yaml /tmp/seed.json
+          cmp /tmp/seed.json autoinstall.yaml
+          xorriso -indev JobbiSoft-Home-Dell-Stock-Boot.iso -report_el_torito plain > boot.txt 2>&1
+          grep -E 'El Torito boot img.*BIOS' boot.txt
+          grep -E 'El Torito boot img.*UEFI' boot.txt
+          printf '%s\n' 'Diagnostic compatibility ISO. Uses standard Ubuntu bootloader installation and interactive storage selection, with current JobbiSoft first-boot provisioning. Not physically qualified; do not distribute as a production release. Back up data and choose only the dedicated OS disk.' > README.txt
+      - name: Check both installer boot modes
+        run: bash scripts/laptop-iso-vm.sh /tmp/stock/JobbiSoft-Home-Dell-Stock-Boot.iso /tmp/stock-boot
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobbiSoft-Home-Dell-Stock-Boot-${{ github.sha }}
+          path: /tmp/stock/
+          compression-level: 0
+          retention-days: 14
