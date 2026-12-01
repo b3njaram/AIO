@@ -31,24 +31,38 @@ def catalog(i,b):
     if not b:return []
     regex=re.compile(re.escape(project(i))+r'-\d{8}T\d{6}Z')
     return [{'name':p.name,'bytes':sum(f.stat().st_size for f in p.glob('*.tar.gz') if f.is_file() and not f.is_symlink())} for p in sorted(b.iterdir(),reverse=True) if regex.fullmatch(p.name) and p.is_dir() and not p.is_symlink() and (p/'SHA256SUMS').is_file()][:100]
-def status(i):
+def status(anchor):
+    from active_instance import resolve,read,sibling
+    from production_cutover import candidates
+    journal=read(anchor)
+    pending=bool(journal and journal['state'] not in ('active','rolled-back'))
+    i=sibling(anchor,journal['source']) if pending else resolve(anchor)
     b=destination(i)
     state={}
     try:
         p=i/'.owner-recovery-job.json'
         if not p.is_symlink():state=json.loads(p.read_text())
     except (OSError,ValueError):pass
-    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state}
+    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'candidates':[] if pending else candidates(anchor,i)}
 def write_job(i,kind,state):
     atomic_write(i/'.owner-recovery-job.json',json.dumps({'kind':kind,'state':state}).encode(),0o600)
 # Serialize requests across HTTP threads. Operations survive the browser closing,
 # not a host reboot; incomplete backups retain their existing recovery journal.
 guard=threading.Lock()
-def request(i,data):
+def request(anchor,data):
+    from active_instance import resolve
+    from production_cutover import promote,rollback,record_candidate
     op=data.get('operation')
-    if op=='status' and set(data)=={'operation'}:return status(i)
+    if op=='status' and set(data)=={'operation'}:return status(anchor)
     if not guard.acquire(blocking=False):raise ValueError('Recovery operation already running')
     try:
+        if op=='rollback' and set(data)=={'operation','consent'}:
+            rollback(anchor,data['consent']);return status(anchor)
+        i=resolve(anchor)
+        if op=='promote' and set(data)=={'operation','candidate','consent'}:
+            b=destination(i)
+            if b is None:raise ValueError('Original approved backup disk required')
+            promote(anchor,i,data['candidate'],b,data['consent']);return status(anchor)
         if op=='select' and set(data)=={'operation','mount'}:
             m=mounts(i).get(data['mount'])
             if m is None:raise ValueError('Select an available independent disk')
@@ -56,7 +70,7 @@ def request(i,data):
             b.mkdir(mode=0o700,exist_ok=True)
             if b.is_symlink() or b.stat().st_uid!=os.getuid() or b.stat().st_mode&0o077:raise ValueError('Backup directory must be private and owned by operator')
             atomic_write(i/'.owner-backup.json',json.dumps({'mount':data['mount']}).encode(),0o600)
-            return status(i)
+            return status(anchor)
         b=destination(i)
         if b is None:raise ValueError('Select the same mounted backup disk')
         if op=='backup' and set(data)=={'operation','consent'} and data['consent'] is True:
@@ -87,8 +101,9 @@ def request(i,data):
                 prior=json.loads(path.read_text()) if path.is_file() and not path.is_symlink() else {}
                 prior.update(verified_backup=newest)
                 atomic_write(path,json.dumps(prior).encode(),0o600)
+            if op=='restore':record_candidate(i,i.parent/candidate,path)
             write_job(i,op,'complete')
         except BaseException:
             write_job(i,op,'review');raise
-        return status(i)
+        return status(anchor)
     finally:guard.release()

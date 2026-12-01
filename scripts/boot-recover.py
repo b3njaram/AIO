@@ -36,7 +36,14 @@ def recover(instance,expected_mount,run=subprocess.run,ready=None):
 
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('--expected-mount',required=True);a=p.parse_args()
-    recover(a.instance,a.expected_mount)
+    from active_instance import resolve,read
+    anchor=a.instance.resolve()
+    if mount_identity(anchor)!=a.expected_mount:raise ValueError("Approved data filesystem unavailable")
+    state=read(anchor)
+    if state and state["state"] not in ("active","rolled-back"):
+        print("Interrupted production handoff; original and candidate remain held for review");return
+    from production_cutover import recover_boot
+    if not recover_boot(anchor):recover(resolve(anchor),a.expected_mount)
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:sys.exit('Boot recovery stopped: '+str(e))

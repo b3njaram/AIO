@@ -35,7 +35,9 @@ def summarize(db,now=None):
         result.update(state='unavailable',monitors={})
     return result
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);a=p.parse_args();i=a.instance.resolve()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);a=p.parse_args()
+    from active_instance import resolve
+    i=resolve(a.instance)
     e=dict(x.split('=',1) for x in (i/'.env').read_text().splitlines() if '=' in x)
     if os.geteuid()==0 or e.get('OWNER_UID')!=str(os.getuid()) or e.get('INSTANCE_DIR')!=str(i):p.error('Original instance operator required')
     data=i/'data';out=data/'.dashboard-metrics';db=data/'uptime'/'kuma.db'

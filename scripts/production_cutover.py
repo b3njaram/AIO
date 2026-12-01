@@ -180,6 +180,7 @@ def promote(anchor,source,name,b,confirmed):
                 m=private_json(optional);m['state']='production-active';write(optional,m)
             state(anchor,j,'active')
             policies(target,tr)
+            j['restart_restored']=True;save(anchor,j)
         except BaseException:
             if j['state'] in ('prepared','held','trial'):
                 try:restore_source(anchor,j,source,target)
@@ -203,11 +204,12 @@ def recover_boot(anchor):
     j=read(anchor)
     if not j:return False
     if j['state'] not in ('active','rolled-back'):return True
-    if j['state']=='rolled-back':return False
+    if j['state']=='rolled-back' or j.get('restart_restored') is True:return False
     i=resolve(anchor)
     with contextlib.ExitStack() as stack:
         lock(i,stack)
         if (i/'.backup-running-services').exists():raise ValueError('Interrupted backup requires recovery')
         compare(i);policies(i,j['target_rows'])
         if not all(x['running'] for x in snapshot(i)):run(ctl(i,'start'),300)
+        j['restart_restored']=True;save(anchor,j)
     return True

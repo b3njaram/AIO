@@ -108,23 +108,31 @@ def operate(i,data):
     environment(i)
     if not isinstance(data,dict):raise ValueError('Invalid request')
     action=data.get('action')
-    if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
-    if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(',')}
     if action=='recovery' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from owner_recovery import request
         return request(i,data['request'])
+    from active_instance import resolve,read
+    try:i=resolve(i)
+    except ValueError:
+        if action=='status' and set(data)=={'action'}:return {'tmdb':False,'soulseek':False,'prowlarr':False,'cutover_pending':True}
+        raise
+    environment(i)
+    if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
+    if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(',')}
     if action=='indexers' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services')):raise ValueError('Maintenance in progress')
+            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json')):raise ValueError('Maintenance in progress')
             return handle(client(i,environment(i)),data['request'])
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','deployment/recovery-images.json','.owner-tmdb-pending')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending')):raise ValueError('Resolve maintenance or recovery before making changes')
         if action=='tmdb' and set(data)=={'action','key'}:
             update_tmdb(i,data['key']);return {'saved':True}
-        if action=='refresh' and set(data)=={'action','consent'} and data['consent'] is True:return refresh_images(i)
+        if action=='refresh' and set(data)=={'action','consent'} and data['consent'] is True:
+            if (i/'deployment/recovery-images.json').exists():raise ValueError('Exact restored release requires a reviewed upgrade')
+            return refresh_images(i)
     raise ValueError('Unsupported action')
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass

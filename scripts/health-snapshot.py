@@ -52,7 +52,7 @@ def summarize(instance,dest,expected,devices=(),check_updates=False):
             elif stamp:backup={'state':'review'}
             if any('backup' in x.lower() and ('fail' in x.lower() or 'older' in x.lower()) for x in m.get('alerts',[])):backup['state']='review'
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
-    if any((instance/n).exists() for n in ('.pilot-dns-native-pending','deployment/pilot-network.json','data/pilot-pihole','.optional-recovery.json','.owner-tmdb-pending')):backup={'state':'review'}
+    if any((instance/n).exists() for n in ('.pilot-dns-native-pending','deployment/pilot-network.json','data/pilot-pihole','.owner-tmdb-pending')):backup={'state':'review'}
     recovery={'state':'idle'}
     try:
         r=json.loads((instance/'recovery-state.json').read_text());state=r.get('state')
@@ -64,7 +64,8 @@ def summarize(instance,dest,expected,devices=(),check_updates=False):
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('backup',type=Path,nargs='?');p.add_argument('--expected-backup-mount');p.add_argument('--no-backup',action='store_true');p.add_argument('--smart-device',action='append',default=[]);p.add_argument('--check-updates',action='store_true');a=p.parse_args()
     if a.no_backup != (a.backup is None) or (not a.no_backup and not a.expected_backup_mount):p.error('Provide backup and mount identity, or explicitly --no-backup')
-    i=a.instance.resolve();out=i/'data/.dashboard-metrics'
+    from active_instance import resolve
+    i=resolve(a.instance);out=i/'data/.dashboard-metrics'
     # Owner-selected mounted destination can supply the read-only health view.
     # Systemd-configured backup destination always takes precedence.
     if a.no_backup:
