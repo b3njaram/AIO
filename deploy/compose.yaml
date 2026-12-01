@@ -74,7 +74,7 @@ services:
     build: ./storage-agent
     restart: unless-stopped
     network_mode: none
-    user: "0:0"
+    user: "${OWNER_UID}:${OWNER_GID}"
     command: [node, /agent/storage-agent.mjs]
     environment: {MUSIC_ROOT: /music, STORAGE_OUTPUT: /stats/storage.json, STORAGE_INTERVAL_MS: "1800000"}
     volumes:

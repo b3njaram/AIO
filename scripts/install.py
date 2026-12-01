@@ -4,6 +4,7 @@ import argparse, ipaddress, json, os, re, secrets, shutil, socket, subprocess, s
 from pathlib import Path
 from customer_patches import apply, VERSION
 from task_storage import initialize as initialize_task_storage
+from music_stats_storage import initialize as initialize_music_stats
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
 PINS={'navidrome':'61677090eda2ac608928cce254152b408e695369','movies':'d80c1eb6a255a3a6e1f0912a7777bd1461c5a49f'}
@@ -63,6 +64,7 @@ def main():
         print('Quoted storage, mirroring and RAM require separate hardware validation; this script never formats disks.')
     apps=set(filter(None,selection.split(',')))
     if apps-(set(APPS)-{'navidrome'}): p.error('Unknown app IDs')
+    if 'music' in apps and (os.getuid()==0 or os.getgid()==0):p.error('Install music as the non-root appliance operator')
     if a.local_dns_port is not None and ('dns' not in apps or a.bind!='127.0.0.1' or not 1024<=a.local_dns_port<=65535 or a.local_dns_port in range(a.base_port,a.base_port+11)):
         p.error('Choose a separate unprivileged port for a loopback DNS pilot')
     if a.local_dns_port is None and 'dns' in apps and (ip.is_loopback or ip in ipaddress.IPv4Network('100.64.0.0/10')): p.error('Pi-hole requires an explicit LAN address; omit dns for now')
@@ -171,10 +173,12 @@ def main():
             (instance/'bundle-inventory.json').write_text(json.dumps(inventory))
             run(sys.executable,str(ROOT/'scripts/release-inventory.py'),str(instance),'--compare',str(instance/'bundle-inventory.json'))
             if 'tasks' in apps:initialize_task_storage(instance,helper=helper,offline=True)
+            if 'music' in apps:initialize_music_stats(instance,helper=helper,offline=True)
             run(*cmd,'up','-d','--no-build','--pull','never')
-        elif 'tasks' in apps:
+        elif apps&{'tasks','music'}:
             online('create','--build')
             initialize_task_storage(instance)
+            initialize_music_stats(instance)
             online('up','-d','--no-build')
         else:online('up','-d','--build')
         run(*cmd,'ps')
