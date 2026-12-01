@@ -2,6 +2,7 @@
 """Opt-in experimental media sources on a dedicated pilot; never contacts owner services."""
 import argparse,fcntl,json,os,re,subprocess,sys
 from pathlib import Path
+from provisioning_retry import run_network
 from private_origins import atomic_write
 from pilot_media import SOULSEEK_LOGIN_PROBE,credentials,soulseek,invidious,invidious_credentials,public_origin,local_fallback_source,existing_media,merge_services,local_transfer_source
 ROOT=Path(__file__).resolve().parents[1]
@@ -41,7 +42,7 @@ def main():
             if not re.fullmatch('[a-f0-9]{40}',rev):raise ValueError('Exact Invidious source commit required')
             source=state/'invidious-source'
             subprocess.run(['git','init',str(source)],check=True)
-            subprocess.run(['git','-C',str(source),'fetch','--depth=1','https://github.com/iv-org/invidious.git',rev],check=True)
+            run_network(['git','-C',str(source),'fetch','--depth=1','https://github.com/iv-org/invidious.git',rev],phase="Invidious source fetch")
             subprocess.run(['git','-C',str(source),'checkout','--detach','FETCH_HEAD'],check=True)
             if subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()!=rev:raise ValueError('Source identity differs')
             if not (source/'docker/init-invidious-db.sh').is_file() or not (source/'config/sql').is_dir():raise ValueError('Expected database initialization source missing')
@@ -69,11 +70,11 @@ def main():
         # Validate without printing secrets. Pull exact declared images before starting.
         subprocess.run(ctl+['config','--quiet'],check=True)
         registry_services=[s for s in services if s not in ('jobbi-music','slskd','invidious','invidious-db')]
-        if registry_services:subprocess.run(ctl+['pull',*registry_services],check=True)
-        if a.soulseek:subprocess.run(ctl+['build','slskd'],check=True)
-        if a.invidious_manifest:subprocess.run(ctl+['build','invidious','invidious-db'],check=True)
-        if public or a.soulseek:subprocess.run(ctl+['build','jobbi-music'],check=True)
-        subprocess.run(ctl+['up','-d','--no-build',*services],check=True)
+        if registry_services:run_network(ctl+['pull',*registry_services],phase="optional image pull")
+        if a.soulseek:run_network(ctl+['build','slskd'],phase="Soulseek build")
+        if a.invidious_manifest:run_network(ctl+['build','invidious','invidious-db'],phase="Invidious build")
+        if public or a.soulseek:run_network(ctl+['build','jobbi-music'],phase="Jobbi Music provider build")
+        run_network(ctl+['up','-d','--no-build',*services],phase="optional media startup")
         print('Provider containers started; external account login and playback/search still require verification.')
         if a.soulseek:
             print('Soulseek credentials saved privately in the instance. Do not share this file; do not recreate accounts on retry.')

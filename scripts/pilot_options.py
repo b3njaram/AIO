@@ -45,7 +45,7 @@ def provision(i,address,selected,pw):
         atomic_write(i/'.pilot-options.json',json.dumps(result).encode(),0o600)
     def run(cmd,stdin=None):
         try:
-            return subprocess.run(cmd,input=stdin,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=900,check=False).returncode==0
+            return subprocess.run(cmd,input=stdin,text=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=3600,check=False).returncode==0
         except (OSError,subprocess.TimeoutExpired):return False
     for k in selected:result[k]='starting'
     save()

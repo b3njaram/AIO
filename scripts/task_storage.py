@@ -1,6 +1,7 @@
 """Initialize only the exact stopped customer Vikunja volume for the pinned non-root image."""
 import json,re,subprocess
 from pathlib import Path
+from provisioning_retry import run_network
 HELPER='alpine:3.22@sha256:49340b346798875b5592e5d420241f2f9cfba5f47e62ebb1446a1b34734e898f'
 def initialize(instance,helper=HELPER,offline=False):
     instance=Path(instance).resolve()
@@ -15,5 +16,9 @@ def initialize(instance,helper=HELPER,offline=False):
         raise ValueError('Refusing unrelated volume')
     if subprocess.check_output(['docker','ps','-q','--filter','volume='+volume],text=True).strip():
         raise ValueError('Task storage must be stopped before initialization')
+    if not offline:
+        # Resolve the exact helper once, retry downloads rather than re-running mutations.
+        if subprocess.run(['docker','image','inspect',helper],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode:
+            run_network(['docker','pull',helper],phase='Vikunja storage helper pull')
     # Only change the mount root. Never recursively chown customer attachments.
-    subprocess.run(['docker','run','--rm',*(['--pull','never'] if offline else []),'--network','none','--cap-drop','ALL','--cap-add','CHOWN','--cap-add','DAC_OVERRIDE','--cap-add','FOWNER','--security-opt','no-new-privileges','--mount','type=volume,source='+volume+',target=/files,volume-nocopy',helper,'sh','-ec','chmod 0750 /files; chown 1000:0 /files'],check=True)
+    subprocess.run(['docker','run','--rm','--pull','never','--network','none','--cap-drop','ALL','--cap-add','CHOWN','--cap-add','DAC_OVERRIDE','--cap-add','FOWNER','--security-opt','no-new-privileges','--mount','type=volume,source='+volume+',target=/files,volume-nocopy',helper,'sh','-ec','chmod 0750 /files; chown 1000:0 /files'],check=True)
