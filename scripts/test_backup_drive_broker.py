@@ -34,3 +34,34 @@ class Tests(unittest.TestCase):
         self.assertTrue(self.choose())
         self.nodes[self.part]['mountpoints'].append('/other')
         self.assertFalse(self.choose())
+
+from unittest.mock import patch,Mock
+from pathlib import Path
+import tempfile
+import backup_drive_broker as broker
+class MountTests(unittest.TestCase):
+    def fixture(self):
+        identity={'alias':'/dev/disk/by-id/usb-approved-part1','uuid':'12345678-abcd','fstype':'ext4','hardware':'serial'}
+        return {'id':'a'*64,'identity':identity,'stale':False},{'identity':identity,'device':'/dev/sdb1','size':1234,'label':'USB'}
+    def test_no_automatic_mount_for_unapproved_disk(self):
+        with patch.object(broker,'state',return_value=None),patch.object(broker,'mounted',return_value=None),patch.object(broker,'run') as run:
+            self.assertEqual(broker.reconcile({}),'not_selected');run.assert_not_called()
+    def test_remount_approved_and_refuse_identity_change(self):
+        approved,d=self.fixture()
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp)/'mnt';p.mkdir(mode=0o700)
+            with patch.object(broker,'TARGET',p),patch.object(broker,'state',return_value=approved),patch.object(broker,'mounted',side_effect=[None,{}]),patch.object(broker,'inventory',return_value={approved['id']:d}),patch.object(broker,'secure_dir'),patch.object(broker,'matches',return_value=True),patch.object(broker,'private_backup_directory'),patch.object(broker,'run') as run:
+                self.assertEqual(broker.reconcile({}),'mounted')
+                self.assertEqual(run.call_args.args,('/usr/bin/mount','-t','ext4','-o','rw,nodev,nosuid,noexec',approved['identity']['alias'],str(p)))
+        with patch.object(broker,'state',return_value=approved),patch.object(broker,'mounted',return_value=None),patch.object(broker,'inventory',return_value={}),patch.object(broker,'run') as run:
+            self.assertEqual(broker.reconcile({}),'disconnected');run.assert_not_called()
+    def test_disconnected_mounted_drive_requires_review(self):
+        approved,d=self.fixture()
+        with patch.object(broker,'state',return_value=approved),patch.object(broker,'mounted',return_value={'target':'fixture'}),patch.object(broker,'inventory',return_value={}),patch.object(broker,'store') as store,patch.object(broker,'run') as run:
+            self.assertEqual(broker.reconcile({}),'review');self.assertTrue(store.call_args.args[0]['stale']);run.assert_not_called()
+    def test_no_switch_without_eject_and_no_arbitrary_operation(self):
+        approved,d=self.fixture()
+        with patch.object(broker,'state',return_value=approved),patch.object(broker,'inventory',return_value={'b'*64:d}),patch.object(broker,'run') as run:
+            with self.assertRaises(ValueError):broker.response({}, {'operation':'approve','id':'b'*64,'consent':True})
+            with self.assertRaises(ValueError):broker.response({}, {'operation':'mount','device':'/dev/sda'})
+            run.assert_not_called()

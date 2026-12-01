@@ -31,10 +31,10 @@ def secure_dir(p,mode):
 def disk_parents(nodes,key):
     return {k for k in ancestry(nodes,key) if nodes[k]['type']=='disk'}
 def fstab_devices():
-    rows=json.loads(cmd('findmnt','--fstab','--evaluate','--json','--output','SOURCE'))['filesystems']
+    rows=json.loads(cmd('findmnt','--fstab','--evaluate','--json','--output','SOURCE')).get('filesystems',[]) or []
     result=set()
     for row in rows:
-        src=row.get('source','').split('[',1)[0]
+        src=(row.get('source') or '').split('[',1)[0]
         if src.startswith('/dev/'):result.add(str(Path(src).resolve()))
     return result
 def identify_aliases():
@@ -119,7 +119,11 @@ def state():
     d=root_record(p)
     if set(d)!={'id','identity','stale'} or not IDENT.fullmatch(d['id']) or type(d['stale']) is not bool:raise ValueError('Invalid approved disk record')
     return d
-def store(d):write(STATE/'approved.json',d)
+def store(d):
+    write(STATE/'approved.json',d)
+    fd=os.open(STATE,os.O_DIRECTORY)
+    try:os.fsync(fd)
+    finally:os.close(fd)
 def reconcile(config):
     selected=state()
     row=mounted()
@@ -129,7 +133,9 @@ def reconcile(config):
         if row and not selected['stale']:store({**selected,'stale':True})
         return 'review' if row else 'disconnected'
     if row:
-        if selected['stale'] or not matches(row,d):return 'review'
+        if selected['stale'] or not matches(row,d):
+            if not selected['stale']:store({**selected,'stale':True})
+            return 'review'
     else:
         # This directory is inaccessible to the operator while unmounted.
         secure_dir(TARGET,0o700)
@@ -188,11 +194,13 @@ class Handler(socketserver.StreamRequestHandler):
     def handle(self):
         self.connection.settimeout(5)
         _,uid,_=struct.unpack('3i',self.connection.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
-        if uid!=self.server.config['uid']:return
+        if uid not in (0,self.server.config['uid']):return
         try:
             raw=self.rfile.readline(2049)
             if not raw.endswith(b'\n') or len(raw)>2048:raise ValueError('Request too large')
-            answer=response(self.server.config,json.loads(raw))
+            request=json.loads(raw)
+            if uid==0 and request!={'operation':'status'}:raise ValueError('Root monitoring is read-only')
+            answer=response(self.server.config,request)
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):answer={'error':'Drive unavailable, in use or requires review'}
         try:self.wfile.write(json.dumps(answer).encode()+b'\n')
         except OSError:pass
@@ -200,6 +208,7 @@ def serve():
     config=root_record(CONFIG)
     if os.geteuid()!=0 or config['uid']==0:raise ValueError('Dedicated root service required')
     secure_dir(STATE,0o700)
+    secure_dir(TARGET.parent,0o755)
     secure_dir(SOCKET.parent,0o755)
     if SOCKET.exists() or SOCKET.is_symlink():
         if not stat.S_ISSOCK(SOCKET.lstat().st_mode) or SOCKET.lstat().st_uid!=0:raise ValueError('Invalid broker socket')
@@ -215,7 +224,7 @@ def serve():
                 next_check=time.monotonic()+15
             server.handle_request()
 def install(operator,data):
-    if os.geteuid()!=0 or ROOT.stat().st_uid!=0 or any(p.stat().st_uid!=0 or p.stat().st_mode&0o022 for p in (ROOT/'scripts').glob('*.py')):raise ValueError('Root-owned reviewed source required')
+    if os.geteuid()!=0 or ROOT.stat().st_uid!=0 or ROOT.stat().st_mode&0o022 or (ROOT/'scripts').stat().st_uid!=0 or (ROOT/'scripts').stat().st_mode&0o022 or any(p.is_symlink() or p.stat().st_uid!=0 or p.stat().st_mode&0o022 for p in (ROOT/'scripts').glob('*.py')):raise ValueError('Root-owned reviewed source required')
     user=pwd.getpwnam(operator)
     if user.pw_uid==0:raise ValueError('Non-root owner required')
     docker=Path(cmd('docker','info','--format','{{.DockerRootDir}}').strip()).resolve(strict=True)

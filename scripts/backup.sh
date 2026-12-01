@@ -47,6 +47,15 @@ PY
 fi
 [[ ! -e "$JOURNAL" ]] || { echo 'Interrupted backup. Inspect the instance, then run backup.sh INSTANCE --resume.' >&2; exit 1; }
 [[ -d "$DEST" && "$DEST" != "$INSTANCE" && "$DEST" != "$INSTANCE/"* && "$INSTANCE" != "$DEST/"* ]] || { echo 'Separate backup directory required'; exit 1; }
+# For a managed drive, retain and recheck its approved mount fingerprint.
+# A disconnected disk must never turn into a directory on the OS filesystem.
+managed_identity="$(python3 "$ROOT/scripts/backup_drive_client.py" "$DEST")"
+check_destination(){
+  if [[ -n "$managed_identity" ]]; then
+    python3 "$ROOT/scripts/backup_drive_client.py" "$DEST" "$managed_identity" >/dev/null
+  fi
+}
+check_destination
 helper="$(python3 "$ROOT/scripts/offline_kit.py" "$INSTANCE")"
 pull_flags=()
 if [[ "$helper" == sha256:* ]]; then pull_flags=(--pull never); fi
@@ -79,7 +88,9 @@ fi
 IMAGE_LIST="$(python3 "$ROOT/scripts/recovery_images.py" "$INSTANCE/image-inventory.json" "${image_options[@]}")"
 if [[ -n "$IMAGE_LIST" ]]; then
   mapfile -t LOCAL_IMAGES <<< "$IMAGE_LIST"
+  check_destination
   docker image save "${LOCAL_IMAGES[@]}" | gzip -1 > "$OUT/$image_file"
+  check_destination
 fi
 SERVICES="$(ctl ps --status running --services)"
 mapfile -t RUNNING <<< "$SERVICES"
@@ -99,12 +110,15 @@ mv "$JOURNAL.tmp" "$JOURNAL"
 trap restart_on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
+check_destination
 ctl stop "${RUNNING[@]}"
+check_destination
 docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
 VOLUMES="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
 while IFS= read -r volume; do
   [[ -n "$volume" ]] || continue
   [[ "$volume" == "$PROJECT"_* ]] || { echo "Unexpected volume"; exit 1; }
+  check_destination
   docker run --rm "${pull_flags[@]}" --network none -v "$volume:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'tar czf "/backup/$1.tar.gz" -C /src .' sh "$volume"
 done <<< "$VOLUMES"
 python3 - "$ROOT" "$OUT" <<'PY'
@@ -118,7 +132,12 @@ for path in out.glob("*.tar.gz"):
     if path.name in ("all-images.tar.gz","local-images.tar.gz"):continue
     validate_archive(path,path.name=="instance.tar.gz",optional=(out/"all-images.tar.gz").is_file())
 PY
-(cd "$OUT" && sha256sum ./*.tar.gz > SHA256SUMS.tmp && sha256sum -c SHA256SUMS.tmp && mv SHA256SUMS.tmp SHA256SUMS)
+check_destination
+(cd "$OUT" && sha256sum ./*.tar.gz > SHA256SUMS.tmp && sha256sum -c SHA256SUMS.tmp)
+if [[ -n "$managed_identity" ]]; then sync -f "$OUT"; fi
+check_destination
+mv "$OUT/SHA256SUMS.tmp" "$OUT/SHA256SUMS"
+if [[ -n "$managed_identity" ]]; then sync -f "$OUT"; check_destination; fi
 if $hold; then
   # Record the exact originally running services and completed archive. Keep
   # the normal interrupted-backup journal until the hold is safely recorded.

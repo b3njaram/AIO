@@ -1,5 +1,6 @@
 """Authenticated recovery tools for already-mounted private independent disks."""
-import json,os,re,shutil,subprocess,sys,threading
+import fcntl,json,os,re,shutil,subprocess,sys,threading
+import backup_drive_client as drives
 from pathlib import Path
 from backup_mount import mount_identity
 from private_origins import atomic_write
@@ -14,6 +15,9 @@ def mounts(i):
         if r['fstype'] not in ('ext4','xfs','btrfs') or not any(root in p.parents for root in map(Path,('/mnt','/media','/run/media'))):continue
         if p.is_symlink() or p.resolve()!=p or not p.is_dir() or not os.access(p,os.W_OK|os.X_OK):continue
         if p.stat().st_dev in (i.stat().st_dev,docker.stat().st_dev):continue
+        if p==drives.TARGET:
+            try:drives.check(p)
+            except (OSError,ValueError,KeyError):continue
         result[mount_identity(p)]=p
     return result
 def destination(i):
@@ -24,6 +28,8 @@ def destination(i):
     b=m/'JobbiSoft-backups'
     if b.is_symlink() or not b.is_dir() or b.stat().st_mode&0o077 or b.stat().st_uid!=os.getuid():return None
     if mount_identity(b)!=d['mount']:return None
+    try:drives.check(b,d['mount'])
+    except (OSError,ValueError,KeyError):return None
     return b
 def project(i):
     return 'jobbi-'+i.name
@@ -43,7 +49,7 @@ def status(anchor):
         p=i/'.owner-recovery-job.json'
         if not p.is_symlink():state=json.loads(p.read_text())
     except (OSError,ValueError):pass
-    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'operation_running':guard.locked(),'candidates':[] if pending else candidates(anchor,i)}
+    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'operation_running':guard.locked(),'drive_management':drives.status(),'candidates':[] if pending else candidates(anchor,i)}
 def write_job(i,kind,state):
     atomic_write(i/'.owner-recovery-job.json',json.dumps({'kind':kind,'state':state}).encode(),0o600)
 # Serialize requests across HTTP threads. Operations survive the browser closing,
@@ -63,10 +69,35 @@ def request(anchor,data):
             b=destination(i)
             if b is None:raise ValueError('Original approved backup disk required')
             promote(anchor,i,data['candidate'],b,data['consent']);return status(anchor)
+        if op in ('approve-drive','eject-drive'):
+            expected={'operation','id','consent'} if op=='approve-drive' else {'operation','consent'}
+            if set(data)!=expected or data['consent'] is not True:raise ValueError('Explicit drive approval required')
+            # Share the lock used by direct/scheduled backups and cutover.
+            with (i/'.backup.lock').open('a') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                if any((i/n).exists() for n in ('.backup-running-services','.upgrade-hold.json','.production-hold.json')):raise ValueError('Maintenance in progress')
+                if op=='approve-drive':
+                    old=destination(i)
+                    if old and old.parent!=drives.TARGET:raise ValueError('Existing different backup destination; review first')
+                    d=drives.call({'operation':'approve','id':data['id'],'consent':True})
+                    if d['state']=='mounted':
+                        b=drives.TARGET/'JobbiSoft-backups'
+                        if b.is_symlink() or not b.is_dir() or b.stat().st_uid!=os.getuid() or b.stat().st_mode&0o077 or not os.access(b,os.W_OK|os.X_OK):raise ValueError('Private backup folder is not accessible')
+                        drives.check(b,d['mount'])
+                        atomic_write(i/'.owner-backup.json',json.dumps({'mount':d['mount']}).encode(),0o600)
+                else:
+                    # Normal unmount only. Do not remove another selected mounted destination.
+                    d=drives.status();old=destination(i)
+                    drives.call({'operation':'eject','consent':True})
+                    cfg=i/'.owner-backup.json'
+                    if old and old.parent==drives.TARGET or cfg.is_file() and not cfg.is_symlink() and json.loads(cfg.read_text()).get('mount')==d.get('mount'):
+                        cfg.unlink(missing_ok=True)
+            return status(anchor)
         if op=='select' and set(data)=={'operation','mount'}:
             m=mounts(i).get(data['mount'])
             if m is None:raise ValueError('Select an available independent disk')
             b=m/'JobbiSoft-backups'
+            drives.check(m,data['mount'])
             b.mkdir(mode=0o700,exist_ok=True)
             if b.is_symlink() or b.stat().st_uid!=os.getuid() or b.stat().st_mode&0o077:raise ValueError('Backup directory must be private and owned by operator')
             atomic_write(i/'.owner-backup.json',json.dumps({'mount':data['mount']}).encode(),0o600)
@@ -80,9 +111,12 @@ def request(anchor,data):
             name=data['backup']
             if name not in {x['name'] for x in catalog(i,b)}:raise ValueError('Select an exact completed backup')
             path=b/name
+            drives.check(path)
             files=verified_archives(path);e,_,_=metadata(files['instance.tar.gz'])
             if e['COMPOSE_PROJECT_NAME']!=project(i) or e['INSTANCE_DIR']!=str(i):raise ValueError('Backup belongs to another appliance instance')
-            if op=='verify':return {'verified':True,'name':name}
+            if op=='verify':
+                drives.check(path)
+                return {'verified':True,'name':name}
             # Fresh name, fixed loopback range. Never restore over a running instance.
             candidate='recovered-'+name.rsplit('-',1)[-1].lower()
             cmd=[sys.executable,str(ROOT/'scripts/restore.py'),str(path),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080']

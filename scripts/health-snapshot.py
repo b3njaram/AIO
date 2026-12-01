@@ -78,6 +78,8 @@ def main():
                     if row['fstype'] not in ('ext4','xfs','btrfs') or not any(root in m.parents for root in map(Path,('/mnt','/media','/run/media'))):continue
                     if m.is_symlink() or m.resolve()!=m or b.is_symlink() or not b.is_dir() or b.stat().st_mode&0o077:continue
                     if b.stat().st_dev==i.stat().st_dev or mount_identity(b)!=chosen:continue
+                    from backup_drive_client import check as check_drive
+                    check_drive(b,chosen)
                     a.backup=b;a.expected_backup_mount=chosen;break
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
     if not out.is_dir() or out.is_symlink():p.error('Metrics directory missing or unsafe')
