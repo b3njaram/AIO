@@ -32,6 +32,30 @@ class CutoverTests(unittest.TestCase):
                 self.assertEqual(m.checked_command(cmd),cmd)
             for cmd in (m.ctl(a,'--resume-held','start','--privileged'),m.ctl(a,'create','--build'),['docker','image','inspect','--format','{{.Id}}','ghcr.io/b3njaram/jobbi-dashboard:latest']):
                 with self.assertRaises(ValueError):m.checked_command(cmd)
+    def test_recovery_files_reject_links_traversal_and_invalid_locks(self):
+        from recovery_fs import read_record, atomic_record, lock_record, owned_child, directory_info
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);a=self.fixture(p,'home');outside=p/'outside';outside.mkdir()
+            (outside/'state.json').write_text('untouched')
+            (a/'alias').symlink_to(outside,target_is_directory=True)
+            (p/'fake-instance').symlink_to(a,target_is_directory=True)
+            with self.assertRaises(ValueError):owned_child(p,'fake-instance',directory_info(a))
+            for path in (a/'alias/state.json',a/'../outside/state.json'):
+                with self.assertRaises((OSError,ValueError)):read_record(path)
+                with self.assertRaises((OSError,ValueError)):atomic_record(path,b'changed',0o600)
+            self.assertEqual((outside/'state.json').read_text(),'untouched')
+            with self.assertRaises(ValueError):
+                with lock_record(a/'other.lock'):pass
+            (a/'.backup.lock').symlink_to(outside/'state.json')
+            with self.assertRaises(OSError):
+                with lock_record(a/'.backup.lock'):pass
+    def test_fixed_executable_dispatch(self):
+        with patch.object(m.subprocess,'run') as run:
+            run.return_value.stdout='sha256:'+'a'*64
+            ref='ghcr.io/b3njaram/dashboard@sha256:'+'a'*64
+            self.assertEqual(m.out(['docker','image','inspect','--format','{{.Id}}',ref]),'sha256:'+'a'*64)
+            self.assertEqual(run.call_args.args[0],['/usr/bin/docker','image','inspect','--format','{{.Id}}',ref])
+            with self.assertRaises(ValueError):m.run(['sh','-c','true'])
     def test_active_pointer_and_interrupted_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);a=self.fixture(p,'home');t=self.fixture(p,'recovered-demo',19080)

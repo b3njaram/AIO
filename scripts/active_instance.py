@@ -2,7 +2,7 @@
 import json,os,re,sys
 from pathlib import Path
 from private_origins import atomic_write
-from recovery_fs import read_record, directory
+from recovery_fs import read_record, directory, directory_info, owned_child
 JOURNAL='.production-cutover.json'
 NAME=re.compile(r'[a-z0-9][a-z0-9-]{0,35}')
 def env(i):
@@ -12,8 +12,7 @@ def env(i):
     return e
 def sibling(anchor,name):
     if not isinstance(name,str) or not NAME.fullmatch(name):raise ValueError('Invalid recovery instance')
-    p=anchor.parent/name
-    if p.is_symlink() or p.resolve()!=p or not p.is_dir() or p.stat().st_uid!=anchor.stat().st_uid or p.stat().st_dev!=anchor.stat().st_dev:raise ValueError('Invalid recovery instance path')
+    p=owned_child(anchor.parent,name,directory_info(anchor))
     e=env(p);a=env(anchor)
     if e.get('OWNER_UID')!=a.get('OWNER_UID') or e.get('BIND_IP')!='127.0.0.1':raise ValueError('Recovery instance owner or binding mismatch')
     return p
