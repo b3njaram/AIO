@@ -103,6 +103,7 @@ def main():
         # Delegate only on this new dedicated host, without enrolling any account.
         run('tailscale','set','--operator='+user.pw_name)
     except (OSError,subprocess.SubprocessError):print('Optional Tailscale package unavailable; local setup continues',flush=True)
+    run(sys.executable,str(ROOT/'scripts/backup_drive_broker.py'),'--install','--operator',user.pw_name,'--data',str(DATA))
     owner_unit=Path('/etc/systemd/system/jobbi-owner-console.service')
     if owner_unit.exists():raise ValueError('Existing owner console unit; review')
     owner_unit.write_text('[Unit]\nDescription=Jobbi private owner console\nAfter=docker.service\nRequires=docker.service\nRequiresMountsFor='+str(instance)+'\n[Service]\nUser='+user.pw_name+'\nUMask=0077\nNoNewPrivileges=true\nExecStart=/usr/bin/python3 '+str(ROOT/'scripts/owner_console.py')+' '+str(instance)+'\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n')
