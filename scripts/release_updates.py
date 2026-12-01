@@ -25,7 +25,7 @@ def version(tag):
     if not isinstance(tag,str) or not (m:=TAG.fullmatch(tag)):raise ValueError('Invalid stable release tag')
     return tuple(map(int,m.groups()))
 def validate_manifest(m,tag):
-    if not isinstance(m,dict) or set(m)!={'schema','tag','compatible','images'} or m['schema']!=1 or m['tag']!=tag:raise ValueError('Invalid application release manifest')
+    if not isinstance(m,dict) or set(m)!={'schema','tag','compatible','images'} or type(m['schema']) is not int or m['schema']!=1 or m['tag']!=tag:raise ValueError('Invalid application release manifest')
     version(tag)
     if not isinstance(m['compatible'],list) or not 1<=len(m['compatible'])<=100:raise ValueError('Invalid compatibility list')
     for c in m['compatible']:
@@ -70,7 +70,7 @@ def plan(i,m):
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     rows=cutover.snapshot(i);names={x['service'] for x in rows}
     if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    if any(not x['running'] for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(names)}
 def job(anchor):
     p=anchor/JOB

@@ -25,7 +25,7 @@ def snapshot(i):
     rows=[]
     for cid in ids:
         if not re.fullmatch('[a-f0-9]{12,64}',cid):raise ValueError('Invalid container identity')
-        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}',cid]).split('|')
+        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}',cid]).split('|',5)
         ident,service,running,policy,retries,rawstate=fields
         health=(json.loads(rawstate).get("Health") or {}).get("Status","none")
         if not re.fullmatch('[a-f0-9]{64}',ident) or not re.fullmatch('[a-z0-9][a-z0-9_-]*',service) or policy not in ('no','always','unless-stopped','on-failure') or running not in ('true','false') or not retries.isdigit():raise ValueError('Invalid container state')

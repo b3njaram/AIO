@@ -1,0 +1,31 @@
+import tempfile,json,unittest
+from pathlib import Path
+from unittest.mock import patch
+import release_updates as m
+def manifest():
+    return {'schema':1,'tag':'jobbi-home-v1.2.3','compatible':[{'aio_commit':'a'*40,'customer_patch_version':5,'source_pins':{}}],'images':{'dashboard':'ghcr.io/b3njaram/jobbi-dashboard@sha256:'+'b'*64,'uptime-kuma':'ghcr.io/b3njaram/jobbi-uptime-kuma@sha256:'+'c'*64}}
+class UpdateTests(unittest.TestCase):
+    def test_validate_exact_digests_and_version(self):
+        data=manifest();self.assertEqual(m.validate_manifest(data,data['tag']),data)
+        for ref in ('ghcr.io/b3njaram/dashboard:latest','evil.example/foo@sha256:'+'a'*64,'https://ghcr.io/foo@sha256:'+'a'*64):
+            data=manifest();data['images']['dashboard']=ref
+            with self.assertRaises(ValueError):m.validate_manifest(data,data['tag'])
+        with self.assertRaises(ValueError):m.version('jobbi-home-v1.2.3-rc')
+    def test_complete_coverage_compatibility_and_no_downgrade(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);data=manifest();r=data['compatible'][0];(i/'release.json').write_text(json.dumps(r))
+            rows=[{'service':'dashboard','running':True},{'service':'uptime-kuma','running':True}]
+            with patch.object(m.cutover,'snapshot',return_value=rows):
+                self.assertEqual(m.plan(i,data)['state'],'available')
+                data['images'].pop('uptime-kuma');self.assertEqual(m.plan(i,data)['state'],'incompatible')
+                (i/'release.json').write_text(json.dumps({**r,'image_release':'jobbi-home-v2.0.0'}))
+                self.assertEqual(m.plan(i,data)['state'],'current')
+    def test_update_requires_consent(self):
+        with patch.object(m,'fetch_manifest') as fetch:
+            with self.assertRaises(ValueError):m.apply(Path('/unused'),Path('/unused'),'jobbi-home-v1.2.3',False)
+            fetch.assert_not_called()
+    def test_no_release_returns_explicit_state(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);(i/'release.json').write_text(json.dumps(manifest()['compatible'][0]))
+            with patch.object(m,'resolve',return_value=i),patch.object(m,'fetch_manifest',return_value=None):
+                self.assertEqual(m.check(i)['state'],'no_release')
