@@ -2,12 +2,12 @@
 import json,os,re,sys
 from pathlib import Path
 from private_origins import atomic_write
+from recovery_fs import read_record, directory
 JOURNAL='.production-cutover.json'
 NAME=re.compile(r'[a-z0-9][a-z0-9-]{0,35}')
 def env(i):
     p=i/'.env'
-    if p.is_symlink() or not p.is_file():raise ValueError('Invalid instance environment')
-    e=dict(x.split('=',1) for x in p.read_text().splitlines() if '=' in x)
+    e=dict(x.split('=',1) for x in read_record(p).decode().splitlines() if '=' in x)
     if e.get('INSTANCE_DIR')!=str(i) or e.get('COMPOSE_PROJECT_NAME')!='jobbi-'+i.name:raise ValueError('Instance identity mismatch')
     return e
 def sibling(anchor,name):
@@ -19,16 +19,13 @@ def sibling(anchor,name):
     return p
 def read(anchor):
     p=anchor/JOURNAL
-    if not p.exists() and not p.is_symlink():return None
-    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077 or p.stat().st_size>131072:raise ValueError('Invalid cutover journal')
-    j=json.loads(p.read_text())
+    try:j=json.loads(read_record(p,private=True))
+    except FileNotFoundError:return None
     if j.get('schema')!=1 or j.get('anchor')!=anchor.name or j.get('state') not in ('prepared','held','trial','publishing','active','rolling-back','rolled-back','review'):raise ValueError('Invalid cutover state')
     return j
 def save(anchor,j):
     atomic_write(anchor/JOURNAL,json.dumps(j,indent=2).encode(),0o600)
-    fd=os.open(anchor,os.O_DIRECTORY)
-    try:os.fsync(fd)
-    finally:os.close(fd)
+    with directory(anchor) as fd:os.fsync(fd)
 def resolve(anchor):
     anchor=Path(anchor).resolve()
     j=read(anchor)

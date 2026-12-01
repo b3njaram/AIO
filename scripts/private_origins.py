@@ -2,20 +2,12 @@
 import hashlib
 import json
 import os
-import tempfile
 from pathlib import Path
+from recovery_fs import atomic_record, read_record
 
 
 def atomic_write(path, data, mode):
-    with tempfile.NamedTemporaryFile(dir=path.parent, delete=False) as tmp:
-        try:
-            tmp.write(data)
-            tmp.flush()
-            os.fchmod(tmp.fileno(), mode)
-            os.fsync(tmp.fileno())
-            os.replace(tmp.name, path)
-        finally:
-            Path(tmp.name).unlink(missing_ok=True)
+    atomic_record(path,data,mode)
 
 
 def desired(i, config, updates):

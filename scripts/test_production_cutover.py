@@ -8,6 +8,16 @@ class CutoverTests(unittest.TestCase):
         i=p/name;i.mkdir();(i/'.env').write_text('INSTANCE_DIR='+str(i)+'\nCOMPOSE_PROJECT_NAME=jobbi-'+name+'\nOWNER_UID=1000\nOWNER_GID=1000\nBIND_IP=127.0.0.1\nCOMPOSE_PROFILES=monitor\nDASH_PORT='+str(port)+'\nTASK_REGISTRATION=false\n')
         (i/'dashboard.json').write_text(json.dumps({'name':'Home','apps':[{'id':'monitor','url':'https://192.168.1.5:18090/'}]}))
         return i
+    def test_reject_symlink_records_and_command_injection(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);a=self.fixture(p,'home');target=p/'outside'
+            target.write_text('outside')
+            (a/'.production-cutover.json').symlink_to(target)
+            with self.assertRaises((ValueError,OSError)):resolve(a)
+            self.assertEqual(target.read_text(),'outside')
+            for cmd in (['sh','-c','true'],['docker','update','--restart','always','--privileged'],m.ctl(a,'start','--build')):
+                with self.assertRaises(ValueError):m.checked_command(cmd)
+            self.assertEqual(m.checked_command(m.ctl(a,'start','dashboard')),m.ctl(a,'start','dashboard'))
     def test_active_pointer_and_interrupted_state(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);a=self.fixture(p,'home');t=self.fixture(p,'recovered-demo',19080)

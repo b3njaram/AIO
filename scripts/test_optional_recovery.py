@@ -2,6 +2,7 @@ import json,tempfile,unittest
 from pathlib import Path
 from pilot_media import soulseek
 from optional_recovery import validate,relocate,MEDIA,STATE
+from private_origins import atomic_write
 class OptionalRecoveryTests(unittest.TestCase):
     def test_soulseek_exact_and_relocated(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -9,11 +10,11 @@ class OptionalRecoveryTests(unittest.TestCase):
             (i/'deployment').mkdir();(i/STATE).mkdir(parents=True)
             (i/'.env').write_text('OWNER_UID=1000\nOWNER_GID=1000\nCOMPOSE_PROFILES=music\n')
             c={'username':'jobbi-'+'a'*16,'password':'b'*48,'api_key':'c'*48,'ui_password':'d'*48}
-            (i/STATE/'soulseek.json').write_text(json.dumps(c))
+            atomic_write(i/STATE/'soulseek.json',json.dumps(c).encode(),0o600)
             for n in ('slskd','shares','downloads','incomplete'):(i/STATE/n).mkdir()
             (i/STATE/'soulseek-adapter.before').write_text('fixture')
             cfg={'services':soulseek(source,1000,1000,c)}
-            (i/MEDIA).write_text(json.dumps(cfg))
+            atomic_write(i/MEDIA,json.dumps(cfg).encode(),0o600)
             checked=validate(i,source)
             self.assertEqual(checked,cfg)
             relocate(i,source,19080,checked)
@@ -45,7 +46,7 @@ class OptionalRecoveryTests(unittest.TestCase):
             settings=json.loads(v['INVIDIOUS_CONFIG']);settings.update(domain='192.168.1.171',external_port=18091,https_only=True)
             v['INVIDIOUS_CONFIG']=json.dumps(settings)
             merge_services(cfg,{'jobbi-music':{'environment':{'JOBBI_LOCAL_INVIDIOUS':'true','JOBBI_INVIDIOUS_PUBLIC_ORIGIN':'https://192.168.1.171:18091','INVIDIOUS_URL':'disabled','INVIDIOUS_BACKUPS':''}}})
-            (i/MEDIA).write_text(json.dumps(cfg))
+            atomic_write(i/MEDIA,json.dumps(cfg).encode(),0o600)
             checked=validate(i,source);relocate(i,source,19080,checked)
             new=json.loads((i/MEDIA).read_text())['services'];settings=json.loads(new['invidious']['environment']['INVIDIOUS_CONFIG'])
             self.assertEqual(settings['db']['password'],secret['db'])

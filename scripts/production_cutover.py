@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from active_instance import env,sibling,read,save,resolve
 from private_origins import atomic_write
+from recovery_fs import read_record, directory, lock_record
 from restore import verified_archives,metadata
 from optional_recovery import validate
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,14 +13,37 @@ HOLD='.production-hold.json'
 PORT_KEYS=('DASH_PORT','MUSIC_PORT','NAV_PORT','MOVIE_PORT','PROWLARR_PORT','PHOTO_PORT','CLOUD_PORT','VAULT_PORT','TASK_PORT','DNS_WEB_PORT','MONITOR_PORT','DNS_LISTEN_PORT')
 ORIGINS=('MUSIC_HTTPS','MOVIE_HTTPS','VAULT_DOMAIN','TASK_URL')
 def private_json(p):
-    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077 or p.stat().st_size>131072:raise ValueError('Invalid recovery record')
-    return json.loads(p.read_text())
+    return json.loads(read_record(p,private=True))
 def write(p,value):
     atomic_write(p,json.dumps(value,indent=2).encode(),0o600)
 def ctl(i,*args):return ['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args]
+def checked_command(cmd):
+    # All commands originate in this module. Validate exact executable and
+    # subcommand shapes at the process boundary; never accept a shell string.
+    if not isinstance(cmd,list) or not all(isinstance(x,str) and '\0' not in x for x in cmd):
+        raise ValueError('Invalid recovery command')
+    if cmd[:2]==['docker','ps']:
+        if len(cmd)==5 and cmd[2:4]==['-aq','--filter'] and re.fullmatch(r'label=com\.docker\.compose\.project=jobbi-[a-z0-9-]+',cmd[4]):return cmd
+    if cmd[:3]==['docker','inspect','--format']:
+        if len(cmd)==5 and cmd[3]=='{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}' and re.fullmatch('[a-f0-9]{12,64}',cmd[4]):return cmd
+    if cmd[:3]==['docker','update','--restart']:
+        if len(cmd)==5 and re.fullmatch(r'(?:no|always|unless-stopped|on-failure(?::[1-9][0-9]*)?)',cmd[3]) and re.fullmatch('[a-f0-9]{64}',cmd[4]):return cmd
+    if len(cmd)>=4 and cmd[:2]==['bash',str(ROOT/'scripts/ctl.sh')]:
+        instance=Path(cmd[2])
+        if not instance.is_absolute() or instance.resolve()!=instance:raise ValueError('Invalid command instance')
+        env(instance)
+        args=cmd[3:]
+        if args in (['stop'],['--cutover-start'],['start'],['config','--format','json'],['config','--quiet'],['create','--no-build','--pull','never','--force-recreate']):return cmd
+        if args[0]=='start' and all(re.fullmatch('[a-z0-9][a-z0-9_-]*',x) for x in args[1:]):return cmd
+    if len(cmd)==5 and cmd[:2]==[sys.executable,str(ROOT/'scripts/release-inventory.py')] and cmd[3]=='--compare':
+        instance=Path(cmd[2])
+        if instance.is_absolute() and instance.resolve()==instance and cmd[4]==str(instance/'image-inventory.json'):
+            env(instance)
+            return cmd
+    raise ValueError('Unsupported recovery command')
 def run(cmd,timeout=600):
-    subprocess.run(cmd,check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-def out(cmd):return subprocess.check_output(cmd,text=True,timeout=60,stderr=subprocess.DEVNULL).strip()
+    subprocess.run(checked_command(cmd),check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def out(cmd):return subprocess.check_output(checked_command(cmd),text=True,timeout=60,stderr=subprocess.DEVNULL).strip()
 def snapshot(i):
     ids=out(['docker','ps','-aq','--filter','label=com.docker.compose.project=jobbi-'+i.name]).split()
     rows=[]
@@ -136,7 +160,7 @@ def restore_source(anchor,j,s,t):
         write(s/HOLD,{'anchor':anchor.name,'target':t.name})
         state(anchor,j,'review');raise
 def lock(i,stack):
-    f=stack.enter_context((i/'.backup.lock').open('a'))
+    f=stack.enter_context(lock_record(i/'.backup.lock'))
     fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
 def promote(anchor,source,name,b,confirmed,update_rows=None):
     if confirmed is not True:raise ValueError('Explicit restore-point and downtime approval required')
@@ -160,10 +184,10 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         files=verified_archives(archive)
         if 'all-images.tar.gz' not in files:raise ValueError('Production recovery requires an all-images backup')
         ae,ac,ar=metadata(files['instance.tar.gz'])
-        target_release=json.loads((target/'release.json').read_text())
+        target_release=json.loads(read_record(target/'release.json'))
         if update:
             from release_updates import contract
-            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads((target/'image-inventory.json').read_text())['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
+            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
         elif ar!=target_release:raise ValueError('Recovery archive release mismatch')
         if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name:raise ValueError('Recovery archive identity mismatch')
         compare(target)
