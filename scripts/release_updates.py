@@ -29,7 +29,7 @@ def validate_manifest(m,tag):
     version(tag)
     if not isinstance(m['compatible'],list) or not 1<=len(m['compatible'])<=100:raise ValueError('Invalid compatibility list')
     for c in m['compatible']:
-        if not isinstance(c,dict) or set(c)!={'aio_commit','customer_patch_version','source_pins'} or not SHA.fullmatch(c['aio_commit']) or type(c['customer_patch_version']) is not int or c['customer_patch_version'] not in (1,2,3,4,5) or not isinstance(c['source_pins'],dict) or any(k not in ('navidrome','movies') or not SHA.fullmatch(v) for k,v in c['source_pins'].items()):raise ValueError('Invalid deployment compatibility contract')
+        if not isinstance(c,dict) or set(c)!={'aio_commit','customer_patch_version','source_pins'} or not SHA.fullmatch(c['aio_commit']) or type(c['customer_patch_version']) is not int or c['customer_patch_version'] not in (1,2,3,4,5,6,7) or not isinstance(c['source_pins'],dict) or any(k not in ('navidrome','movies') or not SHA.fullmatch(v) for k,v in c['source_pins'].items()):raise ValueError('Invalid deployment compatibility contract')
     if not isinstance(m['images'],dict) or not 1<=len(m['images'])<=64 or any(not SERVICE.fullmatch(k) or not isinstance(v,str) or not DIGEST.fullmatch(v) for k,v in m['images'].items()):raise ValueError('Invalid immutable image map')
     return m
 def fetch_json(url,limit):

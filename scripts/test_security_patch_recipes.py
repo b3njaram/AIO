@@ -47,6 +47,56 @@ class Tests(unittest.TestCase):
             self.assertIn('HEALTHCHECK',source)
             self.assertIn(endpoint,source)
         self.assertRegex((PATCHES/'Dockerfile.slskd').read_text(),r'USER 1000:1000\s*$')
+    def test_dashboard_runtime_security_floors(self):
+        recipe=(ROOT/'deploy/dashboard/Dockerfile').read_text()
+        self.assertRegex(recipe,r'^FROM python:3\.13-alpine@sha256:[0-9a-f]{64}\n')
+        block=recipe.split('RUN set -eu;',1)[1].split('\nRUN python -m pip',1)[0]
+        for spec in ('libcrypto3>=3.5.9-r2','libssl3>=3.5.9-r2','zlib>=1.4-r0','busybox>=1.37.0-r32','busybox-binsh>=1.37.0-r32','ssl_client>=1.37.0-r32'):
+            self.assertIn(spec,block)
+        self.assertIn('apk info -e "$pkg"',block)
+        self.assertIn('apk version -t "$actual" "$floor"',block)
+        self.assertIn('ssl.CERT_REQUIRED',block)
+        self.assertIn('zlib.decompress(zlib.compress(data))',block)
+        self.assertNotIn('--allow-untrusted',block)
+        self.assertIn('USER 65534:65534\n',recipe)
+        self.assertIn('127.0.0.1:8080/healthz',recipe)
+        subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
+    def test_storage_agent_runtime_security_floors(self):
+        recipe=(ROOT/'deploy/storage-agent/Dockerfile').read_text()
+        self.assertRegex(recipe,r'^FROM node:22-alpine@sha256:[0-9a-f]{64}\n')
+        block=recipe.split('RUN set -eu;',1)[1].split('\nRUN rm -rf',1)[0]
+        for spec in ('libcrypto3>=3.5.9-r2','libssl3>=3.5.9-r2','zlib>=1.4-r0','busybox>=1.37.0-r32','busybox-binsh>=1.37.0-r32','ssl_client>=1.37.0-r32'):
+            self.assertIn(spec,block)
+        self.assertIn('apk info -e "$pkg"',block)
+        self.assertIn('apk version -t "$actual" "$floor"',block)
+        self.assertNotIn('--allow-untrusted',block)
+        subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
+        self.assertIn('fs.statSync(file).size',recipe)
+        self.assertIn("s.status!=='ready'",recipe)
+        self.assertIn('HEALTHCHECK',recipe)
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        service=compose.split('\n  jobbi-storage-agent:\n',1)[1].split('\n  prowlarr:\n',1)[0]
+        for setting in ('network_mode: none','read_only: true','cap_drop: [ALL]','security_opt: [no-new-privileges:true]','/data/music:/music:ro','jobbi-stats:/stats:rw'):
+            self.assertIn(setting,service)
+    def test_streamhub_backend_runtime_security_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        block=compose.split('\n  backend:\n',1)[1].split('\n  frontend:\n',1)[0]
+        self.assertIn('context: '+chr(36)+'{INSTANCE_DIR}/sources/movies/backend',block)
+        self.assertRegex(block,r'FROM node:22-alpine@sha256:[0-9a-f]{64}')
+        for spec in ('libcrypto3>=3.5.9-r2','libssl3>=3.5.9-r2','zlib>=1.4-r0','busybox>=1.37.0-r32','busybox-binsh>=1.37.0-r32','ssl_client>=1.37.0-r32'):
+            self.assertIn(spec,block)
+        self.assertIn('apk del .jobbi-build-deps',block)
+        self.assertIn('ffmpeg -version',block)
+        self.assertIn("db.prepare('SELECT 1 AS n')",block)
+        self.assertIn("require('node:tls').createSecureContext()",block)
+        self.assertIn('DB_PATH: /app/data/streamhub.db',block)
+        self.assertNotIn('--allow-untrusted',block)
+        # Compose must preserve shell and awk dollars in the inline Dockerfile.
+        inline=block.split('dockerfile_inline: |\n',1)[1].split('\n    restart:',1)[0]
+        self.assertNotRegex(inline,r'(?<!\$)\$(?!\$)')
+        for command in re.findall(r'(?ms)^        RUN set -eu;.*?(?=^        (?:RUN|COPY|EXPOSE|CMD|#)|\Z)',inline):
+            shell=command.removeprefix('        RUN ').replace('$$','$')
+            subprocess.run(['sh','-n'],input=shell,text=True,check=True)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)
