@@ -80,6 +80,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: sudo env GITHUB_ACTIONS=true python3 scripts/test-backup-drive-mount-pilot.py
+  app-release-update:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - run: python3 scripts/test-app-release-update-pilot.py
   production-cutover:
     runs-on: ubuntu-24.04
     timeout-minutes: 20

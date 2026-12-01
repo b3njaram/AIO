@@ -1,0 +1,56 @@
+name: Build application update release draft
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Stable jobbi-home-vMAJOR.MINOR.PATCH release tag'
+        required: true
+        type: string
+      compatibility_path:
+        description: 'Reviewed compatibility JSON list committed in this checkout'
+        required: true
+        type: string
+      approve_distribution:
+        description: 'Approve pushing built images and creating a DRAFT release'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release-draft:
+    if: inputs.approve_distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      COMPOSE_PARALLEL_LIMIT: '1'
+      COMPOSE_BAKE: 'false'
+      RELEASE_TAG: ${{ inputs.tag }}
+      COMPATIBILITY_PATH: ${{ inputs.compatibility_path }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate release identity and reviewed compatibility input
+        run: |
+          python3 - <<'PY'
+          import os,re
+          from pathlib import Path
+          t=os.environ['RELEASE_TAG'];p=Path(os.environ['COMPATIBILITY_PATH'])
+          assert re.fullmatch(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})',t)
+          assert not p.is_absolute() and p.parts[0]=='releases' and '..' not in p.parts and p.suffix=='.json'
+          assert p.resolve().is_relative_to(Path.cwd()/'releases') and p.is_file() and not p.is_symlink()
+          PY
+          git ls-files --error-unmatch -- "$COMPATIBILITY_PATH"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then echo 'Release already exists; refuse overwrite'; exit 1; fi
+      - name: Authenticate to GitHub Container Registry
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish immutable application images
+        run: python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$COMPATIBILITY_PATH" --output jobbi-update.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jobbi-update-manifest
+          path: jobbi-update.json
+      - name: Create unpublished release draft
+        run: |
+          gh release create "$RELEASE_TAG" jobbi-update.json --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes 'Application image update. Review exact compatibility, public image access, functional tests, vulnerability scans, licensing and physical qualification before publishing this draft.'
