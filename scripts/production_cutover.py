@@ -1,0 +1,213 @@
+"""Same-appliance, exact-image production recovery handoff and retained rollback."""
+import contextlib,fcntl,hashlib,json,os,re,subprocess,sys,time
+from pathlib import Path
+from urllib.parse import urlsplit
+from active_instance import env,sibling,read,save,resolve
+from private_origins import atomic_write
+from restore import verified_archives,metadata
+from optional_recovery import validate
+ROOT=Path(__file__).resolve().parents[1]
+MARK='.cutover-candidate.json'
+HOLD='.production-hold.json'
+PORT_KEYS=('DASH_PORT','MUSIC_PORT','NAV_PORT','MOVIE_PORT','PROWLARR_PORT','PHOTO_PORT','CLOUD_PORT','VAULT_PORT','TASK_PORT','DNS_WEB_PORT','MONITOR_PORT','DNS_LISTEN_PORT')
+ORIGINS=('MUSIC_HTTPS','MOVIE_HTTPS','VAULT_DOMAIN','TASK_URL')
+def private_json(p):
+    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077 or p.stat().st_size>131072:raise ValueError('Invalid recovery record')
+    return json.loads(p.read_text())
+def write(p,value):
+    atomic_write(p,json.dumps(value,indent=2).encode(),0o600)
+def ctl(i,*args):return ['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args]
+def run(cmd,timeout=600):
+    subprocess.run(cmd,check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+def out(cmd):return subprocess.check_output(cmd,text=True,timeout=60,stderr=subprocess.DEVNULL).strip()
+def snapshot(i):
+    ids=out(['docker','ps','-aq','--filter','label=com.docker.compose.project=jobbi-'+i.name]).split()
+    rows=[]
+    for cid in ids:
+        if not re.fullmatch('[a-f0-9]{12,64}',cid):raise ValueError('Invalid container identity')
+        fields=out(['docker','inspect','--format','{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}',cid]).split('|')
+        ident,service,running,policy,retries=fields
+        if not re.fullmatch('[a-f0-9]{64}',ident) or not re.fullmatch('[a-z0-9][a-z0-9_-]*',service) or policy not in ('no','always','unless-stopped','on-failure') or running not in ('true','false') or not retries.isdigit():raise ValueError('Invalid container state')
+        rows.append({'id':ident,'service':service,'running':running=='true','restart':policy+(':'+retries if policy=='on-failure' and int(retries)>0 else '')})
+    if not rows or len({x['service'] for x in rows})!=len(rows):raise ValueError('Require one existing container per service')
+    return rows
+def policies(i,rows,disable=False):
+    current={x['id'] for x in snapshot(i)}
+    if current!={x['id'] for x in rows}:raise ValueError('Container identities changed; stop for review')
+    for row in rows:run(['docker','update','--restart','no' if disable else row['restart'],row['id']],60)
+def stop(i):
+    rows=snapshot(i)
+    policies(i,rows,True)
+    if any(x['running'] for x in rows):run(ctl(i,'stop'),180)
+    if any(x['running'] for x in snapshot(i)):raise ValueError('Project did not stop')
+def compare(i):
+    run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(i),'--compare',str(i/'image-inventory.json')],90)
+def ready(i):
+    for n in range(24):
+        if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
+            rows=snapshot(i)
+            if all(x['running'] for x in rows):return
+        if n<23:time.sleep(5)
+    raise ValueError('Restored services did not reach ready state')
+def routes(cfg):
+    return {x['id']:x.get('url','') for x in cfg['apps']}
+def rebind(source,target,archived_env,archived_cfg):
+    """Preserve archived secrets and active host endpoints; change only network identity."""
+    live=env(source);restored=env(target)
+    current=json.loads((source/'dashboard.json').read_text())
+    if set(live.get('COMPOSE_PROFILES','').split(','))!=set(restored.get('COMPOSE_PROFILES','').split(',')) or routes(current)!=routes(archived_cfg) or current.get('owner_url')!=archived_cfg.get('owner_url'):raise ValueError('Backup app selection or private routes differ from production')
+    if any(live.get(k)!=archived_env.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Backup network origins differ from production')
+    if any(restored.get(k)!=live.get(k) for k in ('OWNER_UID','OWNER_GID','BIND_IP')):raise ValueError('Backup operator or binding differs')
+    for k in PORT_KEYS+ORIGINS:
+        if k in live:restored[k]=live[k]
+    restored['TASK_REGISTRATION']='false'
+    media=validate(source)
+    target_media=target/'deployment/pilot-media.json'
+    if bool(media)!=target_media.is_file():raise ValueError('Provider selections differ')
+    if media:
+        recovered=private_json(target_media);old=media['services'];new=recovered['services']
+        if set(old)!=set(new):raise ValueError('Provider selections differ')
+        for service in ('slskd','invidious'):
+            if service in new:new[service]['ports']=old[service]['ports']
+        if 'invidious' in new:
+            orig=json.loads(old['invidious']['environment']['INVIDIOUS_CONFIG'])
+            cfg=json.loads(new['invidious']['environment']['INVIDIOUS_CONFIG'])
+            for k in ('domain','external_port','https_only'):
+                cfg.pop(k,None)
+                if k in orig:cfg[k]=orig[k]
+            new['invidious']['environment']['INVIDIOUS_CONFIG']=json.dumps(cfg)
+            m=new.get('jobbi-music',{}).get('environment',{})
+            if m.get('JOBBI_LOCAL_INVIDIOUS')=='true':
+                m['JOBBI_INVIDIOUS_PUBLIC_ORIGIN']=old['jobbi-music']['environment']['JOBBI_INVIDIOUS_PUBLIC_ORIGIN']
+        write(target_media,recovered)
+    atomic_write(target/'.env',''.join(k+'='+v+'\n' for k,v in restored.items()).encode(),0o600)
+    atomic_write(target/'dashboard.json',json.dumps(archived_cfg,indent=2).encode(),0o644)
+    # Same physical appliance, not a clone across devices: carry current local
+    # owner access and selected backup destination. Fleet is intentionally not copied.
+    for name in ('.owner-console.json','.owner-backup.json'):
+        p=source/name
+        if p.is_file() and not p.is_symlink():atomic_write(target/name,p.read_bytes(),0o600)
+def record_candidate(source,target,archive):
+    if target.parent!=source.parent or target.is_symlink() or not target.is_dir():raise ValueError('Invalid restored candidate')
+    if not (target/'deployment/recovery-images.json').is_file():raise ValueError('Exact recovery required')
+    compare(target)
+    if any(x['running'] for x in snapshot(target)):raise ValueError('Candidate already running')
+    write(target/MARK,{'source':source.name,'archive':archive.name,'manifest':hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest(),'state':'ready'})
+def candidates(anchor,source):
+    rows=[]
+    for p in source.parent.glob('recovered-*'):
+        try:
+            t=sibling(anchor,p.name);m=private_json(t/MARK)
+            if m.get('source')==source.name and m.get('state')=='ready':rows.append({'name':t.name,'archive':m['archive']})
+        except (OSError,ValueError,KeyError):continue
+    return sorted(rows,key=lambda r:r['name'],reverse=True)
+def state(anchor,j,value):
+    j['state']=value;save(anchor,j)
+def set_candidate(t,value):
+    m=private_json(t/MARK);m['state']=value;write(t/MARK,m)
+def start_candidate(t):
+    run(ctl(t,'--cutover-start'))
+def hold_source(s,j):
+    write(s/HOLD,{'anchor':j['anchor'],'target':j['target']})
+    policies(s,j['source_rows'],True)
+    if any(x['running'] for x in snapshot(s)):run(ctl(s,'stop'),180)
+    if any(x['running'] for x in snapshot(s)):raise ValueError('Original still running')
+def restore_source(anchor,j,s,t):
+    # Never re-enable old restart policy until all candidate containers are stopped.
+    state(anchor,j,'rolling-back');stop(t)
+    set_candidate(t,'retained')
+    policies(s,j['source_rows'],True)
+    (s/HOLD).unlink(missing_ok=True)
+    names=[x['service'] for x in j['source_rows'] if x['running']]
+    try:
+        if names:run(ctl(s,'start',*names),300)
+        current={x['service'] for x in snapshot(s) if x['running']}
+        if not set(names)<=current:raise ValueError('Original restart incomplete')
+        policies(s,j['source_rows'])
+        state(anchor,j,'rolled-back')
+    except BaseException:
+        write(s/HOLD,{'anchor':anchor.name,'target':t.name})
+        state(anchor,j,'review');raise
+def lock(i,stack):
+    f=stack.enter_context((i/'.backup.lock').open('a'))
+    fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
+def promote(anchor,source,name,b,confirmed):
+    if confirmed is not True:raise ValueError('Explicit restore-point and downtime approval required')
+    if resolve(anchor)!=source:raise ValueError('Production instance changed')
+    target=sibling(anchor,name)
+    if target==source or target==anchor:raise ValueError('Select separate restored project')
+    with contextlib.ExitStack() as stack:
+        lock(anchor,stack) if anchor!=source else None
+        lock(source,stack);lock(target,stack)
+        mark=private_json(target/MARK)
+        if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
+        if any((x/n).exists() for x in (source,target) for n in ('.backup-running-services','.upgrade-hold.json',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')):raise ValueError('Resolve existing maintenance')
+        archive=b/mark['archive']
+        if archive.parent!=b or archive.is_symlink() or not re.fullmatch(re.escape('jobbi-'+source.name)+r'-\d{8}T\d{6}Z',archive.name) or hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest()!=mark['manifest']:raise ValueError('Recovery archive changed')
+        files=verified_archives(archive);ae,ac,ar=metadata(files['instance.tar.gz'])
+        if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name or ar!=json.loads((target/'release.json').read_text()):raise ValueError('Recovery archive identity mismatch')
+        compare(target)
+        sr=snapshot(source);tr=snapshot(target)
+        if not any(x['running'] for x in sr) or any(x['running'] for x in tr):raise ValueError('Require running original and stopped candidate')
+        # Preflight production origin compatibility before any service interruption.
+        live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
+        if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
+        validate(source)
+        prior=read(anchor)
+        if prior:
+            history=anchor/('.cutover-history-'+str(time.time_ns())+'.json')
+            write(history,prior)
+        j={'schema':1,'anchor':anchor.name,'source':source.name,'target':target.name,'archive':archive.name,'source_rows':sr,'target_rows':tr,'state':'prepared'}
+        save(anchor,j)
+        try:
+            hold_source(source,j);state(anchor,j,'held')
+            # Isolated trial: use restored loopback ports, never production ports.
+            policies(target,tr,True);set_candidate(target,'trial');state(anchor,j,'trial')
+            start_candidate(target);ready(target);compare(target)
+            stop(target)
+            rebind(source,target,ae,ac)
+            run(ctl(target,'config','--quiet'),90)
+            run(ctl(target,'create','--no-build','--pull','never','--force-recreate'))
+            compare(target)
+            tr=snapshot(target);policies(target,tr,True);j['target_rows']=tr
+            # Once production traffic can reach the restored data, automatic rollback
+            # could discard customer writes. Persist the exposure boundary first.
+            set_candidate(target,'publishing');state(anchor,j,'publishing')
+            start_candidate(target);ready(target);compare(target)
+            set_candidate(target,'active')
+            optional=target/'.optional-recovery.json'
+            if optional.is_file():
+                m=private_json(optional);m['state']='production-active';write(optional,m)
+            state(anchor,j,'active')
+            policies(target,tr)
+        except BaseException:
+            if j['state'] in ('prepared','held','trial'):
+                try:restore_source(anchor,j,source,target)
+                except BaseException:state(anchor,j,'review')
+            else:
+                try:stop(target)
+                finally:state(anchor,j,'review')
+            raise
+    return {'state':'active','instance':target.name}
+def rollback(anchor,confirmed):
+    if confirmed is not True:raise ValueError('Confirm no new customer writes will be lost or reconcile them first')
+    j=read(anchor)
+    if not j or j['state']=='rolled-back':raise ValueError('No cutover to roll back')
+    s=sibling(anchor,j['source']);t=sibling(anchor,j['target'])
+    with contextlib.ExitStack() as stack:
+        if anchor!=s:lock(anchor,stack)
+        lock(s,stack);lock(t,stack)
+        restore_source(anchor,j,s,t)
+    return {'state':'rolled-back','instance':s.name}
+def recover_boot(anchor):
+    j=read(anchor)
+    if not j:return False
+    if j['state'] not in ('active','rolled-back'):return True
+    if j['state']=='rolled-back':return False
+    i=resolve(anchor)
+    with contextlib.ExitStack() as stack:
+        lock(i,stack)
+        if (i/'.backup-running-services').exists():raise ValueError('Interrupted backup requires recovery')
+        compare(i);policies(i,j['target_rows'])
+        if not all(x['running'] for x in snapshot(i)):run(ctl(i,'start'),300)
+    return True
