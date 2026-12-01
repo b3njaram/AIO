@@ -1,4 +1,4 @@
-import tempfile,unittest
+import json,tempfile,unittest
 from pathlib import Path
 from customer_patches import normalize_playlist_visibility, migrate
 class PatchTests(unittest.TestCase):
@@ -20,12 +20,17 @@ class PatchTests(unittest.TestCase):
             self.assertNotIn('FROM node:20-alpine',b.read_text())
             self.assertIn("Object.hasOwn(p,'public')",music.read_text())
             self.assertEqual(movies.read_text().count('JOBBI_PRIVATE_HTTPS'),2)
-            self.assertIn('libcrypto3>=3.5.9-r1',m.read_text())
-            self.assertIn('libssl3>=3.5.9-r1',m.read_text())
+            self.assertIn('libcrypto3>=3.5.9-r2',m.read_text())
+            self.assertIn('libssl3>=3.5.9-r2',m.read_text())
             self.assertIn('zlib>=1.4-r0',m.read_text())
             self.assertIn('new ZipArchive', (music.parent/'collection-download.js').read_text())
             self.assertIn('8.0.0',(m.parent/'package.json').read_text())
-            before=m.read_bytes();migrate(root,{'navidrome':'pin'},6);self.assertEqual(m.read_bytes(),before)
+            self.assertIn('busybox>=1.37.0-r32',m.read_text())
+            self.assertIn('busybox-binsh>=1.37.0-r32',m.read_text())
+            self.assertIn('ssl_client>=1.37.0-r32',m.read_text())
+            self.assertEqual(json.loads((m.parent/'package.json').read_text())['overrides'],{'readdir-glob':{'minimatch':'11.0.9'}})
+            self.assertIn("archive.glob('*.flac'",m.read_text())
+            before=m.read_bytes();migrate(root,{'navidrome':'pin'},7);self.assertEqual(m.read_bytes(),before)
     def test_unrecognized_source_rejected(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);music=root/'sources/navidrome/jobbi-music/server/index.js';music.parent.mkdir(parents=True);music.write_text('unexpected')

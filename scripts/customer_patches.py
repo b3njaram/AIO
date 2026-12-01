@@ -1,7 +1,7 @@
 """Versioned AIO-only patches to pinned upstream customer checkouts."""
 import json
 from pathlib import Path
-VERSION=6
+VERSION=7
 def secure_movie_cookies(instance):
     path=Path(instance)/'sources/movies/backend/auth.js'
     old="httpOnly: true, sameSite: 'lax'"
@@ -10,7 +10,7 @@ def secure_movie_cookies(instance):
     path.write_text(source.replace(old,"secure: process.env.JOBBI_PRIVATE_HTTPS === 'true', "+old))
 
 def apply(instance,repo,version=VERSION):
-    if version not in (1,2,3,4,5,6):raise ValueError('Unsupported customer patch version')
+    if version not in (1,2,3,4,5,6,7):raise ValueError('Unsupported customer patch version')
     if repo=='movies':
         p=Path(instance)/'sources/movies/backend/db.js'
         old="INSERT INTO profiles (user_id, name, avatar, kids) VALUES (?, ?, 0, 0)"
@@ -28,6 +28,7 @@ def apply(instance,repo,version=VERSION):
     if version>=4 and repo=='navidrome':normalize_playlist_visibility(instance)
     if version>=5:runtime_build(instance,repo)
     if version>=6 and repo=='navidrome':music_security(instance)
+    if version>=7 and repo=='navidrome':music_security_followup(instance)
 
 
 def normalize_playlist_visibility(instance):
@@ -53,12 +54,13 @@ const route = handler"""
 
 def migrate(instance,pins,previous):
     """Advance an already patched checkout without reapplying prior migrations."""
-    if previous not in (2,3,4,5,6):raise ValueError('Unsupported source migration')
+    if previous not in (2,3,4,5,6,7):raise ValueError('Unsupported source migration')
     if previous<3 and 'movies' in pins:secure_movie_cookies(instance)
     if previous<4 and 'navidrome' in pins:normalize_playlist_visibility(instance)
     if previous<5:
         for repo in pins:runtime_build(instance,repo)
     if previous<6 and 'navidrome' in pins:music_security(instance)
+    if previous<7 and 'navidrome' in pins:music_security_followup(instance)
 
 
 NODE_BASE='node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a'
@@ -110,3 +112,29 @@ def music_security(instance):
     manifest.write_text(json.dumps(package,indent=2)+'\n')
     source.write_text(js.replace(old_import,"import {ZipArchive} from 'archiver';").replace(old_factory,"new ZipArchive({zlib:{level:0},forceZip64:true})"))
     docker.write_text(recipe.replace(anchor,'FROM '+NODE_BASE+'\n'+patch+'\nENV NODE_ENV=production').replace(REMOVE_BUILD_TOOLS,smoke.strip()+'\n'+REMOVE_BUILD_TOOLS))
+
+def music_security_followup(instance):
+    """Preserve version-six recovery while upgrading the remaining dependencies."""
+    root=Path(instance)/'sources/navidrome/jobbi-music'
+    manifest=root/'package.json'
+    docker=root/'Dockerfile'
+    package=json.loads(manifest.read_text())
+    if package.get('dependencies',{}).get('archiver')!='8.0.0':
+        raise ValueError('Unexpected Archiver version for security follow-up')
+    overrides=package.setdefault('overrides',{})
+    if 'readdir-glob' in overrides:
+        raise ValueError('Unexpected existing readdir-glob override')
+    # Scope the major-version override to the actual vulnerable consumer.
+    overrides['readdir-glob']={'minimatch':'11.0.9'}
+    recipe=docker.read_text()
+    old="RUN ! grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories && apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0'"
+    new="RUN ! grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories && apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'zlib>=1.4-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'"
+    if recipe.count(old)!=1 or recipe.count(REMOVE_BUILD_TOOLS)!=1:
+        raise ValueError('Unexpected version-six music Dockerfile')
+    # Verify the production dependency resolved by readdir-glob, not just a
+    # package installed at a different location. Exercise actual glob ZIP
+    # selection, including exclusion of a nonmatching file.
+    smoke="""RUN npm ls --omit=dev minimatch && node --input-type=module -e "import {ZipArchive} from 'archiver'; import {createRequire} from 'node:module'; import fs from 'node:fs'; import os from 'node:os'; import path from 'node:path'; import assert from 'node:assert/strict'; const require=createRequire(import.meta.url); const consumer=createRequire(require.resolve('readdir-glob')); const mm=consumer('minimatch'); assert.equal(mm.minimatch('track.flac','*.flac'),true); assert.equal(mm.minimatch('ignore.txt','*.flac'),false); assert.equal(consumer.resolve('minimatch'),require.resolve('minimatch')); assert.equal(JSON.parse(fs.readFileSync('/app/node_modules/minimatch/package.json','utf8')).version,'11.0.9'); const dir=fs.mkdtempSync(path.join(os.tmpdir(),'jobbi-glob-')); try{fs.writeFileSync(path.join(dir,'track.flac'),'jobbi-glob-fixture');fs.writeFileSync(path.join(dir,'ignore.txt'),'not selected'); const archive=new ZipArchive({zlib:{level:0}}); const chunks=[];const done=new Promise((resolve,reject)=>{archive.on('data',c=>chunks.push(c));archive.on('end',resolve);archive.on('error',reject);archive.on('warning',reject)});archive.glob('*.flac',{cwd:dir});await Promise.all([archive.finalize(),done]);const zip=Buffer.concat(chunks);assert.ok(zip.includes(Buffer.from('track.flac')));assert.ok(zip.includes(Buffer.from('jobbi-glob-fixture')));assert.ok(!zip.includes(Buffer.from('ignore.txt')))}finally{fs.rmSync(dir,{recursive:true,force:true})}" """
+    verify="""RUN set -eu; for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do pkg="${spec%%=*}"; floor="${spec#*=}"; actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; test -n "$actual"; case "$(apk version -t "$actual" "$floor")" in "="|">") ;; *) exit 1;; esac; done"""
+    manifest.write_text(json.dumps(package,indent=2)+'\n')
+    docker.write_text(recipe.replace(old,new).replace(REMOVE_BUILD_TOOLS,verify+'\n'+smoke.strip()+'\n'+REMOVE_BUILD_TOOLS))
