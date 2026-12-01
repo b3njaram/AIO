@@ -20,3 +20,6 @@ RUN node -e "const fs=require('node:fs');const os=require('node:os');const path=
 
 # Check a recent successful snapshot, rather than only the process existing.
 HEALTHCHECK --interval=60s --timeout=5s --start-period=120s --retries=3 CMD ["node","-e","const fs=require('node:fs');const s=JSON.parse(fs.readFileSync(process.env.STORAGE_OUTPUT||'/stats/storage.json'));const age=Date.now()-Date.parse(s.checkedAt);const ms=Math.max(300000,Number(process.env.STORAGE_INTERVAL_MS)||1800000);if(s.status!=='ready'||!Number.isFinite(age)||age<0||age>2*ms+60000)process.exit(1)"]
+
+# The runtime uses the appliance owner UID/GID, with a non-root standalone default.
+USER 1000:1000

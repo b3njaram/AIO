@@ -13,6 +13,7 @@ from install import PINS
 from customer_patches import VERSION, migrate
 from restore import verified_archives
 from task_storage import initialize as initialize_task_storage
+from music_stats_storage import initialize as initialize_music_stats
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -102,6 +103,7 @@ def main():
     subprocess.run([*ctl,'config','--quiet'],check=True)
     subprocess.run([*ctl,'create','--build','--force-recreate'],check=True)
     initialize_task_storage(target)
+    initialize_music_stats(target)
     release['aio_commit']=a.to_commit
     (target/'release.json').write_text(json.dumps(release,indent=2)+'\n')
     (target/'upgrade.json').write_text(json.dumps({'source':str(i),'backup':str(snapshot),'from':a.from_commit,'to':a.to_commit,'state':'stopped-awaiting-validation','source_held':a.hold_source},indent=2)+'\n')

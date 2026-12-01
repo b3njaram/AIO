@@ -111,6 +111,22 @@ class Tests(unittest.TestCase):
         postgres=(PATCHES/'Dockerfile.postgres').read_text()
         self.assertEqual(postgres.count('\nUSER postgres\n'),2)
         self.assertTrue(postgres.endswith('USER postgres\n'))
+    def test_storage_agent_nonroot_and_exact_cache_initializer(self):
+        recipe=(ROOT/'deploy/storage-agent/Dockerfile').read_text()
+        self.assertTrue(recipe.endswith('USER 1000:1000\n'))
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        block=compose.split('\n  jobbi-storage-agent:\n',1)[1].split('\n  prowlarr:\n',1)[0]
+        self.assertIn('user: "'+chr(36)+'{OWNER_UID}:'+chr(36)+'{OWNER_GID}"',block)
+        self.assertIn('network_mode: none',block)
+        self.assertIn('cap_drop: [ALL]',block)
+        self.assertIn(':/music:ro',block)
+        self.assertIn('jobbi-stats:/stats:rw',block)
+        helper=(ROOT/'scripts/music_stats_storage.py').read_text()
+        self.assertIn("com.docker.compose.volume')!='jobbi-stats'",helper)
+        self.assertIn('rm -f /stats/storage.json /stats/storage.json.tmp',helper)
+        self.assertNotIn('chown -R',helper)
+        for filename in ('install.py','stage-upgrade.py'):
+            self.assertIn('initialize_music_stats(', (ROOT/'scripts'/filename).read_text())
     def test_third_party_os_package_floors(self):
         compose=(ROOT/'deploy/compose.yaml').read_text()
         for name,floors in {
