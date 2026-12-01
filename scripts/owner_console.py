@@ -110,6 +110,9 @@ def operate(i,data):
     action=data.get('action')
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
     if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(',')}
+    if action=='recovery' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        from owner_recovery import request
+        return request(i,data['request'])
     if action=='indexers' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:

@@ -43,7 +43,12 @@ if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
     [[ -f "$INSTANCE/.optional-recovery.json" && ! -L "$INSTANCE/.optional-recovery.json" ]] || { echo "Missing exact optional recovery journal" >&2; exit 1; }
     case "${1:-}" in
       config|ps|images|logs|create|stop|down) ;;
-      *) echo "Recovered optional accounts are held stopped pending separate activation and private access review" >&2; exit 1 ;;
+      --activate-recovered)
+        shift
+        [[ "$#" == 3 && "$1" == up && "$2" == -d && "$3" == --no-build ]] || exit 1
+        set -- up -d --no-build --pull never
+        ;;
+      *) echo "Recovered optional accounts require explicit activation through activate-recovery.py" >&2; exit 1 ;;
     esac
   fi
   FILES+=(-f "$INSTANCE/deployment/pilot-media.json")
