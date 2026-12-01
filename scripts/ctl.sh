@@ -39,7 +39,13 @@ fi
 FILES=(-f "$COMPOSE")
 # Explicit opt-in experimental extension, never silently used by exact recovery.
 if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
-  [[ ! -e "$INSTANCE/deployment/recovery-images.json" ]] || { echo 'Experimental media extension is not exact-recovery qualified' >&2; exit 1; }
+  if [[ -e "$INSTANCE/deployment/recovery-images.json" ]]; then
+    [[ -f "$INSTANCE/.optional-recovery.json" && ! -L "$INSTANCE/.optional-recovery.json" ]] || { echo "Missing exact optional recovery journal" >&2; exit 1; }
+    case "${1:-}" in
+      config|ps|images|logs|create|stop|down) ;;
+      *) echo "Recovered optional accounts are held stopped pending separate activation and private access review" >&2; exit 1 ;;
+    esac
+  fi
   FILES+=(-f "$INSTANCE/deployment/pilot-media.json")
 fi
 if [[ -f "$INSTANCE/deployment/pilot-network.json" ]]; then

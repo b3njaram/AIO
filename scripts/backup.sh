@@ -29,11 +29,12 @@ if [[ "${2:-}" == "--resume" ]]; then
   exit
 fi
 [[ ! -e "$INSTANCE/.upgrade-hold.json" ]] || { echo "Upgrade hold active; do not back up or restart original until reconciled" >&2; exit 1; }
-# Experimental overlays cannot yet be reconstructed by exact restore.
-# Never report an unrecoverable snapshot as verified or interrupt running apps.
-for marker in .pilot-dns-native-pending deployment/pilot-media.json deployment/pilot-network.json data/pilot-media data/pilot-pihole; do
-  [[ ! -e "$INSTANCE/$marker" && ! -L "$INSTANCE/$marker" ]] || { echo 'Optional-service backup/restore qualification required; existing data untouched' >&2; exit 1; }
-done
+# Validate generated optional configuration before Docker or downtime.
+python3 "$ROOT/scripts/optional_recovery.py" "$INSTANCE"
+if [[ -e "$INSTANCE/deployment/pilot-media.json" ]]; then
+  [[ "${3:-}" == "--all-images" || "${3:-}" == "--hold-for-upgrade" ]] || { echo 'Optional-service backup requires --all-images for exact recovery' >&2; exit 1; }
+fi
+[[ ! -e "$INSTANCE/.optional-recovery.json" ]] || { echo 'Recovered media requires reviewed private access before further backups' >&2; exit 1; }
 [[ ! -e "$JOURNAL" ]] || { echo 'Interrupted backup. Inspect the instance, then run backup.sh INSTANCE --resume.' >&2; exit 1; }
 [[ -d "$DEST" && "$DEST" != "$INSTANCE" && "$DEST" != "$INSTANCE/"* && "$INSTANCE" != "$DEST/"* ]] || { echo 'Separate backup directory required'; exit 1; }
 helper="$(python3 "$ROOT/scripts/offline_kit.py" "$INSTANCE")"
@@ -89,7 +90,7 @@ trap restart_on_exit EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 ctl stop "${RUNNING[@]}"
-docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
+docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
 VOLUMES="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
 while IFS= read -r volume; do
   [[ -n "$volume" ]] || continue
