@@ -85,12 +85,16 @@ def request(anchor,data):
                         if b.is_symlink() or not b.is_dir() or b.stat().st_uid!=os.getuid() or b.stat().st_mode&0o077 or not os.access(b,os.W_OK|os.X_OK):raise ValueError('Private backup folder is not accessible')
                         drives.check(b,d['mount'])
                         atomic_write(i/'.owner-backup.json',json.dumps({'mount':d['mount']}).encode(),0o600)
+                    elif d.get('selected')==data['id'] and d.get('selected_mount'):
+                        # Approval persists while the intended disk is absent; the
+                        # existing identity check will make it usable on reconnection.
+                        atomic_write(i/'.owner-backup.json',json.dumps({'mount':d['selected_mount']}).encode(),0o600)
                 else:
                     # Normal unmount only. Do not remove another selected mounted destination.
                     d=drives.status();old=destination(i)
                     drives.call({'operation':'eject','consent':True})
                     cfg=i/'.owner-backup.json'
-                    if old and old.parent==drives.TARGET or cfg.is_file() and not cfg.is_symlink() and json.loads(cfg.read_text()).get('mount')==d.get('mount'):
+                    if old and old.parent==drives.TARGET or cfg.is_file() and not cfg.is_symlink() and json.loads(cfg.read_text()).get('mount')==d.get('selected_mount'):
                         cfg.unlink(missing_ok=True)
             return status(anchor)
         if op=='select' and set(data)=={'operation','mount'}:

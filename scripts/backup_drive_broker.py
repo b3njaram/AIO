@@ -160,6 +160,9 @@ def response(config,request):
             current='review';choices={}
         rows=[{'id':k,'label':v['label'],'size':v['size'],'filesystem':v['identity']['fstype'],'uuid_suffix':v['identity']['uuid'][-8:]} for k,v in choices.items()]
         result={'available':True,'state':current,'selected':selected['id'] if selected else None,'drives':rows}
+        if selected:
+            identity=selected['identity']
+            result['selected_mount']=hashlib.sha256(json.dumps([str(TARGET),identity['fstype'],identity['uuid']]).encode()).hexdigest()
         if current=='mounted':result['mount']=mount_identity(TARGET)
         return result
     if op=='approve' and set(request)=={'operation','id','consent'} and request['consent'] is True and isinstance(request['id'],str) and IDENT.fullmatch(request['id']):
