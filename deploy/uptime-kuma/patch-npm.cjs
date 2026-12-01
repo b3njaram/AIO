@@ -24,8 +24,23 @@ for (const row of plan.packages) {
   check(path.normalize(dir) === dir && dir.endsWith('/' + row.name), 'Unexpected package path');
   check(fs.realpathSync(dir) === dir && fs.lstatSync(dir).isDirectory(), 'Unexpected package directory');
   const old = readManifest(dir), stat = fs.statSync(dir);
-  check(old.name === row.name && old.version === row.from, 'Unexpected installed package ' + row.name);
+  check(old.name === row.name && semver.valid(old.version), 'Unexpected installed package ' + row.name);
   check(semver.major(row.to) === semver.major(row.from) && semver.gt(row.to, row.from), 'Only same-major upgrades allowed');
+  // A newer pinned upstream release may already contain a reviewed fix.
+  // Do not downgrade it; still validate the dependency graph and actual entrypoint.
+  if (semver.major(old.version) === semver.major(row.to) && semver.gte(old.version, row.to)) {
+    if (old.engines?.node) check(semver.satisfies(process.version, old.engines.node), 'Unsupported Node runtime');
+    for (const [name, range] of Object.entries(old.dependencies || {})) {
+      const dep = findDependency(dir, name);
+      check(dep && semver.satisfies(dep.version, range), 'Missing compatible upstream dependency ' + row.name + ' -> ' + name);
+    }
+    const local = createRequire(path.join(path.dirname(dir), '__jobbi_check__.cjs'));
+    check(local.resolve(row.name).startsWith(dir + '/'), 'Runtime resolved a different upstream package: ' + row.name);
+    local(row.name);
+    console.log('Verified upstream security floor:', row.name, old.version);
+    continue;
+  }
+  check(old.version === row.from, 'Unreviewed installed package revision ' + row.name);
   check(/^https:\/\/registry\.npmjs\.org\//.test(row.url) && /^sha512-[A-Za-z0-9+/]+=*$/.test(row.integrity), 'Unapproved artifact');
   check(/^[a-f0-9]{64}$/.test(row.sha256), 'Invalid pinned archive digest');
   const archive = path.join('/archives', row.sha256 + '.tgz');

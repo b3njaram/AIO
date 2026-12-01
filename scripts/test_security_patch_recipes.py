@@ -155,6 +155,17 @@ class Tests(unittest.TestCase):
         self.assertIn('gosu postgres postgres --version',recipe)
         self.assertIn('ARG BASE_IMAGE=postgres:17-alpine@sha256:f9cf3e1f0066f0eb0c48707d864f0ac5941e9ff454a072077d97a4d278d07d73',recipe)
         self.assertEqual(recipe.count('\nUSER postgres\n'),2)
+    def test_upstream_security_release_pins(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        self.assertIn('navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4',compose)
+        kuma=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
+        self.assertIn('louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e',kuma)
+        self.assertIn('golang:1.27.4-alpine@sha256:',kuma)
+        script=(ROOT/'deploy/uptime-kuma/patch-npm.cjs').read_text()
+        self.assertIn('semver.gte(old.version, row.to)',script)
+        self.assertIn('semver.major(old.version) === semver.major(row.to)',script)
+        self.assertIn("check(old.version === row.from",script)
+        self.assertIn('Missing compatible upstream dependency',script)
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),8)

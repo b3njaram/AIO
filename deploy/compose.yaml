@@ -18,7 +18,7 @@ services:
       dockerfile: Dockerfile.alpine
       args:
         HEALTH_MODE: 'navidrome'
-        BASE_IMAGE: 'deluan/navidrome:0.64.2@sha256:38dc2727bfcfd5ede290f8ada114fc90368146f265ae4701ddddbcbe2a44ee52'
+        BASE_IMAGE: 'navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4'
         PACKAGE_FLOORS: 'pcre2=10.46-r1 musl=1.2.5-r13 musl-utils=1.2.5-r13 libexpat=2.10.0-r0 mbedtls=3.6.8-r0 libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 gnutls=3.8.14-r0 curl=8.14.1-r4 libcurl=8.14.1-r4 zlib=1.3.2-r1 libxml2=2.13.9-r2 libpng=1.6.59-r0 busybox=1.37.0-r21 busybox-binsh=1.37.0-r21 ssl_client=1.37.0-r21'
     user: "${OWNER_UID}:${OWNER_GID}"
     restart: unless-stopped
