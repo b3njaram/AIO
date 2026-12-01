@@ -60,10 +60,25 @@ def request(anchor,data):
     from production_cutover import promote,rollback,record_candidate
     op=data.get('operation')
     if op=='status' and set(data)=={'operation'}:return status(anchor)
+    if op=='updates' and data.get('request')=={'action':'status'}:
+        from release_updates import job,pending
+        return {**job(anchor),'pending':bool(pending(anchor)),'running':guard.locked()}
     if not guard.acquire(blocking=False):raise ValueError('Recovery operation already running')
     try:
+        if op=='updates' and set(data)=={'operation','request'}:
+            import release_updates as updates
+            q=data['request']
+            if q=={'action':'check'}:return updates.check(anchor)
+            if q=={'action':'resume','consent':True}:updates.resume_original(anchor);return updates.job(anchor)
+            if isinstance(q,dict) and set(q)=={'action','tag','consent'} and q['action']=='apply' and q['consent'] is True:
+                i=resolve(anchor);b=destination(i)
+                if b is None:raise ValueError('Select independent backup drive before updating')
+                return updates.apply(anchor,b,q['tag'],True)
+            raise ValueError('Invalid update request')
         if op=='rollback' and set(data)=={'operation','consent'}:
             rollback(anchor,data['consent']);return status(anchor)
+        from release_updates import pending
+        if pending(anchor):raise ValueError('Reconcile the interrupted application update first')
         i=resolve(anchor)
         if op=='promote' and set(data)=={'operation','candidate','consent'}:
             b=destination(i)

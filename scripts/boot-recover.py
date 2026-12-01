@@ -43,6 +43,10 @@ def main():
     if state and state["state"] not in ("active","rolled-back"):
         print("Interrupted production handoff; original and candidate remain held for review");return
     from production_cutover import recover_boot
+    from release_updates import pending
+    update=pending(anchor)
+    if update and not (state and state['state']=='active' and state['target']==update['candidate']):
+        print('Interrupted application update; reconcile from owner tools');return
     if not recover_boot(anchor):recover(resolve(anchor),a.expected_mount)
 if __name__=='__main__':
     try:main()

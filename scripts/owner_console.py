@@ -112,6 +112,9 @@ def operate(i,data):
         from owner_recovery import request
         return request(i,data['request'])
     from active_instance import resolve,read
+    if action=='updates' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        from owner_recovery import request as recovery_request
+        return recovery_request(i,{'operation':'updates','request':data['request']})
     try:i=resolve(i)
     except ValueError:
         if action=='status' and set(data)=={'action'}:return {'tmdb':False,'soulseek':False,'prowlarr':False,'cutover_pending':True}
@@ -123,11 +126,11 @@ def operate(i,data):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json')):raise ValueError('Maintenance in progress')
+            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json','.app-update-intent.json')):raise ValueError('Maintenance in progress')
             return handle(client(i,environment(i)),data['request'])
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
         if action=='tmdb' and set(data)=={'action','key'}:
             update_tmdb(i,data['key']);return {'saved':True}
         if action=='refresh' and set(data)=={'action','consent'} and data['consent'] is True:
