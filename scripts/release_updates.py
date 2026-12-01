@@ -160,6 +160,11 @@ def apply(anchor,b,tag,confirmed,manifest=None):
     validate_manifest(m,tag);p=plan(i,m)
     if p['state']!='available':raise ValueError('No compatible newer release')
     preflight(i,b)
+    from backup_mount import mount_identity
+    backup_identity=mount_identity(b)
+    def check_disk():
+        if mount_identity(b)!=backup_identity:raise ValueError('Backup disk changed or disconnected')
+        backup_drive_client.check(b,backup_identity)
     write_job(anchor,'downloading',tag)
     images={k:m['images'][k] for k in p['services']}
     identities={}
@@ -167,7 +172,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         for name,ref in images.items():
             write_job(anchor,'downloading',tag,name)
             identities[name]=pull_image(ref)
-        preflight(i,b)
+        preflight(i,b);check_disk()
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.
         sr=cutover.snapshot(i)
@@ -182,7 +187,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         if len(rows)!=1:raise ValueError('Expected one fresh completed backup')
         archive=Path(rows[0])
         if archive.parent!=b or not re.fullmatch(re.escape('jobbi-'+i.name)+r'-\d{8}T\d{6}Z',archive.name):raise ValueError('Backup identity mismatch')
-        backup_drive_client.check(archive)
+        check_disk();backup_drive_client.check(archive,backup_identity)
         files=verified_archives(archive)
         if 'all-images.tar.gz' not in files:raise ValueError('Exact backup missing')
         ae,ac,ar=metadata(files['instance.tar.gz'])
@@ -193,7 +198,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         cutover.record_candidate(i,target,archive)
         write_job(anchor,'installing',tag)
         apply_images(target,images,identities,tag)
-        backup_drive_client.check(archive)
+        check_disk();backup_drive_client.check(archive,backup_identity)
         write_job(anchor,'activating',tag)
         cutover.promote(anchor,i,candidate,b,True,update_rows=sr)
         (i/'.app-update-intent.json').unlink(missing_ok=True)

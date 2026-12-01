@@ -6,9 +6,9 @@ on:
         description: 'Stable jobbi-home-vMAJOR.MINOR.PATCH release tag'
         required: true
         type: string
-      compatibility_path:
-        description: 'Reviewed compatibility JSON list committed in this checkout'
-        required: true
+      compatible_commits:
+        description: 'Reviewed installed base commit SHA(s), comma separated; blank means this exact checkout only'
+        required: false
         type: string
       approve_distribution:
         description: 'Approve pushing built images and creating a DRAFT release'
@@ -27,26 +27,20 @@ jobs:
       COMPOSE_PARALLEL_LIMIT: '1'
       COMPOSE_BAKE: 'false'
       RELEASE_TAG: ${{ inputs.tag }}
-      COMPATIBILITY_PATH: ${{ inputs.compatibility_path }}
+      COMPATIBLE_COMMITS: ${{ inputs.compatible_commits }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - uses: actions/checkout@v4
-      - name: Validate release identity and reviewed compatibility input
+        with:
+          fetch-depth: 0
+      - name: Validate release identity and generate reviewed compatibility contracts
         run: |
-          python3 - <<'PY'
-          import os,re
-          from pathlib import Path
-          t=os.environ['RELEASE_TAG'];p=Path(os.environ['COMPATIBILITY_PATH'])
-          assert re.fullmatch(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})',t)
-          assert not p.is_absolute() and p.parts[0]=='releases' and '..' not in p.parts and p.suffix=='.json'
-          assert p.resolve().is_relative_to(Path.cwd()/'releases') and p.is_file() and not p.is_symlink()
-          PY
-          git ls-files --error-unmatch -- "$COMPATIBILITY_PATH"
+          python3 scripts/generate-release-compatibility.py --tag "$RELEASE_TAG" --commits "${COMPATIBLE_COMMITS:-$GITHUB_SHA}" --output "$RUNNER_TEMP/jobbi-compatibility.json"
           if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then echo 'Release already exists; refuse overwrite'; exit 1; fi
       - name: Authenticate to GitHub Container Registry
         run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
       - name: Build and publish immutable application images
-        run: python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$COMPATIBILITY_PATH" --output jobbi-update.json
+        run: python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$RUNNER_TEMP/jobbi-compatibility.json" --output jobbi-update.json
       - uses: actions/upload-artifact@v4
         with:
           name: jobbi-update-manifest
