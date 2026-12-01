@@ -26,7 +26,7 @@ def validate(i,source=None):
         return None
     if not present(i,STATE) or (i/STATE).is_symlink() or 'music' not in e['COMPOSE_PROFILES'].split(','):raise ValueError('Incomplete media state')
     actual=read(i,MEDIA);services=actual['services'];expected={'services':{}}
-    if not services or set(services)-{'slskd','jobbi-music','invidious','invidious-db','invidious-companion'}:raise ValueError('Unknown optional services')
+    if not services or not ({'slskd','invidious'}&set(services)) or set(services)-{'slskd','jobbi-music','invidious','invidious-db','invidious-companion'}:raise ValueError('Unknown optional services')
     if 'slskd' in services:
         c=read(i,STATE+'/soulseek.json')
         if set(c)!={'username','password','api_key','ui_password'}:raise ValueError('Invalid provider credentials')
@@ -55,7 +55,12 @@ def validate(i,source=None):
             expected['services']['invidious']['environment']['INVIDIOUS_CONFIG']=json.dumps(new)
             merge_services(expected,{'jobbi-music':{'environment':{'JOBBI_LOCAL_INVIDIOUS':'true','JOBBI_INVIDIOUS_PUBLIC_ORIGIN':origin,'INVIDIOUS_URL':'disabled','INVIDIOUS_BACKUPS':''}}})
             if not (i/STATE/'invidious-adapter.before').is_file():raise ValueError('Missing Invidious adapter')
+    for candidate in (actual,expected):
+        if 'invidious' in candidate['services']:
+            env=candidate['services']['invidious']['environment'];env['INVIDIOUS_CONFIG']=json.loads(env['INVIDIOUS_CONFIG'])
     if actual!=expected:raise ValueError('Optional overlay differs from supported generated configuration')
+    if 'invidious' in services:
+        env=services['invidious']['environment'];env['INVIDIOUS_CONFIG']=json.dumps(env['INVIDIOUS_CONFIG'])
     return actual
 def relocate(i,source,base,config):
     """Translate only known mounts and host ports; keep all provider secrets."""
@@ -75,7 +80,7 @@ def relocate(i,source,base,config):
         if music.get('JOBBI_LOCAL_INVIDIOUS')=='true':
             music['JOBBI_INVIDIOUS_PUBLIC_ORIGIN']='http://127.0.0.1:'+str(base+12)
     atomic_write(i/MEDIA,json.dumps(config).encode(),0o600)
-    atomic_write(i/'.optional-recovery.json',json.dumps({'schema':1,'source':str(source),'base':base,'state':'stopped-awaiting-approval'}).encode(),0o600)
+    atomic_write(i/'.optional-recovery.json',json.dumps({'schema':1,'source':str(source),'source_project':'jobbi-'+source.name,'base':base,'state':'stopped-awaiting-approval'}).encode(),0o600)
 def adapters(i,root,config):
     if config is None:return
     s=config['services'];directory=i/'sources/navidrome/jobbi-music/server'

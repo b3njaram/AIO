@@ -1,0 +1,86 @@
+"""Authenticated recovery tools for already-mounted private independent disks."""
+import json,os,re,shutil,subprocess,sys,threading
+from pathlib import Path
+from backup_mount import mount_identity
+from private_origins import atomic_write
+from restore import verified_archives,metadata
+ROOT=Path(__file__).resolve().parents[1]
+def mounts(i):
+    docker=Path(subprocess.check_output(['docker','info','--format','{{.DockerRootDir}}'],text=True).strip())
+    rows=json.loads(subprocess.check_output(['findmnt','--json','--list','--output','TARGET,FSTYPE'],text=True))['filesystems']
+    result={}
+    for r in rows:
+        p=Path(r['target'])
+        if r['fstype'] not in ('ext4','xfs','btrfs') or not any(root in p.parents for root in map(Path,('/mnt','/media','/run/media'))):continue
+        if p.is_symlink() or p.resolve()!=p or not p.is_dir() or not os.access(p,os.W_OK|os.X_OK):continue
+        if p.stat().st_dev in (i.stat().st_dev,docker.stat().st_dev):continue
+        result[mount_identity(p)]=p
+    return result
+def destination(i):
+    p=i/'.owner-backup.json'
+    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077:return None
+    d=json.loads(p.read_text());m=mounts(i).get(d['mount'])
+    if m is None:return None
+    b=m/'JobbiSoft-backups'
+    if b.is_symlink() or not b.is_dir() or b.stat().st_mode&0o077 or b.stat().st_uid!=os.getuid():return None
+    if mount_identity(b)!=d['mount']:return None
+    return b
+def project(i):
+    return 'jobbi-'+i.name
+def catalog(i,b):
+    if not b:return []
+    regex=re.compile(re.escape(project(i))+r'-\d{8}T\d{6}Z')
+    return [{'name':p.name,'bytes':sum(f.stat().st_size for f in p.glob('*.tar.gz') if f.is_file() and not f.is_symlink())} for p in sorted(b.iterdir(),reverse=True) if regex.fullmatch(p.name) and p.is_dir() and not p.is_symlink() and (p/'SHA256SUMS').is_file()][:100]
+def status(i):
+    b=destination(i)
+    state={}
+    try:
+        p=i/'.owner-recovery-job.json'
+        if not p.is_symlink():state=json.loads(p.read_text())
+    except (OSError,ValueError):pass
+    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state}
+def write_job(i,kind,state):
+    atomic_write(i/'.owner-recovery-job.json',json.dumps({'kind':kind,'state':state}).encode(),0o600)
+# Serialize requests across HTTP threads. Operations survive the browser closing,
+# not a host reboot; incomplete backups retain their existing recovery journal.
+guard=threading.Lock()
+def request(i,data):
+    op=data.get('operation')
+    if op=='status' and set(data)=={'operation'}:return status(i)
+    if not guard.acquire(blocking=False):raise ValueError('Recovery operation already running')
+    try:
+        if op=='select' and set(data)=={'operation','mount'}:
+            m=mounts(i).get(data['mount'])
+            if m is None:raise ValueError('Select an available independent disk')
+            b=m/'JobbiSoft-backups'
+            b.mkdir(mode=0o700,exist_ok=True)
+            if b.is_symlink() or b.stat().st_uid!=os.getuid() or b.stat().st_mode&0o077:raise ValueError('Backup directory must be private and owned by operator')
+            atomic_write(i/'.owner-backup.json',json.dumps({'mount':data['mount']}).encode(),0o600)
+            return status(i)
+        b=destination(i)
+        if b is None:raise ValueError('Select the same mounted backup disk')
+        if op=='backup' and set(data)=={'operation','consent'} and data['consent'] is True:
+            if shutil.disk_usage(b).free<10*1024**3:raise ValueError('Insufficient backup space')
+            cmd=['bash',str(ROOT/'scripts/backup.sh'),str(i),str(b),'--all-images']
+        elif op in ('verify','restore') and set(data)==({'operation','backup'} if op=='verify' else {'operation','backup','consent'}) and (op=='verify' or data['consent'] is True):
+            name=data['backup']
+            if name not in {x['name'] for x in catalog(i,b)}:raise ValueError('Select an exact completed backup')
+            path=b/name
+            files=verified_archives(path);e,_,_=metadata(files['instance.tar.gz'])
+            if e['COMPOSE_PROJECT_NAME']!=project(i) or e['INSTANCE_DIR']!=str(i):raise ValueError('Backup belongs to another appliance instance')
+            if op=='verify':return {'verified':True,'name':name}
+            # Fresh name, fixed loopback range. Never restore over a running instance.
+            candidate='recovered-'+name.rsplit('-',1)[-1].lower()
+            cmd=[sys.executable,str(ROOT/'scripts/restore.py'),str(path),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080']
+        else:raise ValueError('Invalid recovery operation')
+        write_job(i,op,'running')
+        try:
+            subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if op=='backup':
+                newest=catalog(i,b)[0]['name'];verified_archives(b/newest)
+                atomic_write(i/'maintenance.json',json.dumps({'verified_backup':newest,'alerts':[]}).encode(),0o600)
+            write_job(i,op,'complete')
+        except BaseException:
+            write_job(i,op,'review');raise
+        return status(i)
+    finally:guard.release()
