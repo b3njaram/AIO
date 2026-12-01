@@ -32,7 +32,7 @@ def verified_archives(root):
     if set(result) != {archive.name for archive in root.glob('*.tar.gz')}:
         raise ValueError('Backup contains an archive missing from SHA256SUMS')
     return result
-def validate_archive(path,instance=False):
+def validate_archive(path,instance=False,optional=False):
     with tarfile.open(path,'r:gz') as tar:
         seen=set()
         for m in tar:
@@ -41,8 +41,8 @@ def validate_archive(path,instance=False):
             name=str(n)
             if name in seen:raise ValueError('Duplicate archive member')
             seen.add(name)
-            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json'):raise ValueError('Unexpected instance member')
-            if instance and n.parts[:2] in (('deployment','pilot-media.json'),('deployment','pilot-network.json'),('data','pilot-media'),('data','pilot-pihole')):raise ValueError('Optional-service archive requires reviewed migration; no destination created')
+            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json'):raise ValueError('Unexpected instance member')
+            if instance and (n.parts[:2] in (('deployment','pilot-network.json'),('data','pilot-pihole')) or (not optional and n.parts[:2] in (('deployment','pilot-media.json'),('data','pilot-media')))):raise ValueError('Optional-service archive requires reviewed migration; no destination created')
             # Reject links escaping their own archive; no device files or FIFOs.
             if m.issym() or m.islnk():
                 target=PurePosixPath(m.linkname)
@@ -73,8 +73,16 @@ def main():
     local_images=archives.pop("local-images.tar.gz",None)
     if all_images and local_images:p.error('Conflicting image archives')
     image_archive=all_images or local_images
-    for n,path in archives.items():validate_archive(path,n=='instance.tar.gz')
+    for n,path in archives.items():validate_archive(path,n=='instance.tar.gz',optional=bool(all_images))
     env,cfg,release=metadata(archives['instance.tar.gz'])
+    source=Path(env['INSTANCE_DIR'])
+    if not source.is_absolute() or not re.fullmatch(r'/[A-Za-z0-9_./-]+',str(source)):p.error('Invalid archived source path')
+    with tarfile.open(archives['instance.tar.gz'],'r:gz') as archive:
+        optional=any(PurePosixPath(x.name).parts[:2]==('deployment','pilot-media.json') for x in archive)
+    if optional:
+        if not all_images or a.base_port+13>65535:p.error('Exact optional recovery requires all images and separate ports')
+        for offset in (12,13):reserve('127.0.0.1',a.base_port+offset)
+        a.require_exact_images=True
     old=env.get('COMPOSE_PROJECT_NAME','')
     if not re.fullmatch(r'jobbi-[a-z0-9-]+',old) or old==project:p.error('Restore must have a new project name')
     dns='dns' in env.get('COMPOSE_PROFILES','').split(',')
@@ -108,6 +116,10 @@ def main():
     os.umask(0o077);dest.mkdir()
     # Docker preserves original numeric ownership; archive already validated.
     run('docker','run','--rm',*(['--pull','never'] if kit else []),'--network','none','-v',str(backup)+':/backup:ro','-v',str(dest)+':/dst:rw',helper,'tar','xzf','/backup/instance.tar.gz','-C','/dst')
+    from optional_recovery import validate as validate_optional, relocate, adapters
+    config=validate_optional(dest,source)
+    if bool(config)!=optional:raise ValueError('Optional recovery metadata mismatch')
+    relocate(dest,source,a.base_port,config)
     # Rewrite only non-secret installation identity and network values.
     oldports={int(env[k]):a.base_port+n for k,n in PORTS.items() if k in env}
     env.update({'INSTANCE_DIR':str(dest),'COMPOSE_PROJECT_NAME':project,'BIND_IP':'127.0.0.1','MUSIC_HTTPS':'false','MOVIE_HTTPS':'false',
@@ -116,9 +128,13 @@ def main():
     env.update({k:str(a.base_port+n) for k,n in PORTS.items()})
     (dest/'.env').write_text(''.join(k+'='+v+'\n' for k,v in env.items()));(dest/'.env').chmod(0o600)
     cfg['name']='Jobbi Home · '+a.name
+    cfg.pop('owner_url',None)
+    # Do not carry host-specific enrollment tokens or private routes to a clone.
     for app in cfg['apps']:
         app.pop('url',None)
         if app.get('port') in oldports:app['port']=oldports[app['port']]
+        if app['id']=='soulseek':app['port']=a.base_port+13
+        if app['id']=='invidious':app['port']=a.base_port+12
     (dest/'dashboard.json').write_text(json.dumps(cfg,indent=2)+'\n');(dest/'dashboard.json').chmod(0o644)
     # Clone only known source repositories from the captured release.
     if kit:retain_sources(dest,kit,kit_info)
@@ -137,6 +153,7 @@ def main():
                 run('git','-C',str(folder),'checkout','--detach','FETCH_HEAD')
             if version:apply(dest,repo,version)
     finally:os.umask(oldmask)
+    adapters(dest,ROOT,config)
     ctl=['bash',str(ROOT/'scripts/ctl.sh'),str(dest)]
     inventory=dest/'image-inventory.json'
     if kit and not inventory.is_file():raise ValueError('Offline restore requires exact image inventory')
@@ -160,6 +177,7 @@ def main():
         volume=project+'_'+suffix
         if volume not in available:raise ValueError('Backup volume not defined in new project: '+suffix)
         run('docker','run','--rm',*(['--pull','never'] if kit else []),'--network','none','-v',str(backup)+':/backup:ro','-v',volume+':/dst:rw',helper,'sh','-c','find /dst -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar xzf "/backup/$1" -C /dst','sh',path.name)
+    if optional:print('Optional provider data and credentials restored. Explicit activation and private route handoff required; original account must be offline.')
     print('Restored into stopped project: '+project)
     print('Inspect release, image versions, ports, credentials and domains. Then explicitly start with ctl.sh INSTANCE up -d.')
     print('Never expose a recovered copy while the original is serving users. Verify application data and customer ownership.')
