@@ -49,6 +49,11 @@ def verify_backends(instance, plan):
         raise ValueError('Missing StreamHub backend')
     owners={'dashboard':'dashboard','music':'jobbi-music','navidrome':'navidrome','movies':'frontend','photos':'immich-server','files':'nextcloud','passwords':'vaultwarden','tasks':'vikunja','monitor':'uptime-kuma','dns':'pihole','invidious':'invidious','soulseek':'slskd'}
     for app,row in plan.items():
+        if app=='owner':
+            if row['target']!='http://127.0.0.1:18093':raise ValueError('Invalid owner console target')
+            with urllib.request.urlopen(row['target']+'/healthz',timeout=4) as response:
+                if response.status!=200 or response.read(16)!=b'ok':raise ValueError('Owner console unavailable')
+            continue
         if ports.get(int(row['target'].rsplit(':',1)[1]))!=owners[app]:
             raise ValueError('Missing running customer backend for '+app)
 

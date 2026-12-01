@@ -21,6 +21,8 @@ class Session:
     def status(self):
         result={'apps':self.apps,'done':sorted(self.done),'music_username':self.env.get('MUSIC_ADMIN','owner'),'failed':self.failed,'lan':bool(self.lan)}
         if self.lan:
+            from owner_console import enabled
+            result['owner_console']=enabled(self.instance)
             result['options']=pilot_options.read(self.instance)
             result['tailnet']=pilot_options.tailnet_status()
             import fleet_agent
@@ -162,6 +164,12 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 self.send(200,self.server.session.enroll(data))
             elif self.path=='/api/fleet-support':
                 self.send(200,self.server.session.fleet_support(data))
+            elif self.path=='/api/owner-code' and data=={}:
+                session=self.server.session
+                with session.lock:
+                    if not session.lan or not session.active() or session.done!=set(session.apps):raise ValueError('Complete paired setup first')
+                    from owner_console import create_code
+                    self.send(200,{'code':create_code(session.instance)})
             elif self.path=='/api/indexers':
                 self.send(200,self.server.session.indexers(data))
             elif self.path=='/api/finish-tailnet':

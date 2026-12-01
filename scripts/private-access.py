@@ -16,9 +16,9 @@ def hostname(raw):
     if len(host)>253 or not re.fullmatch(r'(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.){2,}[a-z]{2,}',host) or not host.endswith('.ts.net'):
         raise ValueError('A customer-owned MagicDNS .ts.net name is required')
     return host
-def routes(env,config,host,base,invidious=False,soulseek=False):
+def routes(env,config,host,base,invidious=False,soulseek=False,owner=False):
     host=hostname(host)
-    if not 1024<=base<=(65524 if soulseek else 65525):raise ValueError('Use a dedicated HTTPS base port between 1024 and 65525')
+    if not 1024<=base<=(65523 if owner else 65524 if soulseek else 65525):raise ValueError('Use a dedicated HTTPS base port between 1024 and 65525')
     if env.get('BIND_IP')!='127.0.0.1':raise ValueError('Use loopback-only application bindings')
     selected={'dashboard'}|{a['id'] for a in config['apps']}
     if 'dns' in selected:
@@ -36,6 +36,7 @@ def routes(env,config,host,base,invidious=False,soulseek=False):
         result[app]={'port':https,'target':'http://127.0.0.1:'+str(port),'url':'https://'+host+':'+str(https)}
     if invidious:result['invidious']={'port':base+10,'target':'http://127.0.0.1:18091','url':'https://'+host+':'+str(base+10)}
     if soulseek:result['soulseek']={'port':base+11,'target':'http://127.0.0.1:18092','url':'https://'+host+':'+str(base+11)}
+    if owner:result['owner']={'port':base+12,'target':'http://127.0.0.1:18093','url':'https://'+host+':'+str(base+12)}
     if len({x['target'] for x in result.values()})!=len(result):raise ValueError('Duplicate backend ports')
     reserved={int(y['target'].rsplit(':',1)[1]) for y in result.values()}
     if 'dns' in selected:reserved.add(int(env['DNS_LISTEN_PORT']))
@@ -100,7 +101,8 @@ def main():
     if iv:invidious_origin.overlay(i)
     from pilot_media import soulseek_ui_available
     sl=options.get('soulseek')=='ready' and a.paired_setup and soulseek_ui_available(i)
-    plan=routes(env,config,host,a.https_base,iv,sl)
+    from owner_console import enabled
+    plan=routes(env,config,host,a.https_base,iv,sl,a.paired_setup and enabled(i))
     # Manual onboarding confirmations must exist before even generating exposure instructions.
     selected={x['id'] for x in config['apps']}-{'remote','passwords','invidious','soulseek'}
     onboard=i/'onboarding.json'
@@ -126,6 +128,7 @@ def main():
         cfg['apps'].append({'id':'invidious','name':'Invidious','en':'Private video service','es':'Servicio privado de video','port':18091,'probe':'http://invidious:3000/','url':plan['invidious']['url']})
     if sl and not any(app['id']=='soulseek' for app in cfg['apps']):
         cfg['apps'].append({'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files','es':'Mensajes, transferencias y archivos compartidos','url':plan['soulseek']['url']})
+    if 'owner' in plan:cfg['owner_url']=plan['owner']['url']+'/'
     media=invidious_origin.desired(i,plan['invidious']['url']) if iv else None
     changes={}
     if 'movies' in plan:changes['MOVIE_HTTPS']='true'
