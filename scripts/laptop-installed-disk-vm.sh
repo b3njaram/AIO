@@ -30,6 +30,8 @@ a['storage']={'layout':{'name':'lvm','match':{'path':'/dev/sda'}}}
 a['refresh-installer']={'update':False}
 a['apt']={'fallback':'offline-install','geoip':False}
 a['packages']=[]
+# This isolated offline bootloader test does not qualify network provisioning.
+a['ssh']={'install-server':False,'allow-pw':False}
 a['updates']='security'
 a['shutdown']='poweroff'
 a['error-commands']=[
