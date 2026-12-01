@@ -51,7 +51,7 @@ class Tests(unittest.TestCase):
         recipe=(ROOT/'deploy/dashboard/Dockerfile').read_text()
         self.assertRegex(recipe,r'^FROM python:3\.13-alpine@sha256:[0-9a-f]{64}\n')
         block=recipe.split('RUN set -eu;',1)[1].split('\nRUN python -m pip',1)[0]
-        for spec in ('libcrypto3>=3.5.9-r1','libssl3>=3.5.9-r1','zlib>=1.4-r0'):
+        for spec in ('libcrypto3>=3.5.9-r2','libssl3>=3.5.9-r2','zlib>=1.4-r0','busybox>=1.37.0-r32','busybox-binsh>=1.37.0-r32','ssl_client>=1.37.0-r32'):
             self.assertIn(spec,block)
         self.assertIn('apk info -e "$pkg"',block)
         self.assertIn('apk version -t "$actual" "$floor"',block)
