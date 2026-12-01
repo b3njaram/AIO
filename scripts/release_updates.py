@@ -1,0 +1,206 @@
+"""Approved app-image releases, independent of root-owned host software updates.
+
+A published release is a deliberate distribution decision, not an upstream
+mutable latest tag. No code, command, filesystem path or URL is accepted from
+the browser. The same frozen deployment contract and source pins are required.
+"""
+import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request
+from pathlib import Path
+from active_instance import env,resolve,read
+from private_origins import atomic_write
+from restore import verified_archives,metadata
+from provisioning_retry import run_network
+import production_cutover as cutover
+import backup_drive_client
+ROOT=Path(__file__).resolve().parents[1]
+API='https://api.github.com/repos/b3njaram/AIO/releases/latest'
+TAG=re.compile(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})')
+SHA=re.compile(r'[a-f0-9]{40}')
+DIGEST=re.compile(r'(?:ghcr\.io|docker\.io|quay\.io)/[a-z0-9][a-z0-9._/-]{1,200}@sha256:[a-f0-9]{64}')
+SERVICE=re.compile(r'[a-z0-9][a-z0-9_-]{0,63}')
+ASSET='jobbi-update.json'
+JOB='.app-update-job.json'
+PENDING='.app-update-pending.json'
+def version(tag):
+    if not isinstance(tag,str) or not (m:=TAG.fullmatch(tag)):raise ValueError('Invalid stable release tag')
+    return tuple(map(int,m.groups()))
+def validate_manifest(m,tag):
+    if not isinstance(m,dict) or set(m)!={'schema','tag','compatible','images'} or m['schema']!=1 or m['tag']!=tag:raise ValueError('Invalid application release manifest')
+    version(tag)
+    if not isinstance(m['compatible'],list) or not 1<=len(m['compatible'])<=100:raise ValueError('Invalid compatibility list')
+    for c in m['compatible']:
+        if not isinstance(c,dict) or set(c)!={'aio_commit','customer_patch_version','source_pins'} or not SHA.fullmatch(c['aio_commit']) or type(c['customer_patch_version']) is not int or c['customer_patch_version'] not in (1,2,3,4,5) or not isinstance(c['source_pins'],dict) or any(k not in ('navidrome','movies') or not SHA.fullmatch(v) for k,v in c['source_pins'].items()):raise ValueError('Invalid deployment compatibility contract')
+    if not isinstance(m['images'],dict) or not 1<=len(m['images'])<=64 or any(not SERVICE.fullmatch(k) or not isinstance(v,str) or not DIGEST.fullmatch(v) for k,v in m['images'].items()):raise ValueError('Invalid immutable image map')
+    return m
+def fetch_json(url,limit):
+    # Only call with the fixed GitHub API or a fixed repository asset URL.
+    req=urllib.request.Request(url,headers={'User-Agent':'JobbiSoft-Home-Update/1','Accept':'application/json'})
+    with urllib.request.urlopen(req,timeout=20) as r:
+        if not r.geturl().startswith('https://'):raise ValueError('HTTPS required')
+        data=r.read(limit+1)
+        if len(data)>limit:raise ValueError('Oversized release response')
+        return json.loads(data)
+def fetch_manifest():
+    try:r=fetch_json(API,524288)
+    except urllib.error.HTTPError as e:
+        if e.code==404:return None
+        raise
+    if r.get('draft') is not False or r.get('prerelease') is not False:raise ValueError('Not a stable published release')
+    tag=r['tag_name'];version(tag)
+    assets=[a for a in r.get('assets',[]) if a.get('name')==ASSET and a.get('state')=='uploaded']
+    if len(assets)!=1:raise ValueError('Release has no unique update manifest')
+    url='https://github.com/b3njaram/AIO/releases/download/'+tag+'/'+ASSET
+    a=assets[0]
+    if a.get('browser_download_url')!=url or not 0<a['size']<=131072:raise ValueError('Invalid release asset')
+    # Fetch only the fixed repository asset, never a manifest-supplied URL.
+    req=urllib.request.Request(url,headers={'User-Agent':'JobbiSoft-Home-Update/1'})
+    with urllib.request.urlopen(req,timeout=20) as response:
+        if not response.geturl().startswith('https://'):raise ValueError('HTTPS required')
+        raw=response.read(131073)
+    if len(raw)!=a['size'] or len(raw)>131072:raise ValueError('Release asset size mismatch')
+    digest=a.get('digest')
+    if not isinstance(digest,str) or digest!='sha256:'+hashlib.sha256(raw).hexdigest():raise ValueError('Release asset checksum mismatch')
+    return validate_manifest(json.loads(raw),tag)
+def contract(release):
+    return {k:release[k] for k in ('aio_commit','customer_patch_version','source_pins')}
+def plan(i,m):
+    r=json.loads((i/'release.json').read_text())
+    installed=r.get('image_release')
+    if installed and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
+    if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    rows=cutover.snapshot(i);names={x['service'] for x in rows}
+    if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if any(not x['running'] for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(names)}
+def job(anchor):
+    p=anchor/JOB
+    if not p.exists():return {'state':'idle'}
+    return cutover.private_json(p)
+def write_job(anchor,state,tag=None,detail=None):
+    d={'state':state}
+    if tag:d['tag']=tag
+    if detail:d['detail']=detail
+    cutover.write(anchor/JOB,d)
+def check(anchor):
+    i=resolve(anchor);m=fetch_manifest()
+    if m is None:return {'state':'no_release','installed':json.loads((i/'release.json').read_text()).get('image_release') or json.loads((i/'release.json').read_text())['aio_commit'][:12],'services':[]}
+    return plan(i,m)
+def pull_image(reference):
+    run_network(['docker','pull',reference],phase='Downloading approved image')
+    ident=cutover.out(['docker','image','inspect','--format','{{.Id}}',reference])
+    if not re.fullmatch(r'sha256:[a-f0-9]{64}',ident):raise ValueError('Invalid downloaded image identity')
+    return ident
+def apply_images(target,images,identities,tag):
+    # All original bind mounts, environment, credentials, named volumes and
+    # service definitions remain untouched. Only the exact image overlay changes.
+    previous=json.loads((target/'image-inventory.json').read_text())
+    if set(previous['services'])!=set(images) or set(images)!=set(identities):raise ValueError('Image coverage mismatch')
+    overlay={'services':{}}
+    for name,ref in images.items():
+        identity=identities[name]
+        if cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])!=identity:raise ValueError('Downloaded image identity changed')
+        overlay['services'][name]={'image':ref,'pull_policy':'never'}
+    cutover.write(target/'deployment/recovery-images.json',overlay)
+    cutover.run(cutover.ctl(target,'config','--quiet'),90)
+    cutover.run(cutover.ctl(target,'create','--force-recreate','--no-build','--pull','never'),900)
+    cutover.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(target),'--record'],120)
+    current=json.loads((target/'image-inventory.json').read_text())
+    if {k:v['id'] for k,v in current['services'].items()}!=identities:raise ValueError('Candidate does not contain all approved images')
+    release=json.loads((target/'release.json').read_text());release['image_release']=tag
+    cutover.write(target/'release.json',release)
+    mark=cutover.private_json(target/cutover.MARK)
+    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':identities})
+def preflight(i,b):
+    backup_drive_client.check(b)
+    root=Path(cutover.out(['docker','info','--format','{{.DockerRootDir}}']))
+    if b.stat().st_dev in (i.stat().st_dev,root.stat().st_dev):raise ValueError('Independent verified backup drive required')
+    if shutil.disk_usage(b).free<10*1024**3 or shutil.disk_usage(i).free<10*1024**3 or shutil.disk_usage(root).free<5*1024**3:raise ValueError('Insufficient free space for backup and staging')
+    if any((i/n).exists() for n in ('.production-hold.json','.upgrade-hold.json','.backup-running-services','.owner-tmdb-pending','.pilot-dns-native-pending')):raise ValueError('Existing maintenance requires review')
+def pending(anchor):
+    p=anchor/PENDING
+    return cutover.private_json(p) if p.exists() else None
+def clear_pending(anchor):
+    (anchor/PENDING).unlink(missing_ok=True)
+def resume_original(anchor):
+    """Explicitly recover an interrupted pre-cutover update; never erase data."""
+    p=pending(anchor)
+    if not p:raise ValueError('No interrupted update')
+    from active_instance import sibling
+    i=sibling(anchor,p['source'])
+    j=read(anchor)
+    if j and j['state'] not in ('active','rolled-back'):
+        raise ValueError('Use production rollback for the pending handoff')
+    if j and j['state']=='active' and j['target']==p.get('candidate'):
+        clear_pending(anchor);write_job(anchor,'complete',p['tag']);return
+    with contextlib.ExitStack() as stack:
+        cutover.lock(i,stack)
+        if (i/'.production-hold.json').exists():raise ValueError('Use production rollback')
+        hold=i/'.upgrade-hold.json'
+        if hold.exists():
+            h=cutover.private_json(hold)
+            if h.get('update') is not True:raise ValueError('Unrelated upgrade hold')
+            names=[x['service'] for x in p['source_rows'] if x['running']]
+            if sorted(h['services'])!=sorted(names):raise ValueError('Source hold mismatch')
+            cutover.run(cutover.ctl(i,'--resume-held','start',*names),300)
+            hold.unlink()
+        elif (i/'.backup-running-services').exists():
+            raise ValueError('Resume interrupted backup before resuming update')
+        else:
+            names=[x['service'] for x in p['source_rows'] if x['running']]
+            cutover.run(cutover.ctl(i,'start',*names),300)
+        cutover.policies(i,p['source_rows'])
+        cutover.ready(i)
+    clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
+def apply(anchor,b,tag,confirmed,manifest=None):
+    if confirmed is not True:raise ValueError('Approve update downtime')
+    if pending(anchor):raise ValueError('Previous update needs reconciliation')
+    i=resolve(anchor);m=manifest if manifest is not None else fetch_manifest()
+    if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
+    validate_manifest(m,tag);p=plan(i,m)
+    if p['state']!='available':raise ValueError('No compatible newer release')
+    preflight(i,b)
+    write_job(anchor,'downloading',tag)
+    images={k:m['images'][k] for k in p['services']}
+    identities={}
+    try:
+        for name,ref in images.items():
+            write_job(anchor,'downloading',tag,name)
+            identities[name]=pull_image(ref)
+        preflight(i,b)
+        # Hold an exact fresh snapshot, so no production writes occur between
+        # the point-in-time backup and the new version taking over.
+        sr=cutover.snapshot(i)
+        if {x['service'] for x in sr}!=set(images) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
+        candidate='recovered-update-'+str(time.time_ns())[-16:]
+        journal={'source':i.name,'candidate':candidate,'tag':tag,'source_rows':sr}
+        cutover.write(anchor/PENDING,journal)
+        write_job(anchor,'backing_up',tag)
+        result=subprocess.run(['bash',str(ROOT/'scripts/backup.sh'),str(i),str(b),'--hold-for-update'],check=True,stdout=subprocess.PIPE,text=True,stderr=subprocess.DEVNULL)
+        rows=[line.removeprefix('Backup: ').split(' (',1)[0] for line in result.stdout.splitlines() if line.startswith('Backup: ')]
+        if len(rows)!=1:raise ValueError('Expected one fresh completed backup')
+        archive=Path(rows[0])
+        if archive.parent!=b or not re.fullmatch(re.escape('jobbi-'+i.name)+r'-\d{8}T\d{6}Z',archive.name):raise ValueError('Backup identity mismatch')
+        backup_drive_client.check(archive)
+        files=verified_archives(archive)
+        if 'all-images.tar.gz' not in files:raise ValueError('Exact backup missing')
+        ae,ac,ar=metadata(files['instance.tar.gz'])
+        if ae['INSTANCE_DIR']!=str(i) or contract(ar)!=contract(json.loads((i/'release.json').read_text())):raise ValueError('Backup release mismatch')
+        write_job(anchor,'restoring',tag)
+        target=i.parent/candidate
+        cutover.run([sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080'],3600)
+        cutover.record_candidate(i,target,archive)
+        write_job(anchor,'installing',tag)
+        apply_images(target,images,identities,tag)
+        backup_drive_client.check(archive)
+        write_job(anchor,'activating',tag)
+        cutover.promote(anchor,i,candidate,b,True,update_rows=sr)
+        clear_pending(anchor);write_job(anchor,'complete',tag)
+        return job(anchor)
+    except BaseException:
+        # If the production cutover already started, its journal owns rollback.
+        # Never blindly return to old data after new production writes.
+        if pending(anchor):
+            try:resume_original(anchor)
+            except BaseException:write_job(anchor,'review',tag)
+        else:write_job(anchor,'failed',tag)
+        raise
