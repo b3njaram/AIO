@@ -4,6 +4,15 @@ import argparse,getpass,hashlib,json,os,re,shlex,subprocess,sys
 from pathlib import Path
 from install import DEFAULT,APPS
 ROOT=Path(__file__).resolve().parents[1]
+def select_apps(explicit,profile=None):
+    # An explicit selection must never silently fall back to the full stack.
+    if explicit is not None:
+        if not isinstance(explicit,str) or not explicit.strip():raise ValueError('Select at least one supported local application')
+        return explicit
+    if profile is not None:
+        if not isinstance(profile,dict) or not isinstance(profile.get('apps'),list) or not profile['apps'] or any(not isinstance(x,str) or not x for x in profile['apps']):raise ValueError('Select at least one supported local application in the profile')
+        return ','.join(profile['apps'])
+    return DEFAULT
 def validate(a):
     if not re.fullmatch(r'[a-z][a-z0-9-]{0,30}',a.name) or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,30}',a.operator):raise ValueError('Invalid host or operator name')
     if a.operator=='root' or not re.fullmatch('[a-f0-9]{40}',a.commit):raise ValueError('Use nonroot operator and reviewed full commit')
@@ -105,7 +114,7 @@ def main():
         if profile.get('schema')!=1:p.error('Invalid quote')
     if (a.profile or a.quote) and (not isinstance(profile.get('apps'),list) or any(not isinstance(x,str) for x in profile['apps'])):p.error('Invalid profile app list')
     a.name=a.name or profile.get('name','home')
-    a.apps=a.apps or (','.join(profile['apps']) if profile else DEFAULT)
+    a.apps=select_apps(a.apps,profile if a.profile or a.quote else None)
     a.tz=a.tz or profile.get('tz','America/Ciudad_Juarez')
     a.base_port=a.base_port or profile.get('base_port',18080)
     validate(a)
