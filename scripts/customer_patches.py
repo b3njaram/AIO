@@ -1,6 +1,7 @@
 """Versioned AIO-only patches to pinned upstream customer checkouts."""
+import json
 from pathlib import Path
-VERSION=5
+VERSION=6
 def secure_movie_cookies(instance):
     path=Path(instance)/'sources/movies/backend/auth.js'
     old="httpOnly: true, sameSite: 'lax'"
@@ -9,7 +10,7 @@ def secure_movie_cookies(instance):
     path.write_text(source.replace(old,"secure: process.env.JOBBI_PRIVATE_HTTPS === 'true', "+old))
 
 def apply(instance,repo,version=VERSION):
-    if version not in (1,2,3,4,5):raise ValueError('Unsupported customer patch version')
+    if version not in (1,2,3,4,5,6):raise ValueError('Unsupported customer patch version')
     if repo=='movies':
         p=Path(instance)/'sources/movies/backend/db.js'
         old="INSERT INTO profiles (user_id, name, avatar, kids) VALUES (?, ?, 0, 0)"
@@ -26,6 +27,7 @@ def apply(instance,repo,version=VERSION):
 
     if version>=4 and repo=='navidrome':normalize_playlist_visibility(instance)
     if version>=5:runtime_build(instance,repo)
+    if version>=6 and repo=='navidrome':music_security(instance)
 
 
 def normalize_playlist_visibility(instance):
@@ -51,11 +53,12 @@ const route = handler"""
 
 def migrate(instance,pins,previous):
     """Advance an already patched checkout without reapplying prior migrations."""
-    if previous not in (2,3,4,5):raise ValueError('Unsupported source migration')
+    if previous not in (2,3,4,5,6):raise ValueError('Unsupported source migration')
     if previous<3 and 'movies' in pins:secure_movie_cookies(instance)
     if previous<4 and 'navidrome' in pins:normalize_playlist_visibility(instance)
     if previous<5:
         for repo in pins:runtime_build(instance,repo)
+    if previous<6 and 'navidrome' in pins:music_security(instance)
 
 
 NODE_BASE='node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a'
@@ -77,3 +80,33 @@ def runtime_build(instance,repo):
         source=source.replace('FROM node:20-alpine','FROM '+NODE_BASE).replace(anchor,'RUN apk add --no-cache ffmpeg && apk add --no-cache --virtual .jobbi-build-deps python3 make g++').replace(install,install+' && apk del .jobbi-build-deps\n'+REMOVE_BUILD_TOOLS+'\nRUN node -e "const DB=require(\\x27better-sqlite3\\x27);new DB(\\x27:memory:\\x27).close()"'.replace('\\x27',"'"))
     else:raise ValueError('Unknown source repository')
     p.write_text(source)
+
+def music_security(instance):
+    """Upgrade only the pinned appliance music runtime and ZIP dependency."""
+    root=Path(instance)/'sources/navidrome/jobbi-music'
+    manifest=root/'package.json'
+    source=root/'server/collection-download.js'
+    docker=root/'Dockerfile'
+    package=json.loads(manifest.read_text())
+    if package.get('dependencies',{}).get('archiver')!='^7.0.1':
+        raise ValueError('Unexpected pinned archiver dependency')
+    js=source.read_text()
+    old_import="import archiver from 'archiver';"
+    old_factory="archiver('zip',{zlib:{level:0},forceZip64:true})"
+    if js.count(old_import)!=1 or js.count(old_factory)!=1:
+        raise ValueError('Unexpected pinned ZIP implementation')
+    recipe=docker.read_text()
+    anchor='FROM '+NODE_BASE+'\nENV NODE_ENV=production'
+    if recipe.count(anchor)!=1 or recipe.count(REMOVE_BUILD_TOOLS)!=1:
+        raise ValueError('Unexpected music runtime Dockerfile')
+    # Keep the existing signed Alpine repositories; no edge or unsigned packages.
+    # APK refuses the build if a required stable version cannot be resolved.
+    patch="RUN ! grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories && apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r1' 'libssl3>=3.5.9-r1' 'zlib>=1.4-r0'"
+    # Exercise the real streaming module as part of every image build.
+    # The check uses a synthetic audio stream, not customer music or accounts.
+    smoke="""RUN node --input-type=module -e "import {ZipArchive} from 'archiver'; import {Readable} from 'node:stream'; import assert from 'node:assert/strict'; const archive=new ZipArchive({zlib:{level:0},forceZip64:true}); const chunks=[]; const done=new Promise((resolve,reject)=>{archive.on('data',c=>chunks.push(c));archive.on('end',resolve);archive.on('error',reject);archive.on('warning',reject)}); archive.append(Readable.from([Buffer.from('jobbi-security-fixture')]),{name:'track.flac'}); await Promise.all([archive.finalize(),done]); const zip=Buffer.concat(chunks); assert.equal(zip.readUInt32LE(0),0x04034b50);assert.ok(zip.includes(Buffer.from('jobbi-security-fixture')));assert.ok(zip.includes(Buffer.from('track.flac')))" """
+    # The dependency upgrade follows Archiver 8's documented named ZIP constructor.
+    package['dependencies']['archiver']='8.0.0'
+    manifest.write_text(json.dumps(package,indent=2)+'\n')
+    source.write_text(js.replace(old_import,"import {ZipArchive} from 'archiver';").replace(old_factory,"new ZipArchive({zlib:{level:0},forceZip64:true})"))
+    docker.write_text(recipe.replace(anchor,'FROM '+NODE_BASE+'\n'+patch+'\nENV NODE_ENV=production').replace(REMOVE_BUILD_TOOLS,smoke.strip()+'\n'+REMOVE_BUILD_TOOLS))
