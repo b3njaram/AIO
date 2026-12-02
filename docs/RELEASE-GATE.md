@@ -62,3 +62,7 @@ Offline app provisioning and recovery (OFFLINE-INSTALL.md, OFFLINE-RECOVERY.md),
 The appliance owner confirmed that Soulseek works and the Jobbi Music English/Spanish language toggle works on the previously tested appliance. Mark both as owner-verified for that installation; the integrated revision and newly built ISO still require regression checks. The confirmation is not independent automated test evidence.
 
 PR #15 (customer-specific NoCloud service selection) and PR #17 (consolidated security changes) are merged into the testing release candidate at `380fc12cb6c86dea2340316c2409cadf246a67e0`. The security branch passed all ten customer pilot jobs before integration, including authenticated Nextcloud 32-to-33 migration using vendor initialization. The non-root Nextcloud migration remains an open infrastructure finding. Require fresh exact-revision pilots, security scans and installer validation before promotion; this integration is not a commercial release or a production deployment.
+
+## Integrated physical-test ISO request
+
+Build the connected laptop pilot ISO from this integrated release candidate, retaining the credential-free installer and exact SHA-256 manifest. Run full application pilots, installer BIOS/UEFI boot and installed-disk boot without installation media before publishing the testing artifact. This is not approval for commercial distribution or production deployment.
