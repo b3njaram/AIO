@@ -13,6 +13,7 @@ from install import PINS
 from customer_patches import VERSION, migrate
 from restore import verified_archives
 from task_storage import initialize as initialize_task_storage
+from music_stats_storage import initialize as initialize_music_stats
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -30,7 +31,7 @@ def check_release(instance,old,new):
     release=json.loads((instance/'release.json').read_text())
     if release['aio_commit']!=old:
         raise ValueError('Installed release differs from expected source')
-    if release['customer_patch_version'] not in (2,3,4,VERSION) or any(PINS.get(k)!=v for k,v in release['source_pins'].items()):
+    if release['customer_patch_version'] not in (2,3,4,5,6,VERSION) or any(PINS.get(k)!=v for k,v in release['source_pins'].items()):
         raise ValueError('This transition requires a reviewed source migration')
     frozen=instance/'deployment'
     names=git('ls-tree','-r','--name-only',old,'deploy').decode().splitlines()
@@ -102,6 +103,7 @@ def main():
     subprocess.run([*ctl,'config','--quiet'],check=True)
     subprocess.run([*ctl,'create','--build','--force-recreate'],check=True)
     initialize_task_storage(target)
+    initialize_music_stats(target)
     release['aio_commit']=a.to_commit
     (target/'release.json').write_text(json.dumps(release,indent=2)+'\n')
     (target/'upgrade.json').write_text(json.dumps({'source':str(i),'backup':str(snapshot),'from':a.from_commit,'to':a.to_commit,'state':'stopped-awaiting-validation','source_held':a.hold_source},indent=2)+'\n')

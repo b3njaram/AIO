@@ -11,6 +11,15 @@ class UpdateTests(unittest.TestCase):
             data=manifest();data['images']['dashboard']=ref
             with self.assertRaises(ValueError):m.validate_manifest(data,data['tag'])
         with self.assertRaises(ValueError):m.version('jobbi-home-v1.2.3-rc')
+    def test_security_patch_contracts_remain_backward_compatible(self):
+        for revision in range(1,8):
+            data=manifest()
+            data['compatible'][0]['customer_patch_version']=revision
+            self.assertEqual(m.validate_manifest(data,data['tag']),data)
+        for revision in (0,8,True):
+            data=manifest()
+            data['compatible'][0]['customer_patch_version']=revision
+            with self.assertRaises(ValueError):m.validate_manifest(data,data['tag'])
     def test_complete_coverage_compatibility_and_no_downgrade(self):
         with tempfile.TemporaryDirectory() as tmp:
             i=Path(tmp);data=manifest();r=data['compatible'][0];(i/'release.json').write_text(json.dumps(r))
