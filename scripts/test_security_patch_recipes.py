@@ -101,7 +101,8 @@ class Tests(unittest.TestCase):
         compose=(ROOT/'deploy/compose.yaml').read_text()
         recipe=(PATCHES/'Dockerfile.alpine').read_text()
         self.assertIn('HEALTHCHECK --interval=',recipe)
-        self.assertIn('valkey-cli -h 127.0.0.1 ping',recipe)
+        init=(PATCHES/'Dockerfile.alpine-init').read_text()
+        self.assertIn('valkey-cli -h 127.0.0.1 ping',init)
         for name,mode in (('navidrome','navidrome'),('prowlarr','prowlarr'),('torrserver','torrserver'),('immich-redis','valkey'),('pihole','pihole')):
             block=re.search(r'^  '+name+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
             self.assertIn("HEALTH_MODE: '"+mode+"'",block)
@@ -111,6 +112,20 @@ class Tests(unittest.TestCase):
         postgres=(PATCHES/'Dockerfile.postgres').read_text()
         self.assertEqual(postgres.count('\nUSER postgres\n'),2)
         self.assertTrue(postgres.endswith('USER postgres\n'))
+    def test_vendor_runtime_privilege_contract(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        self.assertTrue((PATCHES/'Dockerfile.alpine').read_text().endswith('USER 1000:1000\n'))
+        self.assertIn('USER root', (PATCHES/'Dockerfile.alpine-init').read_text())
+        for service in ('navidrome','prowlarr','immich-server','uptime-kuma'):
+            block=re.search(r'^  '+service+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            self.assertIn('user: "'+chr(36)+'{OWNER_UID}:'+chr(36)+'{OWNER_GID}"',block)
+        for service in ('torrserver','immich-redis','pihole'):
+            block=re.search(r'^  '+service+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            self.assertIn('dockerfile: Dockerfile.alpine-init',block)
+        deb=(PATCHES/'Dockerfile.debian').read_text()
+        self.assertEqual(deb.count('\nUSER 1000:1000\n'),2)
+        self.assertIn('\nUSER www-data\n',deb)
+        self.assertTrue((ROOT/'deploy/uptime-kuma/Dockerfile').read_text().endswith('USER node\n'))
     def test_storage_agent_nonroot_and_exact_cache_initializer(self):
         recipe=(ROOT/'deploy/storage-agent/Dockerfile').read_text()
         self.assertTrue(recipe.endswith('USER 1000:1000\n'))

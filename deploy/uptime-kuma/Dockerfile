@@ -77,3 +77,7 @@ RUN --network=none --mount=type=bind,from=npm_archives,source=/archives,target=/
     node /tmp/jobbi-patch-npm.cjs /tmp/jobbi-npm-plan.json
 
 HEALTHCHECK --interval=60s --timeout=30s --start-period=180s --retries=5 CMD ["/app/extra/healthcheck"]
+
+# Same final user as the upstream 2.5.12 rootless stage. The application,
+# SQLite support and Chromium packages remain intact.
+USER node

@@ -13,6 +13,7 @@ ADD --checksum=sha256:4f5a67f7b61110aae7b3ad38e806627f5712f4c150bd38eb804a562e69
 
 FROM golang:1.27.3-alpine@sha256:fa3d596898d9f126af7c01d14ee7597bab3f39cccf392ef36b69fe77cd681f18 AS build_trust
 FROM ${BASE_IMAGE} AS patched
+USER root
 ARG DEBIAN_CODENAME
 ARG PACKAGE_FLOORS
 RUN --mount=type=bind,from=build_trust,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/jobbi-build-ca.pem,ro \
@@ -39,6 +40,10 @@ RUN --network=none --mount=type=bind,source=check-ml.py,target=/tmp/check-ml.py,
 
 # Check the model API rather than merely whether its Python process exists.
 HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["/opt/venv/bin/python","-c","import urllib.request; r=urllib.request.urlopen('http://127.0.0.1:3003/ping',timeout=5); assert r.status==200"]
+
+# The upstream rootless Compose variant runs inference as UID/GID 1000.
+RUN install -d -m 0755 -o 1000 -g 1000 /cache
+USER 1000:1000
 
 # Keep Immich on the same PostgreSQL package vendor and major version.
 FROM patched AS immich_server
@@ -71,6 +76,13 @@ RUN --network=none --mount=type=bind,from=npm_archives,source=/archives,target=/
 
 HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["node","-e","fetch('http://127.0.0.1:2283/api/server/ping',{signal:AbortSignal.timeout(5000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
 
+USER 1000:1000
+
 FROM patched AS application
+# Apache and Nextcloud use the upstream application account directly. Keep the
+# port and entrypoint unchanged; Docker's unprivileged-port setting handles 80.
+RUN install -d -m 0755 -o www-data -g www-data /var/run/apache2 /var/lock/apache2 /var/www/html && \
+    chown www-data:www-data /var/run/apache2 /var/lock/apache2 /var/www/html
+USER www-data
 # Nextcloud's public status endpoint does not require customer credentials.
 HEALTHCHECK --interval=30s --timeout=8s --start-period=180s --retries=6 CMD ["php","-r","$context=stream_context_create(['http'=>['timeout'=>5]]); $body=@file_get_contents('http://127.0.0.1/status.php',false,$context); $status=json_decode($body?:'',true); exit(is_array($status)&&($status['installed']??false)&&!($status['maintenance']??true)?0:1);"]
