@@ -56,3 +56,9 @@ The foreground CPU policy is opt-in and changes only the two background workers'
 
 ## Phases 11–20 development gates
 Offline app provisioning and recovery (OFFLINE-INSTALL.md, OFFLINE-RECOVERY.md), private fleet and customer management (MANAGEMENT.md), mobile branding (MOBILE-MANAGEMENT.md), verified file staging (MIGRATION.md), detailed backup catalog, and delivery packs (DELIVERY.md) are development features. The complete unit regression workflow runs all test_*.py modules rather than only selected files. Actual offline installation, app-specific migration, mobile device acceptance and broader application lifecycle operations still require integration work and qualification. Do not treat missing or pending evidence as pass. Physical testing remains deferred by owner request; software security remediation and commercial review remain open.
+
+## December 1, 2026 owner-reported acceptance and testing integration
+
+The appliance owner confirmed that Soulseek works and the Jobbi Music English/Spanish language toggle works on the previously tested appliance. Mark both as owner-verified for that installation; the integrated revision and newly built ISO still require regression checks. The confirmation is not independent automated test evidence.
+
+PR #15 (customer-specific NoCloud service selection) and PR #17 (consolidated security changes) are merged into the testing release candidate at `380fc12cb6c86dea2340316c2409cadf246a67e0`. The security branch passed all ten customer pilot jobs before integration, including authenticated Nextcloud 32-to-33 migration using vendor initialization. The non-root Nextcloud migration remains an open infrastructure finding. Require fresh exact-revision pilots, security scans and installer validation before promotion; this integration is not a commercial release or a production deployment.
