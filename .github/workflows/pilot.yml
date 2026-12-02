@@ -93,7 +93,7 @@ jobs:
       - uses: actions/checkout@v4
       - run: python3 scripts/test-production-cutover-pilot.py
   full-stack:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     env:
@@ -124,7 +124,7 @@ jobs:
           fi
 
   media-recovery:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -184,7 +184,7 @@ jobs:
           rm -f /tmp/jobbi-media-fixture.json
 
   library-recovery:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -218,7 +218,7 @@ jobs:
           rm -f /tmp/jobbi-library-fixture.json
 
   office-recovery:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -252,6 +252,8 @@ jobs:
             if test -f "/tmp/jobbi-office/$n/.env"; then
               bash scripts/ctl.sh "/tmp/jobbi-office/$n" ps -a
               bash scripts/ctl.sh "/tmp/jobbi-office/$n" logs --tail=60 vikunja vikunja-db
+              # Use only a public readiness endpoint and file ownership metadata; never dump config or credentials.
+              bash scripts/ctl.sh "/tmp/jobbi-office/$n" exec -T -u www-data nextcloud sh -c 'id; stat -c "%u:%g %a %n" /var/www/html /var/www/html/config /var/www/html/data /var/www/html/version.php; php occ status --output=json' || true
             fi
           done
       - if: always()
@@ -264,7 +266,7 @@ jobs:
           if mountpoint -q /tmp/jobbi-nextcloud-upgrade; then sudo umount /tmp/jobbi-nextcloud-upgrade; fi
 
   infrastructure-recovery:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -296,7 +298,7 @@ jobs:
           done
 
   staged-upgrade:
-    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]')))
+    if: (github.event_name == 'workflow_dispatch' && inputs.full_stack) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
