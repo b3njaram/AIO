@@ -95,6 +95,7 @@ def monitor(instance,env,fixture,recover):
     # Validate the installed package versions and retained embedded browser on
     # both source and exact-image recovery, not merely a rebuilt test image.
     ctl=['bash',str(Path(__file__).with_name('ctl.sh')),str(instance),'exec','-T','uptime-kuma']
+    assert int(subprocess.check_output([*ctl,'id','-u'],text=True).strip())>0, 'Uptime Kuma must run as a non-root user'
     versions=[]
     for pkg in ('chromium','chromium-common'):
         version=subprocess.check_output([*ctl,'dpkg-query','-W','-f=${Version}',pkg],text=True).strip()

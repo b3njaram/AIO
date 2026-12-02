@@ -4,6 +4,7 @@ import backup_drive_client as drives
 from pathlib import Path
 from backup_mount import mount_identity
 from private_origins import atomic_write
+from recovery_fs import lock_record
 from restore import verified_archives,metadata
 ROOT=Path(__file__).resolve().parents[1]
 def mounts(i):
@@ -91,7 +92,7 @@ def request(anchor,data):
             expected={'operation','id','consent'} if op=='approve-drive' else {'operation','consent'}
             if set(data)!=expected or data['consent'] is not True:raise ValueError('Explicit drive approval required')
             # Share the lock used by direct/scheduled backups and cutover.
-            with (i/'.backup.lock').open('a') as lock:
+            with lock_record(i/'.backup.lock') as lock:
                 fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
                 if any((i/n).exists() for n in ('.backup-running-services','.upgrade-hold.json','.production-hold.json')):raise ValueError('Maintenance in progress')
                 if op=='approve-drive':
@@ -128,7 +129,7 @@ def request(anchor,data):
         if b is None:raise ValueError('Select the same mounted backup disk')
         if op=='backup' and set(data)=={'operation','consent'} and data['consent'] is True:
             if shutil.disk_usage(b).free<10*1024**3:raise ValueError('Insufficient backup space')
-            cmd=['bash',str(ROOT/'scripts/backup.sh'),str(i),str(b),'--all-images']
+            if not i.is_absolute() or i.resolve()!=i or not b.is_absolute() or b.resolve()!=b:raise ValueError('Invalid backup path')
         elif op in ('verify','restore') and set(data)==({'operation','backup'} if op=='verify' else {'operation','backup','consent'}) and (op=='verify' or data['consent'] is True):
             name=data['backup']
             if name not in {x['name'] for x in catalog(i,b)}:raise ValueError('Select an exact completed backup')
@@ -141,13 +142,16 @@ def request(anchor,data):
                 return {'verified':True,'name':name}
             # Fresh name, fixed loopback range. Never restore over a running instance.
             candidate='recovered-'+name.rsplit('-',1)[-1].lower()
-            cmd=[sys.executable,str(ROOT/'scripts/restore.py'),str(path),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080']
+            if not re.fullmatch(r'recovered-\d{8}t\d{6}z',candidate) or path.resolve()!=path:raise ValueError('Invalid restore path')
         else:raise ValueError('Invalid recovery operation')
         # Retain previous completed backup state and detect a disappeared mount.
         before={x['name'] for x in catalog(i,b)}
         write_job(i,op,'running')
         try:
-            subprocess.run(cmd,check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if op=='backup':
+                subprocess.run(['bash',str(ROOT/'scripts/backup.sh'),str(i),str(b),'--all-images'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            else:
+                subprocess.run([sys.executable,str(ROOT/'scripts/restore.py'),str(path),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             if destination(i)!=b:raise ValueError('Backup mount changed during operation')
             if op=='backup':
                 new={x['name'] for x in catalog(i,b)}-before

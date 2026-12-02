@@ -4,6 +4,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 from active_instance import env,sibling,read,save,resolve
 from private_origins import atomic_write
+from recovery_fs import read_record, directory, lock_record, directory_info, optional_record, owned_child, member_exists, write_cutover_history
 from restore import verified_archives,metadata
 from optional_recovery import validate
 ROOT=Path(__file__).resolve().parents[1]
@@ -12,14 +13,73 @@ HOLD='.production-hold.json'
 PORT_KEYS=('DASH_PORT','MUSIC_PORT','NAV_PORT','MOVIE_PORT','PROWLARR_PORT','PHOTO_PORT','CLOUD_PORT','VAULT_PORT','TASK_PORT','DNS_WEB_PORT','MONITOR_PORT','DNS_LISTEN_PORT')
 ORIGINS=('MUSIC_HTTPS','MOVIE_HTTPS','VAULT_DOMAIN','TASK_URL')
 def private_json(p):
-    if p.is_symlink() or not p.is_file() or p.stat().st_mode&0o077 or p.stat().st_size>131072:raise ValueError('Invalid recovery record')
-    return json.loads(p.read_text())
+    return json.loads(read_record(p,private=True))
 def write(p,value):
     atomic_write(p,json.dumps(value,indent=2).encode(),0o600)
 def ctl(i,*args):return ['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args]
-def run(cmd,timeout=600):
-    subprocess.run(cmd,check=True,timeout=timeout,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-def out(cmd):return subprocess.check_output(cmd,text=True,timeout=60,stderr=subprocess.DEVNULL).strip()
+def checked_command(cmd):
+    # Reconstruct commands from fixed executables and approved argument shapes.
+    # No user-controlled executable, shell string, option, or mutable image tag.
+    if not isinstance(cmd,list) or not all(isinstance(x,str) and '\0' not in x for x in cmd):
+        raise ValueError('Invalid recovery command')
+    if cmd[:4]==['docker','ps','-aq','--filter'] and len(cmd)==5 and re.fullmatch(r'label=com\.docker\.compose\.project=jobbi-[a-z0-9-]+',cmd[4]):
+        return ['docker','ps','-aq','--filter',cmd[4]]
+    fmt='{{.Id}}|{{index .Config.Labels "com.docker.compose.service"}}|{{.State.Running}}|{{.HostConfig.RestartPolicy.Name}}|{{.HostConfig.RestartPolicy.MaximumRetryCount}}|{{json .State}}'
+    if cmd[:4]==['docker','inspect','--format',fmt] and len(cmd)==5 and re.fullmatch('[a-f0-9]{12,64}',cmd[4]):
+        return ['docker','inspect','--format',fmt,cmd[4]]
+    if cmd[:3]==['docker','update','--restart'] and len(cmd)==5 and re.fullmatch(r'(?:no|always|unless-stopped|on-failure(?::[1-9][0-9]*)?)',cmd[3]) and re.fullmatch('[a-f0-9]{64}',cmd[4]):
+        return ['docker','update','--restart',cmd[3],cmd[4]]
+    if cmd==['docker','info','--format','{{.DockerRootDir}}']:
+        return ['docker','info','--format','{{.DockerRootDir}}']
+    if cmd[:5]==['docker','image','inspect','--format','{{.Id}}'] and len(cmd)==6:
+        # Inspection only; release_updates separately authenticates the approved
+        # registry before any pull. The local registry is the disposable CI fixture.
+        if re.fullmatch(r'(?:ghcr\.io|docker\.io|quay\.io|127\.0\.0\.1:15000)/[a-z0-9][a-z0-9._/-]{1,200}@sha256:[a-f0-9]{64}',cmd[5]):
+            return ['docker','image','inspect','--format','{{.Id}}',cmd[5]]
+    if len(cmd)>=4 and cmd[:2]==['bash',str(ROOT/'scripts/ctl.sh')]:
+        instance=Path(cmd[2])
+        directory_info(instance)
+        env(instance)
+        args=cmd[3:]
+        fixed=(('stop',),('--cutover-start',),('start',),('config','--format','json'),('config','--quiet'),('create','--no-build','--pull','never','--force-recreate'),('create','--force-recreate','--no-build','--pull','never'))
+        for allowed in fixed:
+            if args==list(allowed):return ['bash',str(ROOT/'scripts/ctl.sh'),str(instance),*allowed]
+        for prefix in (('start',),('--resume-held','start')):
+            names=args[len(prefix):]
+            if args[:len(prefix)]==list(prefix) and names and all(re.fullmatch('[a-z0-9][a-z0-9_-]*',x) for x in names):
+                return ['bash',str(ROOT/'scripts/ctl.sh'),str(instance),*prefix,*names]
+    if len(cmd) in (4,5) and cmd[:2]==[sys.executable,str(ROOT/'scripts/release-inventory.py')]:
+        instance=Path(cmd[2])
+        directory_info(instance)
+        env(instance)
+        if cmd[3:]==['--record']:return [sys.executable,str(ROOT/'scripts/release-inventory.py'),str(instance),'--record']
+        if cmd[3:]==['--compare',str(instance/'image-inventory.json')]:return [sys.executable,str(ROOT/'scripts/release-inventory.py'),str(instance),'--compare',str(instance/'image-inventory.json')]
+    if len(cmd)==10 and cmd[:2]==[sys.executable,str(ROOT/'scripts/restore.py')] and cmd[3:5]==['--require-exact-images','--data-root'] and cmd[6]=='--name' and cmd[8:]==['--base-port','19080']:
+        archive=Path(cmd[2]);parent=Path(cmd[5]);name=cmd[7]
+        directory_info(archive)
+        if re.fullmatch(r'jobbi-[a-z0-9-]+-\d{8}T\d{6}Z',archive.name) and re.fullmatch(r'recovered-update-[0-9]{16}',name):
+            with directory(parent) as fd:
+                if name not in os.listdir(fd):
+                    return [sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(parent),'--name',name,'--base-port','19080']
+    raise ValueError('Unsupported recovery command')
+def execute(cmd,timeout,capture):
+    """Fixed host executables; no shell string or caller-controlled program."""
+    args=checked_command(cmd)
+    options={'check':True,'timeout':timeout,'stderr':subprocess.DEVNULL,
+             'stdout':subprocess.PIPE if capture else subprocess.DEVNULL,'text':capture}
+    if args[0]=='docker':
+        result=subprocess.run(['/usr/bin/docker',*args[1:]],**options)
+    elif args[0]=='bash':
+        result=subprocess.run(['/usr/bin/bash',str(ROOT/'scripts/ctl.sh'),*args[2:]],**options)
+    elif args[0]==sys.executable and args[1]==str(ROOT/'scripts/release-inventory.py'):
+        result=subprocess.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),*args[2:]],**options)
+    elif args[0]==sys.executable and args[1]==str(ROOT/'scripts/restore.py'):
+        result=subprocess.run([sys.executable,str(ROOT/'scripts/restore.py'),*args[2:]],**options)
+    else:
+        raise ValueError('Unsupported recovery executable')
+    return result.stdout.strip() if capture else None
+def run(cmd,timeout=600):execute(cmd,timeout,False)
+def out(cmd):return execute(cmd,60,True)
 def snapshot(i):
     ids=out(['docker','ps','-aq','--filter','label=com.docker.compose.project=jobbi-'+i.name]).split()
     rows=[]
@@ -64,9 +124,10 @@ def rebind(source,target,archived_env,archived_cfg):
     restored['TASK_REGISTRATION']='false'
     media=validate(source)
     target_media=target/'deployment/pilot-media.json'
-    if bool(media)!=target_media.is_file():raise ValueError('Provider selections differ')
+    recovered_media=optional_record(target_media,private=True)
+    if bool(media)!=(recovered_media is not None):raise ValueError('Provider selections differ')
     if media:
-        recovered=private_json(target_media);old=media['services'];new=recovered['services']
+        recovered=json.loads(recovered_media);old=media['services'];new=recovered['services']
         if set(old)!=set(new):raise ValueError('Provider selections differ')
         for service in ('slskd','invidious'):
             if service in new:new[service]['ports']=old[service]['ports']
@@ -87,13 +148,14 @@ def rebind(source,target,archived_env,archived_cfg):
     # owner access and selected backup destination. Fleet is intentionally not copied.
     for name in ('.owner-console.json','.owner-backup.json'):
         p=source/name
-        if p.is_file() and not p.is_symlink():atomic_write(target/name,p.read_bytes(),0o600)
+        content=optional_record(p,private=True)
+        if content is not None:atomic_write(target/name,content,0o600)
 def record_candidate(source,target,archive):
-    if target.parent!=source.parent or target.is_symlink() or not target.is_dir():raise ValueError('Invalid restored candidate')
-    if not (target/'deployment/recovery-images.json').is_file():raise ValueError('Exact recovery required')
+    if target.parent!=source.parent or owned_child(source.parent,target.name,directory_info(source))!=target:raise ValueError('Invalid restored candidate')
+    if optional_record(target/'deployment/recovery-images.json',limit=1048576) is None:raise ValueError('Exact recovery required')
     compare(target)
     if any(x['running'] for x in snapshot(target)):raise ValueError('Candidate already running')
-    write(target/MARK,{'source':source.name,'archive':archive.name,'manifest':hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest(),'state':'ready'})
+    write(target/MARK,{'source':source.name,'archive':archive.name,'manifest':hashlib.sha256(read_record(archive/'SHA256SUMS',limit=1048576)).hexdigest(),'state':'ready'})
 def candidates(anchor,source):
     rows=[]
     for p in source.parent.glob('recovered-*'):
@@ -136,7 +198,7 @@ def restore_source(anchor,j,s,t):
         write(s/HOLD,{'anchor':anchor.name,'target':t.name})
         state(anchor,j,'review');raise
 def lock(i,stack):
-    f=stack.enter_context((i/'.backup.lock').open('a'))
+    f=stack.enter_context(lock_record(i/'.backup.lock'))
     fcntl.flock(f,fcntl.LOCK_EX|fcntl.LOCK_NB)
 def promote(anchor,source,name,b,confirmed,update_rows=None):
     if confirmed is not True:raise ValueError('Explicit restore-point and downtime approval required')
@@ -148,7 +210,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         lock(source,stack);lock(target,stack)
         mark=private_json(target/MARK)
         if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
-        if any((x/n).exists() for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')) or (target/'.upgrade-hold.json').exists():raise ValueError('Resolve existing maintenance')
+        if any(member_exists(x/n) for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending')) or member_exists(target/'.upgrade-hold.json'):raise ValueError('Resolve existing maintenance')
         update=update_rows is not None
         hold=source/'.upgrade-hold.json'
         if update:
@@ -156,14 +218,14 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
             if h.get('update') is not True or h.get('state')!='held' or sorted(h['services'])!=sorted(x['service'] for x in update_rows if x['running']):raise ValueError('Fresh update hold required')
         elif hold.exists() or (source/'.app-update-intent.json').exists() or 'update_tag' in mark:raise ValueError('Resolve existing update')
         archive=b/mark['archive']
-        if archive.parent!=b or archive.is_symlink() or not re.fullmatch(re.escape('jobbi-'+source.name)+r'-\d{8}T\d{6}Z',archive.name) or hashlib.sha256((archive/'SHA256SUMS').read_bytes()).hexdigest()!=mark['manifest']:raise ValueError('Recovery archive changed')
+        if archive.parent!=b or archive.is_symlink() or not re.fullmatch(re.escape('jobbi-'+source.name)+r'-\d{8}T\d{6}Z',archive.name) or hashlib.sha256(read_record(archive/'SHA256SUMS',limit=1048576)).hexdigest()!=mark['manifest']:raise ValueError('Recovery archive changed')
         files=verified_archives(archive)
         if 'all-images.tar.gz' not in files:raise ValueError('Production recovery requires an all-images backup')
         ae,ac,ar=metadata(files['instance.tar.gz'])
-        target_release=json.loads((target/'release.json').read_text())
+        target_release=json.loads(read_record(target/'release.json'))
         if update:
             from release_updates import contract
-            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads((target/'image-inventory.json').read_text())['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
+            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
         elif ar!=target_release:raise ValueError('Recovery archive release mismatch')
         if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name:raise ValueError('Recovery archive identity mismatch')
         compare(target)
@@ -187,8 +249,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         if bindings(source)&bindings(target):raise ValueError('Trial shares a production port')
         prior=read(anchor)
         if prior:
-            history=anchor/('.cutover-history-'+str(time.time_ns())+'.json')
-            write(history,prior)
+            write_cutover_history(anchor,json.dumps(prior,indent=2).encode())
         j={'schema':1,'anchor':anchor.name,'source':source.name,'target':target.name,'archive':archive.name,'source_rows':sr,'target_rows':tr,'state':'prepared','update':update}
         save(anchor,j)
         try:
@@ -210,8 +271,9 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
             start_candidate(target);ready(target);compare(target)
             set_candidate(target,'active')
             optional=target/'.optional-recovery.json'
-            if optional.is_file():
-                m=private_json(optional);m['state']='production-active';write(optional,m)
+            content=optional_record(optional,private=True)
+            if content is not None:
+                m=json.loads(content);m['state']='production-active';write(optional,m)
             state(anchor,j,'active')
             policies(target,tr)
             j['restart_restored']=True;save(anchor,j)
