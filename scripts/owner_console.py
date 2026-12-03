@@ -114,6 +114,9 @@ def operate(i,data):
     if action=='host_update_status' and set(data)=={'action'}:
         from host_update_status import status
         return status()
+    if action=='fleet_maintenance' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        from fleet_maintenance import handle
+        return handle(i,data['request'],operate)
     if action=='ssh_support' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         import ssh_support
         return ssh_support.operate(i,data['request'])
