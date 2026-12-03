@@ -7,7 +7,7 @@ from task_storage import initialize as initialize_task_storage
 from music_stats_storage import initialize as initialize_music_stats
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
-PINS={'navidrome':'61677090eda2ac608928cce254152b408e695369','movies':'d80c1eb6a255a3a6e1f0912a7777bd1461c5a49f'}
+PINS={'navidrome':'61677090eda2ac608928cce254152b408e695369','movies':'13d6790c7aedac82930e1f09d372a4c72d84c6e0'}
 DEFAULT='music,movies,photos,files,passwords,tasks,monitor,remote'
 PORTS={'DASH_PORT':0,'MUSIC_PORT':1,'NAV_PORT':2,'MOVIE_PORT':3,'PROWLARR_PORT':4,'PHOTO_PORT':5,'CLOUD_PORT':6,'VAULT_PORT':7,'TASK_PORT':8,'DNS_WEB_PORT':9,'MONITOR_PORT':10}
 APPS={
