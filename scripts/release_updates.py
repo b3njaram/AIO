@@ -1,8 +1,8 @@
 """Approved app-image releases, independent of root-owned host software updates.
 
-A published release is a deliberate distribution decision, not an upstream
-mutable latest tag. No code, command, filesystem path or URL is accepted from
-the browser. The same frozen deployment contract and source pins are required.
+Supports both published appliance bundles and explicitly chosen upstream vendor
+images. The browser supplies only a fixed application ID, never a registry,
+command or URL. Vendor tags are resolved to immutable digests before staging.
 """
 import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
@@ -82,6 +82,7 @@ def selected_services(names,group):
     if not selected:raise ValueError('Application is not installed')
     return selected
 def installed_tag(release,name):
+    if name in release.get('upstream_image_refs',{}):return None
     return release.get('app_image_releases',{}).get(name,release.get('image_release'))
 def release_after(release,all_names,selected,tag):
     updated={**release}
@@ -90,10 +91,11 @@ def release_after(release,all_names,selected,tag):
     if set(versions)==set(all_names) and all(version(v)>=version(tag) for v in versions.values()):
         updated['image_release']=min(versions.values(),key=version)
     updated['app_image_releases']=versions
+    upstream={k:v for k,v in release.get('upstream_image_refs',{}).items() if k not in selected}
+    if upstream:updated['upstream_image_refs']=upstream;updated.pop('image_release',None)
+    else:updated.pop('upstream_image_refs',None)
     return updated
-# Read-only upstream release discovery. No user-supplied repository, URL or tag.
-# Appliance images can carry patches and dependent database services, so an
-# upstream version is information, not a substitute for an installable image.
+# Read-only upstream release discovery, independent of installation.
 UPSTREAM={
     'photos':('immich-app/immich','immich-server'),
     'files':('nextcloud/server','nextcloud'),
@@ -103,6 +105,54 @@ UPSTREAM={
     'dns':('pi-hole/pi-hole','pihole'),
     'tasks':('vikunja/vikunja','vikunja'),
 }
+# Fixed vendor repositories and stable channels; intentionally exclude databases,
+# custom JobbiSoft source builds, and infrastructure requiring schema migration.
+# Update Immich server and ML together on the same stable channel.
+VENDOR_IMAGES={
+    'music':{'navidrome':'docker.io/navidrome/navidrome:latest','slskd':'ghcr.io/slskd/slskd:latest'},
+    'movies':{'prowlarr':'docker.io/linuxserver/prowlarr:latest','torrserver':'docker.io/yourok/torrserver:latest'},
+    'photos':{'immich-server':'ghcr.io/immich-app/immich-server:release','immich-machine-learning':'ghcr.io/immich-app/immich-machine-learning:release'},
+    'files':{'nextcloud':'docker.io/library/nextcloud:apache'},
+    'passwords':{'vaultwarden':'docker.io/vaultwarden/server:alpine'},
+    'tasks':{'vikunja':'docker.io/vikunja/vikunja:latest'},
+    'dns':{'pihole':'docker.io/pihole/pihole:latest'},
+    'monitor':{'uptime-kuma':'docker.io/louislam/uptime-kuma:2'},
+}
+def vendor_selection(names,group):
+    if group is not None and group not in VENDOR_IMAGES:raise ValueError('No direct vendor channel for this application')
+    mapping={k:v for key,images in VENDOR_IMAGES.items() if group is None or key==group for k,v in images.items() if k in names}
+    if not mapping:raise ValueError('No installed vendor applications selected')
+    if ('immich-server' in mapping)!=('immich-machine-learning' in mapping):raise ValueError('Immich requires both application images')
+    return mapping
+def canonical_repo(repo):
+    if repo.startswith('docker.io/'):return repo
+    if repo.startswith(('ghcr.io/','quay.io/')):return repo
+    if '/' not in repo:return 'docker.io/library/'+repo
+    return 'docker.io/'+repo
+def vendor_digest(tag,repo_digests):
+    repo=tag.rsplit(':',1)[0]
+    matches=set()
+    for value in repo_digests:
+        if not isinstance(value,str) or '@' not in value:continue
+        name,digest=value.rsplit('@',1)
+        if canonical_repo(name)==repo and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(repo+'@'+digest)
+    if len(matches)!=1:raise ValueError('Vendor image digest could not be uniquely resolved')
+    return matches.pop()
+def pull_vendor(tag):
+    if tag not in {v for mapping in VENDOR_IMAGES.values() for v in mapping.values()}:raise ValueError('Unknown vendor image')
+    run_network(['docker','pull',tag],phase='Downloading upstream vendor image')
+    raw=subprocess.check_output(['docker','image','inspect','--format','{{json .RepoDigests}}',tag],text=True,timeout=30)
+    ref=vendor_digest(tag,json.loads(raw) or [])
+    return ref,cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])
+def upstream_after(release,all_names,images):
+    if not images or not set(images)<=set(all_names):raise ValueError('Invalid upstream selection')
+    allowed={k:v.rsplit(':',1)[0] for group in VENDOR_IMAGES.values() for k,v in group.items()}
+    if any(k not in allowed or not DIGEST.fullmatch(v) or v.split('@')[0]!=allowed[k] for k,v in images.items()):raise ValueError('Invalid upstream digest map')
+    updated={**release}
+    updated['app_image_releases']={k:installed_tag(release,k) for k in all_names if k not in images and installed_tag(release,k)}
+    updated.pop('image_release',None)
+    updated['upstream_image_refs']={**release.get('upstream_image_refs',{}),**images}
+    return updated
 VERSION_TEXT=re.compile(r'v?[0-9]+\.[0-9]+\.[0-9]+')
 def numeric_version(value):
     if isinstance(value,str) and VERSION_TEXT.fullmatch(value):
@@ -143,12 +193,12 @@ def groups(i,manifest=None):
         if not chosen:continue
         versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
         p=plan(i,manifest,key,rows=rows) if manifest else {'state':'no_release'}
-        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),**upstream.get(key,{})})
+        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),'vendor_services':sorted(chosen&set(VENDOR_IMAGES.get(key,{}))),'vendor_images':{k:v for k,v in r.get('upstream_image_refs',{}).items() if k in chosen},**upstream.get(key,{})})
     return result
 def plan(i,m,group=None,rows=None):
     r=json.loads((i/'release.json').read_text())
     installed=r.get('image_release')
-    if installed and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
+    if installed and not r.get('upstream_image_refs') and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows};selected=selected_services(names,group)
     tags=[installed_tag(r,n) for n in selected]
@@ -175,7 +225,7 @@ def pull_image(reference):
     ident=cutover.out(['docker','image','inspect','--format','{{.Id}}',reference])
     if not re.fullmatch(r'sha256:[a-f0-9]{64}',ident):raise ValueError('Invalid downloaded image identity')
     return ident
-def apply_images(target,images,identities,tag):
+def apply_images(target,images,identities,tag,upstream=False):
     # All original bind mounts, environment, credentials, named volumes and
     # service definitions remain untouched. Only the exact image overlay changes.
     previous=json.loads((target/'image-inventory.json').read_text())
@@ -193,10 +243,11 @@ def apply_images(target,images,identities,tag):
     cutover.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(target),'--record'],120)
     current=json.loads((target/'image-inventory.json').read_text())
     if {k:v['id'] for k,v in current['services'].items()}!=expected:raise ValueError('Candidate image set differs from selected update and retained images')
-    release=release_after(json.loads((target/'release.json').read_text()),set(expected),set(images),tag)
+    before=json.loads((target/'release.json').read_text())
+    release=upstream_after(before,set(expected),images) if upstream else release_after(before,set(expected),set(images),tag)
     cutover.write(target/'release.json',release)
     mark=cutover.private_json(target/cutover.MARK)
-    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':expected,'update_services':sorted(images),'release_state':release})
+    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':expected,'update_services':sorted(images),'release_state':release,**({'upstream_images':images} if upstream else {})})
 def preflight(i,b):
     backup_drive_client.check(b)
     root=Path(cutover.out(['docker','info','--format','{{.DockerRootDir}}']))
@@ -239,13 +290,23 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None,group=None):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
-    i=resolve(anchor);m=manifest if manifest is not None else fetch_manifest()
-    if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
-    validate_manifest(m,tag);p=plan(i,m,group)
-    if p['state']!='available':raise ValueError('No compatible newer release')
+    i=resolve(anchor)
+    if upstream:
+        if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
+        current=cutover.snapshot(i);names={x['service'] for x in current}
+        if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in current):raise ValueError('Restore service health first')
+        vendor=vendor_selection(names,group)
+        p={'services':sorted(vendor),'all_services':sorted(names)}
+        images={}
+    else:
+        m=manifest if manifest is not None else fetch_manifest()
+        if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
+        validate_manifest(m,tag);p=plan(i,m,group)
+        if p['state']!='available':raise ValueError('No compatible newer release')
+        images={k:m['images'][k] for k in p['services']}
     preflight(i,b)
     from backup_mount import mount_identity
     backup_identity=mount_identity(b)
@@ -253,12 +314,23 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None):
         if mount_identity(b)!=backup_identity:raise ValueError('Backup disk changed or disconnected')
         backup_drive_client.check(b,backup_identity)
     write_job(anchor,'downloading',tag)
-    images={k:m['images'][k] for k in p['services']}
     identities={}
     try:
-        for name,ref in images.items():
-            write_job(anchor,'downloading',tag,name)
-            identities[name]=pull_image(ref)
+        if upstream:
+            for name,vendor_tag in vendor.items():
+                write_job(anchor,'downloading',tag,name)
+                ref,identity=pull_vendor(vendor_tag)
+                if not re.fullmatch('sha256:[a-f0-9]{64}',identity):raise ValueError('Invalid vendor image identity')
+                cid=next(x['id'] for x in current if x['service']==name)
+                if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container ID')
+                old=subprocess.check_output(['docker','inspect','--format','{{.Image}}',cid],text=True,timeout=15).strip()
+                if old!=identity:images[name]=ref;identities[name]=identity
+            if not images:
+                write_job(anchor,'current',tag);return job(anchor)
+        else:
+            for name,ref in images.items():
+                write_job(anchor,'downloading',tag,name)
+                identities[name]=pull_image(ref)
         preflight(i,b);check_disk()
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.
@@ -284,7 +356,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None):
         cutover.run([sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080'],3600)
         cutover.record_candidate(i,target,archive)
         write_job(anchor,'installing',tag)
-        apply_images(target,images,identities,tag)
+        apply_images(target,images,identities,tag,upstream=upstream)
         check_disk();backup_drive_client.check(archive,backup_identity)
         write_job(anchor,'activating',tag)
         cutover.promote(anchor,i,candidate,b,True,update_rows=sr)

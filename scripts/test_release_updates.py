@@ -53,6 +53,25 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(m.plan(i,data,'monitor')['state'],'current')
                 self.assertEqual(m.plan(i,data,'home')['services'],['dashboard'])
                 self.assertEqual(m.plan(i,data)['state'],'available')
+    def test_vendor_selection_and_digest(self):
+        self.assertEqual(m.vendor_selection({'immich-server','immich-machine-learning','immich-db'},'photos'),m.VENDOR_IMAGES['photos'])
+        with self.assertRaises(ValueError):m.vendor_selection({'immich-server'},'photos')
+        with self.assertRaises(ValueError):m.vendor_selection({'dashboard'},'home')
+        digest='sha256:'+'f'*64
+        self.assertEqual(m.vendor_digest('docker.io/library/nextcloud:apache',['nextcloud@'+digest]),'docker.io/library/nextcloud@'+digest)
+        with self.assertRaises(ValueError):m.vendor_digest('docker.io/library/nextcloud:apache',['evil/nextcloud@'+digest])
+    def test_vendor_tracking_never_claims_qualified_release(self):
+        r={'aio_commit':'a'*40,'customer_patch_version':7,'source_pins':{},'image_release':'jobbi-home-v1.2.3'}
+        refs={'nextcloud':'docker.io/library/nextcloud@sha256:'+'f'*64}
+        changed=m.upstream_after(r,{'nextcloud','dashboard'},refs)
+        self.assertNotIn('image_release',changed)
+        self.assertIsNone(m.installed_tag(changed,'nextcloud'))
+        self.assertEqual(m.installed_tag(changed,'dashboard'),r['image_release'])
+        self.assertEqual(changed['upstream_image_refs'],refs)
+        with self.assertRaises(ValueError):m.upstream_after(r,{'nextcloud'},{'nextcloud':'docker.io/evil/nextcloud@sha256:'+'f'*64})
+        restored=m.release_after(changed,{'dashboard','nextcloud'},{'nextcloud'},r['image_release'])
+        self.assertNotIn('upstream_image_refs',restored)
+        self.assertEqual(restored['image_release'],r['image_release'])
     def test_update_requires_consent(self):
         with patch.object(m,'fetch_manifest') as fetch:
             with self.assertRaises(ValueError):m.apply(Path('/unused'),Path('/unused'),'jobbi-home-v1.2.3',False)

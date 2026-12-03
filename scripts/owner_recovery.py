@@ -71,6 +71,10 @@ def request(anchor,data):
             q=data['request']
             if q=={'action':'check'}:return updates.check(anchor)
             if q=={'action':'groups'}:return {'groups':updates.groups(resolve(anchor),updates.fetch_manifest())}
+            if isinstance(q,dict) and set(q)=={'action','group','consent'} and q['action']=='upstream' and q['consent'] is True:
+                i=resolve(anchor);b=destination(i)
+                if b is None:raise ValueError('Select independent backup drive before updating')
+                return updates.apply(anchor,b,'upstream',True,group=q['group'],upstream=True)
             if q=={'action':'resume','consent':True}:updates.resume_original(anchor);return updates.job(anchor)
             if isinstance(q,dict) and set(q) in ({'action','tag','consent'},{'action','tag','consent','group'}) and q['action']=='apply' and q['consent'] is True:
                 i=resolve(anchor);b=destination(i)

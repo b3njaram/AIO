@@ -224,12 +224,15 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         ae,ac,ar=metadata(files['instance.tar.gz'])
         target_release=json.loads(read_record(target/'release.json'))
         if update:
-            from release_updates import contract,release_after
+            from release_updates import contract,release_after,upstream_after
             actual_images={k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}
             if 'update_services' in mark:
                 selected=set(mark['update_services'])
                 if not selected or not selected<=set(actual_images):raise ValueError('Invalid update selection')
-                expected=release_after(ar,set(actual_images),selected,mark['update_tag'])
+                if 'upstream_images' in mark:
+                    if mark['update_tag']!='upstream' or set(mark['upstream_images'])!=selected:raise ValueError('Invalid upstream update record')
+                    expected=upstream_after(ar,set(actual_images),mark['upstream_images'])
+                else:expected=release_after(ar,set(actual_images),selected,mark['update_tag'])
                 release_valid=target_release==expected==mark.get('release_state')
             else:release_valid=target_release.get('image_release')==mark.get('update_tag')
             if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or not release_valid or actual_images!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
