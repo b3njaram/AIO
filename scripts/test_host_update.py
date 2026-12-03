@@ -37,6 +37,29 @@ class Tests(unittest.TestCase):
             with patch.object(m,'ROOT',a),patch.object(m,'PIN',Path(tmp)/'pin'),patch.object(m,'slot',return_value=b),patch.object(m,'revision',side_effect=lambda p:(p/'revision').read_text()),patch.object(m,'state',side_effect=lambda:d.copy()),patch.object(m,'save',side_effect=lambda x:d.update(x)):
                 m.boot();self.assertEqual(d['phase'],'installed');self.assertEqual((a/'revision').read_text(),'b'*40)
                 m.rollback();m.boot();self.assertEqual(d['phase'],'rolled_back');self.assertEqual((a/'revision').read_text(),'a'*40);self.assertEqual(d['sequence'],1)
+    def test_signed_git_bundle_full_stage_and_rollback(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp);active=root/'active';active.mkdir();state=root/'state';state.mkdir();package=root/'package';package.mkdir()
+            def git(*args):return subprocess.check_output(['git','-C',str(active),*args],text=True,stderr=subprocess.DEVNULL).strip()
+            git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture')
+            scripts=active/'scripts';scripts.mkdir()
+            for name in ('owner_console.py','install-health-service.py','backup_drive_broker.py','ctl.sh'):(scripts/name).write_text('# original fixture\n')
+            git('add','.');git('commit','-m','initial');base=git('rev-parse','HEAD')
+            (scripts/'owner_console.py').write_text('# new fixture\n')
+            git('add','.');git('commit','-m','candidate');target=git('rev-parse','HEAD')
+            git('bundle','create',str(package/'host-update.bundle'),'HEAD');git('checkout','--detach',base)
+            key=root/'key';pub=root/'pub'
+            subprocess.run(['openssl','genpkey','-algorithm','RSA','-pkeyopt','rsa_keygen_bits:2048','-out',str(key)],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            subprocess.run(['openssl','pkey','-in',str(key),'-pubout','-out',str(pub)],check=True)
+            manifest=package/'host-update.json';manifest.write_text(json.dumps(dict(schema=1,sequence=1,base=base,target=target,bundle_sha256=hashlib.sha256((package/'host-update.bundle').read_bytes()).hexdigest())))
+            subprocess.run(['openssl','dgst','-sha256','-sign',str(key),'-out',str(package/'host-update.sig'),str(manifest)],check=True)
+            customer=root/'customer-data';customer.mkdir();(customer/'marker').write_text('preserve')
+            with patch.object(m,'ROOT',active),patch.object(m,'STATE',state),patch.object(m,'PUBLIC',pub),patch.object(m,'PIN',root/'pin'),patch.object(m,'secure',side_effect=lambda p,k:p):
+                m.stage(package);self.assertEqual(m.state()['phase'],'staged');self.assertEqual(git('rev-parse','HEAD'),base)
+                m.boot();self.assertEqual(git('rev-parse','HEAD'),target)
+                self.assertEqual((customer/'marker').read_text(),'preserve')
+                m.rollback();m.boot();self.assertEqual(git('rev-parse','HEAD'),base)
+                with self.assertRaises(ValueError):m.stage(package)
     def test_copy_rejects_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);(p/'actual').write_text('x');(p/'link').symlink_to(p/'actual')

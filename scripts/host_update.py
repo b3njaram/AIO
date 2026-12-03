@@ -91,11 +91,12 @@ def stage(package):
         work=Path(tmp)
         for name,limit in [('host-update.json',8192),('host-update.sig',16384),('host-update.bundle',MAX_BUNDLE)]:
             copy_input(package/name,work/name,limit)
-        m=verify(work)
+        m=verify(work,PUBLIC)
         if m['sequence']<=d['sequence'] or m['base']!=revision(ROOT):raise ValueError('Stale or incompatible host update')
         dest=slot(m['sequence'])
         if dest.exists() or dest.is_symlink():raise ValueError('Existing update slot; review')
         dest.mkdir(mode=0o755)
+        dest.chmod(0o755)
         try:
             git(dest,'init')
             git(dest,'fetch','--no-tags',str(work/'host-update.bundle'),'HEAD')
@@ -104,14 +105,28 @@ def stage(package):
             listing=git(dest,'ls-tree','-r','FETCH_HEAD')
             if any(line.split(' ',1)[0] not in ('100644','100755') for line in listing.splitlines()):raise ValueError('Unsupported checkout entry')
             git(dest,'checkout','--detach','FETCH_HEAD')
+            git(dest,'remote','add','origin','https://github.com/b3njaram/AIO.git')
             if revision(dest)!=m['target'] or git(dest,'status','--porcelain'):raise ValueError('Unclean candidate')
             for required in ('scripts/owner_console.py','scripts/install-health-service.py','scripts/backup_drive_broker.py','scripts/ctl.sh'):
                 secure(dest/required,stat.S_ISREG)
             # Compile without importing or executing the candidate.
             run('/usr/bin/python3','-m','compileall','-q',str(dest/'scripts'))
+            # Make the candidate available to the existing non-root services.
+            # Git may have inherited a restrictive first-boot umask.
+            for directory,dirs,files in os.walk(dest):
+                if Path(directory)==dest/'.git' or dest/'.git' in Path(directory).parents:continue
+                Path(directory).chmod(0o755)
+                for name in files:
+                    path=Path(directory)/name
+                    secure(path,stat.S_ISREG)
+                    path.chmod(0o755 if path.stat().st_mode&0o100 else 0o644)
+            # Retain an existing staged slot if state publication was interrupted.
             save({**m,'phase':'staged'})
         except BaseException:
-            shutil.rmtree(dest);raise
+            try:recorded=state().get('sequence')==m['sequence']
+            except (OSError,ValueError,KeyError,TypeError):recorded=True
+            if not recorded:shutil.rmtree(dest)
+            raise
 def boot():
     d=state()
     if d['phase'] not in ('staged','switching','rolling_back'):return
@@ -132,8 +147,8 @@ def rollback():
     save({**d,'phase':'rolling_back'})
 def install():
     secure(ROOT,stat.S_ISDIR)
-    STATE.mkdir(mode=0o755,exist_ok=True);secure(STATE,stat.S_ISDIR)
-    BOOTSTRAP.parent.mkdir(mode=0o755,parents=True,exist_ok=True);secure(BOOTSTRAP.parent,stat.S_ISDIR)
+    STATE.mkdir(mode=0o755,exist_ok=True);secure(STATE,stat.S_ISDIR);STATE.chmod(0o755)
+    BOOTSTRAP.parent.mkdir(mode=0o755,parents=True,exist_ok=True);secure(BOOTSTRAP.parent,stat.S_ISDIR);BOOTSTRAP.parent.chmod(0o755)
     # Installer only installs a stable bootstrap. It is not overwritten by
     # future host packages; replacing trust/bootstrap requires local root.
     if not BOOTSTRAP.exists():atomic(BOOTSTRAP,Path(__file__).read_bytes(),0o644)
@@ -149,6 +164,7 @@ def install():
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('action',choices=['install','stage','boot','rollback','status']);p.add_argument('package',type=Path,nargs='?');p.add_argument('--confirm',action='store_true');a=p.parse_args()
     if os.geteuid()!=0:p.error('Local administrator required')
+    os.umask(0o022)
     if a.action=='install':install();return
     secure(STATE,stat.S_ISDIR)
     with (STATE/'lock').open('a') as lock:

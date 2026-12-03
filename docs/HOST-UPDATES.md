@@ -26,4 +26,4 @@ The stable bootstrap is independent of the active checkout and does not change a
 
 ## Qualification required
 
-Verify signed update success, bad signature rejection, bad digest rejection, exact base mismatch, anti-rollback sequence, power interruption around atomic checkout exchange, installed revision after reboot, previous revision rollback, and preserved application data. Unit fixtures are not a substitute for a full installed-appliance boot test. A release signing public key and actual signed production package have not been provisioned by the pilot.
+Verify signed update success, bad signature rejection, bad digest rejection, exact base mismatch, anti-rollback sequence, power interruption around atomic checkout exchange, installed revision after reboot, previous revision rollback, and preserved application data. The regression suite includes a real signed Git bundle, atomic filesystem activation and rollback, preserving a separate fixture data directory. Unit fixtures are not a substitute for a full installed-appliance boot test. A release signing public key and actual signed production package have not been provisioned by the pilot.
