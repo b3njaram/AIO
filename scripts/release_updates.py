@@ -125,10 +125,13 @@ def vendor_selection(names,group):
     if ('immich-server' in mapping)!=('immich-machine-learning' in mapping):raise ValueError('Immich requires both application images')
     return mapping
 def canonical_repo(repo):
-    if repo.startswith('docker.io/'):return repo
-    if repo.startswith(('ghcr.io/','quay.io/')):return repo
-    if '/' not in repo:return 'docker.io/library/'+repo
-    return 'docker.io/'+repo
+    registry, separator, _ = repo.partition('/')
+    if separator and registry in {'docker.io', 'ghcr.io', 'quay.io'}:
+        return repo
+    if not separator:
+        return 'docker.io/library/' + repo
+    return 'docker.io/' + repo
+
 def vendor_digest(tag,repo_digests):
     repo=tag.rsplit(':',1)[0]
     matches=set()

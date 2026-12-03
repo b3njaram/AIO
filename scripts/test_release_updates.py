@@ -59,7 +59,9 @@ class UpdateTests(unittest.TestCase):
         with self.assertRaises(ValueError):m.vendor_selection({'dashboard'},'home')
         digest='sha256:'+'f'*64
         self.assertEqual(m.vendor_digest('docker.io/library/nextcloud:apache',['nextcloud@'+digest]),'docker.io/library/nextcloud@'+digest)
-        with self.assertRaises(ValueError):m.vendor_digest('docker.io/library/nextcloud:apache',['evil/nextcloud@'+digest])
+        for source in ('evil/nextcloud', 'docker.io.invalid/library/nextcloud'):
+            with self.assertRaises(ValueError):
+                m.vendor_digest('docker.io/library/nextcloud:apache',[source+'@'+digest])
     def test_vendor_manifest_platform_and_matching_versions(self):
         a='sha256:'+'a'*64;b='sha256:'+'b'*64
         rows=[{'Descriptor':{'digest':a,'platform':{'os':'linux','architecture':'amd64'}}},{'Descriptor':{'digest':b,'platform':{'os':'linux','architecture':'arm64'}}}]

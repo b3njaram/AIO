@@ -42,7 +42,8 @@ def main():
         assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==200
         assert mutate('disable')['ok']
         assert next(x for x in handle(instance,{'app':'movies','action':'list'})['users'] if x['id']==row['id'])['disabled']
-        assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==401
+        status,response=account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})
+        assert status==400 and response.get('error')=='Incorrect username or password.'
         assert mutate('enable')['ok']
         assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==200
         admin=next(x for x in users if x['isAdmin'])
