@@ -39,7 +39,7 @@ class Tests(unittest.TestCase):
                 m.rollback();m.boot();self.assertEqual(d['phase'],'rolled_back');self.assertEqual((a/'revision').read_text(),'a'*40);self.assertEqual(d['sequence'],1)
     def test_signed_git_bundle_full_stage_and_rollback(self):
         with tempfile.TemporaryDirectory() as tmp:
-            root=Path(tmp);active=root/'active';active.mkdir();state=root/'state';state.mkdir();package=root/'package';package.mkdir()
+            root=Path(tmp);active=root/'active';active.mkdir();state=root/'state';state.mkdir();package=state/'incoming';package.mkdir()
             def git(*args):return subprocess.check_output(['git','-C',str(active),*args],text=True,stderr=subprocess.DEVNULL).strip()
             git('init');git('config','user.email','fixture@example.invalid');git('config','user.name','Fixture')
             scripts=active/'scripts';scripts.mkdir()
@@ -55,10 +55,23 @@ class Tests(unittest.TestCase):
             subprocess.run(['openssl','dgst','-sha256','-sign',str(key),'-out',str(package/'host-update.sig'),str(manifest)],check=True)
             customer=root/'customer-data';customer.mkdir();(customer/'marker').write_text('preserve')
             with patch.object(m,'ROOT',active),patch.object(m,'STATE',state),patch.object(m,'PUBLIC',pub),patch.object(m,'PIN',root/'pin'),patch.object(m,'secure',side_effect=lambda p,k:p):
-                m.stage(package);self.assertEqual(m.state()['phase'],'staged');self.assertEqual(git('rev-parse','HEAD'),base)
+                approval = dict(operation='host-update', consent=True, installed=base, sequence=0, command='stage')
+                for bad in ({'path': str(package)}, {'consent': 1}, {'sequence': False}, {'installed': target}, {'command': 'reboot'}):
+                    with self.subTest(bad=bad), self.assertRaises(ValueError): m.owner_operation({**approval, **bad})
+                m.owner_operation(approval)
+                with self.assertRaises(ValueError): m.owner_operation(approval)
+                reboot = {**approval, 'sequence': 1, 'command': 'reboot'}
+                with patch.object(m, 'run', wraps=m.run) as runner:
+                    def systemctl(*args, **kwargs):
+                        if args[0] == '/usr/bin/systemctl':return None
+                        return subprocess.run(args, check=True, env=m.GIT_ENV, **kwargs)
+                    runner.side_effect = systemctl
+                    m.owner_operation(reboot)
+                    runner.assert_called_with('/usr/bin/systemctl', '--no-block', 'reboot')
+                self.assertEqual(m.state()['phase'],'staged');self.assertEqual(git('rev-parse','HEAD'),base)
                 m.boot();self.assertEqual(git('rev-parse','HEAD'),target)
                 self.assertEqual((customer/'marker').read_text(),'preserve')
-                m.rollback();m.boot();self.assertEqual(git('rev-parse','HEAD'),base)
+                m.owner_operation({**approval, 'command': 'rollback', 'sequence': 1, 'installed': target});m.boot();self.assertEqual(git('rev-parse','HEAD'),base)
                 with self.assertRaises(ValueError):m.stage(package)
     def test_copy_rejects_symlink(self):
         with tempfile.TemporaryDirectory() as tmp:

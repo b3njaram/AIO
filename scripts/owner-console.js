@@ -138,8 +138,25 @@ async function refreshSshSupport(){sshSupportState=await api({action:'ssh_suppor
 $('sshConsent').onchange=renderSshSupport;$('sshRefresh').onclick=()=>action(refreshSshSupport);$('sshStart').onclick=()=>action(async()=>{if(!$('sshConsent').checked)return;sshSupportState=await api({action:'ssh_support',request:{action:'start',minutes:Number($('sshMinutes').value),consent:true}});$('sshConsent').checked=false;renderSshSupport()});$('sshStop').onclick=()=>action(async()=>{sshSupportState=await api({action:'ssh_support',request:{action:'stop'}});renderSshSupport()});
 
 var hostUpdateState=null;
-function renderHostUpdate(){const s=hostUpdateState||{};text('hostUpdateTitle','JobbiSoft host software','Software del equipo JobbiSoft');text('hostUpdateHelp','Signed host updates are staged by the local administrator and activated on reboot. Apps and data are preserved.','El administrador local prepara las actualizaciones firmadas; se activan al reiniciar. Se conservan las apps y los datos.');text('hostUpdateRefresh','Refresh host version','Actualizar versión del equipo');$('hostUpdateInfo').textContent=s.installed?tr('Installed: ','Instalado: ')+s.installed.slice(0,12)+' · '+(s.phase==='staged'||s.phase==='rolling_back'?tr('Restart required','Reinicio requerido'):s.trust_configured?tr('Signed updates configured','Actualizaciones firmadas configuradas'):tr('Signing key not configured','Clave de firma sin configurar')):tr('Host updater not installed or status unavailable','Actualizador no instalado o estado no disponible');$('hostUpdateRefresh').disabled=busy;}
+function renderHostUpdate(){const s=hostUpdateState||{};text('hostUpdateTitle','JobbiSoft host software','Software del equipo JobbiSoft');text('hostUpdateHelp','A signed package must be delivered to this appliance. Staging verifies its signature and compatibility. Restarting switches the host software and interrupts service.','Se requiere un paquete firmado en el equipo. Al prepararlo se verifican su firma y compatibilidad. El reinicio cambia el software e interrumpe el servicio.');text('hostUpdateRefresh','Refresh host version','Actualizar versión del equipo');$('hostUpdateInfo').textContent=s.installed?tr('Installed: ','Instalado: ')+s.installed.slice(0,12)+' · '+(s.phase==='staged'||s.phase==='rolling_back'?tr('Restart required','Reinicio requerido'):s.trust_configured?tr('Signed updates configured','Actualizaciones firmadas configuradas'):tr('Signing key not configured','Clave de firma sin configurar')):tr('Host updater not installed or status unavailable','Actualizador no instalado o estado no disponible');$('hostUpdateRefresh').disabled=busy;
+ text('hostStage','Stage signed package','Preparar paquete firmado');
+ text('hostRollback','Prepare rollback','Preparar reversión');
+ text('hostReboot','Restart appliance','Reiniciar equipo');
+ $('hostStage').hidden=!(s.trust_configured && s.package_available && ['idle','installed','rolled_back'].includes(s.phase));
+ $('hostRollback').hidden=s.phase!=='installed';
+ $('hostReboot').hidden=!['staged','rolling_back'].includes(s.phase);
+ for(const id of ['hostStage','hostRollback','hostReboot']) $(id).disabled=busy;
+}
 async function refreshHostUpdate(){hostUpdateState=await api({action:'host_update_status'});renderHostUpdate()}
+for(const [id,command] of [['hostStage','stage'],['hostRollback','rollback'],['hostReboot','reboot']]){
+ $(id).onclick=()=>action(async()=>{
+  if(!hostUpdateState || !confirm($(id).textContent+'?'))return;
+  const {sequence,installed}=hostUpdateState;
+  await api({action:'host_update',request:{command,sequence,installed,consent:true}});
+  if(command==='reboot')text('status','Restart requested. Reconnect after startup.','Reinicio solicitado. Vuelve a conectarte al iniciar.');
+  else await refreshHostUpdate();
+ });
+}
 $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 
 var managementCaps={account_apps:[],restartable:[]};

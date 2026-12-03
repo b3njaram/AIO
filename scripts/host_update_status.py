@@ -10,5 +10,8 @@ def status():
         d=json.loads(STATUS.read_text())
         k=KEY.lstat() if KEY.exists() else None
         d['trust_configured']=bool(k and stat.S_ISREG(k.st_mode) and k.st_uid==0 and not k.st_mode&0o022)
+        inbox = STATUS.parent / 'incoming'
+        d['package_available'] = all((inbox / name).is_file() for name in
+                                     ('host-update.json', 'host-update.sig', 'host-update.bundle'))
         return d
     except (OSError,ValueError,TypeError):return {'phase':'not_installed','trust_configured':False}

@@ -145,6 +145,37 @@ def rollback():
     d=state()
     if d['phase']!='installed' or revision(ROOT)!=d['target'] or revision(slot(d['sequence']))!=d['base']:raise ValueError('No verified previous checkout')
     save({**d,'phase':'rolling_back'})
+def owner_operation(request):
+    """Run one owner-confirmed operation on the displayed host transaction."""
+    if (set(request) != {'operation', 'command', 'sequence', 'installed', 'consent'}
+            or request['operation'] != 'host-update' or request['consent'] is not True
+            or type(request['sequence']) is not int or not isinstance(request['installed'], str)
+            or not SHA.fullmatch(request['installed'])):
+        raise ValueError('Invalid host update approval')
+    secure(STATE, stat.S_ISDIR)
+    with (STATE / 'lock').open('a') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        record = state()
+        if record['sequence'] != request['sequence'] or revision(ROOT) != request['installed']:
+            raise ValueError('Host revision changed since approval')
+        command = request['command']
+        if command == 'stage':
+            package = secure(STATE / 'incoming', stat.S_ISDIR)
+            stage(package)
+        elif command == 'rollback':
+            rollback()
+        elif command == 'reboot' and record['phase'] in ('staged', 'rolling_back'):
+            reverse = record['phase'] == 'rolling_back'
+            expected = record['target' if reverse else 'base']
+            alternate = record['base' if reverse else 'target']
+            if expected != request['installed'] or revision(slot(record['sequence'])) != alternate:
+                raise ValueError('Host update slots changed')
+            run('/usr/bin/systemctl', '--no-block', 'reboot')
+        else:
+            raise ValueError('Host operation unavailable')
+        return {'accepted': True}
+
+
 def install():
     secure(ROOT,stat.S_ISDIR)
     STATE.mkdir(mode=0o755,exist_ok=True);secure(STATE,stat.S_ISDIR);STATE.chmod(0o755)

@@ -1,6 +1,6 @@
 # Host management update pilot
 
-This mechanism updates the root-owned management checkout at /opt/jobbi-aio independently of /srv/jobbi-data. It does not run apt, rebuild apps, update customer deployment files, replace the bootloader or modify customer SSH permissions. The initial pilot requires the local administrator to stage a signed package. Activation is on a normal reboot before Docker starts; the former checkout is kept in a versioned sibling slot. A second reboot can activate the retained previous checkout after local rollback approval. No automatic remote root execution or arbitrary update URL is offered.
+This mechanism updates the root-owned management checkout at /opt/jobbi-aio independently of /srv/jobbi-data. It does not run apt, rebuild apps, update customer deployment files, replace the bootloader or modify customer SSH permissions. The owner can stage a delivered signed package, request a reboot and prepare a rollback in the graphical Updates panel. Activation is on a normal reboot before Docker starts; the former checkout is kept in a versioned sibling slot. A second reboot can activate the retained previous checkout after owner rollback approval. No automatic remote root execution or arbitrary update URL is offered.
 
 ## Release signing
 
@@ -10,7 +10,9 @@ From a clean complete reviewed checkout, create a self-contained Git bundle cont
 
 ## Stage and activate
 
-New installer first boot installs the independent root bootstrap and boot unit. Existing appliances need the bootstrap copied/installed once from an independently verified release by the local administrator. After verifying the offline signing public key, use:
+New installer first boot installs the independent root bootstrap and boot unit. Existing appliances need the bootstrap copied/installed once from an independently verified release by the local administrator. For graphical installation, deliver the three package files into the root-owned directory `/var/lib/jobbi-host-update/incoming`. Make the directory traversable and the filenames visible to the owner-console service. In **Updates → JobbiSoft host software**, refresh the version and choose **Stage signed package**. Once staging succeeds, choose **Restart appliance**. After reconnecting, refresh and compare the installed revision with the signed target. Verify application health under Management. To revert, choose **Prepare rollback** and then **Restart appliance**. The owner console checks for conflicting maintenance and the broker binds each approval to the displayed host revision and sequence. Automatic package delivery and unattended post-boot acceptance still require qualification.
+
+For local recovery or administrative staging from another directory, use:
 
     sudo python3 /usr/local/lib/jobbi/host_update.py stage /path/to/package --confirm
     sudo python3 /usr/local/lib/jobbi/host_update.py status

@@ -24,4 +24,4 @@ Direct images can remove JobbiSoft's image-level security patches or require mig
 
 ## Host management updates
 
-See [HOST-UPDATES.md](HOST-UPDATES.md). Host updates use a separate, offline-signed release and activate at boot; application images and frozen customer deployments are not changed. The initial pilot uses local administrator staging and read-only dashboard status.
+See [HOST-UPDATES.md](HOST-UPDATES.md). Host updates use a separate, offline-signed release and activate at boot; application images and frozen customer deployments are not changed. The owner can stage a locally delivered signed host package, request reboot, and prepare rollback in the host software card.

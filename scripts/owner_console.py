@@ -152,6 +152,18 @@ def operate(i,data):
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if action == 'host_update' and set(data) == {'action', 'request'}:
+            from backup_drive_client import call
+            request = data['request']
+            if not isinstance(request, dict) or set(request) != {'command', 'sequence', 'installed', 'consent'}:
+                raise ValueError('Invalid host update request')
+            from owner_recovery import guard
+            if not guard.acquire(blocking=False):
+                raise ValueError('Recovery operation already running')
+            try:
+                return call({**request, 'operation': 'host-update'})
+            finally:
+                guard.release()
         if action=='management' and set(data)=={'action','request'} and isinstance(data['request'],dict):
             from owner_management import handle
             return handle(i,data['request'])

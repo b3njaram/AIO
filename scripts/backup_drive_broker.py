@@ -151,6 +151,9 @@ def reconcile(config):
 def response(config,request):
     if not isinstance(request,dict):raise ValueError('Invalid request')
     op=request.get('operation')
+    if op == 'host-update':
+        from host_update import owner_operation
+        return owner_operation(request)
     if op=='status' and set(request)=={'operation'}:
         selected=state()
         try:
