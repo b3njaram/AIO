@@ -83,11 +83,8 @@ def install_listener(tech_key):
         run('/usr/sbin/useradd','--system','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin',USER)
         u=pwd.getpwnam(USER)
     if u.pw_uid==0 or u.pw_shell!='/usr/sbin/nologin' or u.pw_dir!='/nonexistent' or os.getgrouplist(USER,u.pw_gid)!=[u.pw_gid]:raise ValueError('Existing support account differs')
-    # ForceCommand needs a valid shell: use /bin/sh solely for this fixed command,
-    # without enabling password login, interactive shells, or customer data access.
-    # nologin would reject the forced command too, so the listener provides a
-    # constrained, read-only SSH endpoint via internal-sftp? No filesystem access.
-    # Instead configure a dedicated executable as the account shell below.
+    # A dedicated executable is the login shell. It ignores arguments and
+    # runs only the fixed diagnostic, never a requested shell command.
     report=ROOT/'report.sh'
     body='#!/bin/sh\nprintf "JobbiSoft temporary support connection established\\n"\n/usr/bin/uptime\n/usr/bin/uname -r\n'
     if not report.exists():write(report,body,0o755)
@@ -126,6 +123,7 @@ ForceCommand {report}
 LogLevel VERBOSE
 """
     write(cfg,config,0o644)
+    directory(Path('/run/sshd'),mode=0o755)
     run('/usr/sbin/sshd','-t','-f',str(cfg))
     write(UNIT,f"""[Unit]
 Description=JobbiSoft loopback-only SSH support listener

@@ -56,12 +56,41 @@ def audit(i,event):
         s=os.fstat(out.fileno())
         if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077:raise ValueError('Unsafe audit file')
         out.write(json.dumps({'at':now().isoformat(),'event':event})+'\n')
+def prepare_assignment(i):
+    from backup_drive_client import call
+    from provision_ssh_support import key
+    a=fleet_agent.read(i)
+    if not a or a['state']!='enabled':raise ValueError('Enroll with Fleet first')
+    p=i/'.ssh-support-key'
+    if not p.exists() and not p.is_symlink():
+        subprocess.run(['/usr/bin/ssh-keygen','-q','-t','ed25519','-N','','-f',str(p)],check=True,timeout=15,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+    private_file(p)
+    public=subprocess.check_output(['/usr/bin/ssh-keygen','-y','-f',str(p)],text=True,timeout=10)
+    host=call({'operation':'ssh-listener-prepare','consent':True})
+    return {'schema':1,'agent':a['id'],'relay_client_key':key(public),'appliance_host_key':key(host['host_key'])}
+def apply_assignment(i,assignment):
+    from backup_drive_client import call
+    from provision_ssh_support import key,validate_assignment,write
+    if unit_active() or configured(i) or any(p.exists() or p.is_symlink() for p in (i/CONFIG,i/'.ssh-support-known-hosts')):raise ValueError('Existing support configuration; review locally')
+    p=prepare_assignment(i);d=validate_assignment(assignment,p)
+    # The privileged broker only sees a fixed local operation and public keys.
+    # All instance paths and private client credentials remain unprivileged.
+    call({'operation':'ssh-listener-apply','consent':True,'technician_key':key(d['technician_key']),'host_key':p['appliance_host_key']})
+    known='['+d['relay']+']:'+str(d['relay_port'])
+    write(i/'.ssh-support-known-hosts',known+' '+key(d['relay_host_key'])+'\n')
+    atomic(i/CONFIG,{k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user')})
+    audit(i,'listener_provisioned')
+    return state(i)
 def operate(i,q):
     fleet_agent.identity(i)
     if q=={'action':'status'}:return state(i)
     with (i/'.ssh-support.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         c=configured(i)
+        if q=={'action':'prepare','consent':True} and q['consent'] is True:
+            if c or unit_active():raise ValueError('Support already configured')
+            return prepare_assignment(i)
+        if isinstance(q,dict) and set(q)=={'action','assignment','consent'} and q['action']=='apply' and q['consent'] is True:return apply_assignment(i,q['assignment'])
         if q=={'action':'stop'}:
             stop_unit()
             (i/STATE).unlink(missing_ok=True)
