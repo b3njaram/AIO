@@ -117,6 +117,26 @@
       "integrity": "sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==",
       "source": "https://github.com/postcss/postcss-selector-parser/blob/4eb3468e754f9f94d2092d103767bae98aa41438/package.json",
       "sha256": "48c903f98c5591d8d26f16f389d5cb3435459474c645209a79f6241bf4b657b6"
+    },
+    {
+      "path": "/app/node_modules/cross-spawn",
+      "name": "cross-spawn",
+      "from": "7.0.6",
+      "to": "7.1.0",
+      "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
+      "integrity": "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+      "source": "https://github.com/moxystudio/node-cross-spawn/blob/515dc55a97592a3d96745b8ed47d084baff00f1f/package.json",
+      "sha256": "45f2ecc5c1000c8043132b2b69fede0148a67d90ff07ce3eac8da7c74c2d3aa2"
+    },
+    {
+      "path": "/usr/local/lib/node_modules/npm/node_modules/cross-spawn",
+      "name": "cross-spawn",
+      "from": "7.0.6",
+      "to": "7.1.0",
+      "url": "https://registry.npmjs.org/cross-spawn/-/cross-spawn-7.1.0.tgz",
+      "integrity": "sha512-/PHUIV1x/hZLpJN8KmyV2aYkT8pll4RjQ59TmhwkL/9B4HdOtlBQ2pos6iB2cfVRzpGHk3HXlRa8sdVYrPjIYw==",
+      "source": "https://github.com/moxystudio/node-cross-spawn/blob/515dc55a97592a3d96745b8ed47d084baff00f1f/package.json",
+      "sha256": "45f2ecc5c1000c8043132b2b69fede0148a67d90ff07ce3eac8da7c74c2d3aa2"
     }
   ]
 }

@@ -79,3 +79,14 @@ Use the upstream-supported non-root variants for Navidrome, Prowlarr, Immich ser
 ## Consolidated security release candidate
 
 The first-party hardening, third-party package floors and pinned upstream Navidrome/Uptime Kuma security releases are consolidated with the current release branch, including its previously merged quote sizing changes. Preserve the actual root privilege qualification outcome: Nextcloud's rootless 32-to-33 upgrade failed the authenticated WebDAV recovery pilot (run 46790786201). Keep its upstream root initialization and unprivileged Apache workers until the existing-data migration can be proven; the resulting infrastructure finding must remain visible. Retain the Alpine root-init recipe for Pi-hole, TorrServer, Valkey and Vaultwarden. No vulnerability suppression, no changes to database majors, and no automatic deployment. Require combined image scans, CodeQL, complete regressions, and full customer pilots before release promotion. Selective seed and quote pricing PRs are separate changes, not silently merged by security integration.
+
+## December 3 scan comparison
+
+The 3af14ad report lists 5,993 package findings across all severities. Of those, 1,397 are critical, high or unknown. The b9657bc report lists 6,459 across all severities, including 1,782 critical, high or unknown. Both used Trivy 0.76.2 and the same misconfiguration check bundle. The vulnerability database changed from the December 3 01:13 UTC snapshot to the 19:06 UTC snapshot.
+
+Nextcloud accounts for 415 additional findings, all on the same installed linux-libc-dev version (6.12.118-1). There are 363 new unknown-severity findings on that package. The six MariaDB packages in Kuma each gained 13 findings, including on the same libmariadb3 version (1:10.11.19-0+deb12u1). Kuma's net change is 76. These changes dominate the increase in total findings. Keep the raw reports for both revisions and compare package versions and advisory IDs before attributing changes to appliance code.
+
+The next Kuma image upgrades both copies of cross-spawn to 7.1.0 for CVE-2026-137199. It retains the required dependency ranges and uses the existing checksum-pinned, network-isolated installer. Verify both installed paths and the new exact-image scan before recording a reduction.
+
+- [3af14ad image report](https://github.com/b3njaram/AIO/actions/runs/47028692564/artifacts/15682622144)
+- [b9657bc image report](https://github.com/b3njaram/AIO/actions/runs/47193523897/artifacts/15770650286)
