@@ -3,6 +3,23 @@ from pathlib import Path
 from unittest.mock import patch
 import host_update as m
 class Tests(unittest.TestCase):
+    def test_owner_verification_exposes_missing_and_unverified_services(self):
+        import host_update_status as view
+        services = [{'State': 'running', 'Health': None}, {'State': 'running', 'Health': 'healthy'},
+                    {'State': 'exited', 'Health': 'healthy'}]
+        report = {'at': 'fixture', 'alerts': ['Missing container: nextcloud'], 'services': services}
+        release = {'phase': 'installed', 'target': 'a'*40, 'installed': 'a'*40}
+        with tempfile.TemporaryDirectory() as tmp:
+            pin = Path(tmp)/'pin'
+            pin.write_text('b'*40)
+            with patch.object(view, 'PIN', pin), patch.object(view, 'status', return_value=release), patch('diagnostics.inspect', return_value=report):
+                check = view.verification(Path(tmp))
+                self.assertFalse(check['revision_matches'])
+                self.assertFalse(check['inventory_complete'])
+                self.assertEqual(check['services'], {'failed': 1, 'healthy': 1, 'unverified': 1})
+                release['phase'] = 'staged'
+                with self.assertRaises(ValueError): view.verification(Path(tmp))
+
     def test_manifest(self):
         d=dict(schema=1,sequence=1,base='a'*40,target='b'*40,bundle_sha256='c'*64)
         self.assertEqual(m.validate(d),d)

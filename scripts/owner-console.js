@@ -145,9 +145,11 @@ function renderHostUpdate(){const s=hostUpdateState||{};text('hostUpdateTitle','
  $('hostStage').hidden=!(s.trust_configured && s.package_available && ['idle','installed','rolled_back'].includes(s.phase));
  $('hostRollback').hidden=s.phase!=='installed';
  $('hostReboot').hidden=!['staged','rolling_back'].includes(s.phase);
- for(const id of ['hostStage','hostRollback','hostReboot']) $(id).disabled=busy;
+ text('hostVerify','Verify after reboot','Verificar después del reinicio');
+ $('hostVerify').hidden=!['installed','rolled_back'].includes(s.phase);
+ for(const id of ['hostStage','hostRollback','hostReboot','hostVerify']) $(id).disabled=busy;
 }
-async function refreshHostUpdate(){hostUpdateState=await api({action:'host_update_status'});renderHostUpdate()}
+async function refreshHostUpdate(){$('hostVerification').textContent='';hostUpdateState=await api({action:'host_update_status'});renderHostUpdate()}
 for(const [id,command] of [['hostStage','stage'],['hostRollback','rollback'],['hostReboot','reboot']]){
  $(id).onclick=()=>action(async()=>{
   if(!hostUpdateState || !confirm($(id).textContent+'?'))return;
@@ -157,6 +159,12 @@ for(const [id,command] of [['hostStage','stage'],['hostRollback','rollback'],['h
   else await refreshHostUpdate();
  });
 }
+$('hostVerify').onclick=()=>action(async()=>{
+ $('hostVerification').textContent='';
+ const result=await api({action:'host_update_verify'});
+ const summary=result.revision_matches && result.inventory_complete?tr('Revision and inventory verified','Revisión e inventario verificados'):tr('Revision or inventory needs review','Revisar revisión o inventario');
+ $('hostVerification').textContent=summary+' · '+result.services.healthy+tr(' healthy',' saludables')+' · '+result.services.failed+tr(' failed',' con fallo')+' · '+result.services.unverified+tr(' unverified',' sin verificar')+' · '+result.at;
+});
 $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 
 var managementCaps={account_apps:[],restartable:[]};

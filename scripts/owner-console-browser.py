@@ -5,6 +5,7 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent
 token='a'*43
 calls=[]
+host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
     path=r.request.url.split('jobbi-fixture.test',1)[1]
@@ -36,7 +37,15 @@ def route(r):
         elif q['action']=='timeline':payload={'events':[{'at':'2026-12-03T18:00:00Z','type':'warning'}]}
         elif q['action']=='restart':payload={'running':True,'health':'healthy'}
         else:raise AssertionError(q)
-    elif action=='host_update_status':payload={'phase':'idle','installed':'c'*40,'trust_configured':True}
+    elif action=='host_update_status':payload=host
+    elif action=='host_update_verify':payload={'at':'fixture','revision_matches':True,'inventory_complete':True,'services':{'healthy':3,'failed':0,'unverified':1}}
+    elif action=='host_update':
+        assert q=={'command':q['command'],'sequence':host['sequence'],'installed':host['installed'],'consent':True}
+        if q['command']=='stage':host.update(phase='staged',sequence=1)
+        elif q['command']=='rollback':host.update(phase='rolling_back')
+        elif q['command']=='reboot':host.update(phase='installed',installed='d'*40)
+        else:raise AssertionError(q)
+        payload={'accepted':True}
     elif action=='ssh_support':
         if q['action']=='status':payload={'state':'ready','relay':'relay.example.com'}
         elif q['action']=='start':
@@ -55,6 +64,15 @@ with sync_playwright() as pw:
     page.locator('#code').fill(token);page.locator('#login').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
     expect(page.locator('#hostUpdateInfo')).to_contain_text('cccccccccccc')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#hostStage').click()
+    assert not any(x['action']=='host_update' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#hostStage').click()
+    expect(page.locator('#hostReboot')).to_be_visible()
+    page.once('dialog',lambda d:d.accept());page.locator('#hostReboot').click()
+    page.locator('#hostUpdateRefresh').click();expect(page.locator('#hostVerify')).to_be_visible()
+    page.locator('#hostVerify').click();expect(page.locator('#hostVerification')).to_contain_text('1 unverified')
+    page.once('dialog',lambda d:d.accept());page.locator('#hostRollback').click()
+    expect(page.locator('#hostReboot')).to_be_visible()
     expect(page.locator('#fleetCard')).to_be_hidden()
     expect(page.locator('#upstreamAll')).to_be_enabled()
     direct=page.get_by_role('button',name='Update from upstream')
