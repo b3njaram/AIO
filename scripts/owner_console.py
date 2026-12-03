@@ -152,6 +152,9 @@ def operate(i,data):
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if action=='management' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+            from owner_management import handle
+            return handle(i,data['request'])
         if action=='tmdb' and set(data)=={'action','key'}:
             update_tmdb(i,data['key']);return {'saved':True}
         if action=='refresh' and set(data)=={'action','consent'} and data['consent'] is True:
@@ -170,7 +173,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/healthz':self.send(200,b'ok','text/plain');return
         if not allowed_host(self.headers.get('Host','')):self.send(403,{'error':'Private HTTPS only'});return
-        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
+        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/management':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
         if urllib.parse.urlsplit(self.path).path not in files:self.send(404,{'error':'Not found'});return
         name,mime=files[urllib.parse.urlsplit(self.path).path];self.send(200,(ROOT/'scripts'/name).read_bytes(),mime)
     def do_POST(self):
