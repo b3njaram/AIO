@@ -40,8 +40,8 @@ function renderOptions(){
 }
 let indexerFields=[],indexerTemplates=[];let optionalPolling=false;
 function privacyLabel(k){return ({public:tr('Public','Público'),private:tr('Private','Privado'),semiprivate:tr('Semi-private','Semiprivado'),unknown:tr('Unknown','Desconocido')})[k]||tr('Unknown','Desconocido')}
-function filterIndexers(){const select=$('indexerTemplate'),filter=$('indexerPrivacy').value;select.replaceChildren();const p=document.createElement('option');p.value='';p.textContent=tr('Choose provider','Selecciona proveedor');select.append(p);for(const row of indexerTemplates.filter(x=>filter==='all'||x.privacy===filter)){const o=document.createElement('option');o.value=row.id;o.textContent=row.name+' · '+row.protocol+' · '+privacyLabel(row.privacy);select.append(o)}$('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';$('indexerConsent').checked=false;}
-$('indexerPrivacy').onchange=filterIndexers;
+function filterIndexers(){const select=$('indexerTemplate'),filter=$('indexerPrivacy').value;select.replaceChildren();const p=document.createElement('option');p.value='';p.textContent=tr('Choose provider','Selecciona proveedor');select.append(p);for(const row of indexerTemplates.filter(x=>filter==='all'||x.privacy===filter)){const o=document.createElement('option');o.value=row.id;o.textContent=row.name+' · '+row.protocol+' · '+privacyLabel(row.privacy);select.append(o)}$('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';$('indexerConsent').checked=filter==='public';}
+$('indexerPrivacy').onchange=()=>{filterIndexers();renderIndexers()};
 function renderIndexers(){
  $('indexerPanel').hidden=!state.done.includes('movies');
  text('indexerTitle','Prowlarr indexers','Indexadores de Prowlarr');
@@ -49,7 +49,7 @@ function renderIndexers(){
  text('indexerLoad','Load / refresh indexers','Cargar / actualizar indexadores');
  text('indexerPrivacyLabel','Access type','Tipo de acceso');for(const o of $('indexerPrivacy').options)o.textContent=o.value==='all'?tr('All','Todos'):privacyLabel(o.value);text('indexerTemplateLabel','Provider','Proveedor');text('indexerNameLabel','Name (required)','Nombre (obligatorio)');
  text('indexerConsentText','I am authorized to use this provider.','Tengo autorización para utilizar este proveedor.');
- text('indexerAdd','Test and add indexer','Probar y agregar indexador');
+ text('indexerAdd','Test and add indexer','Probar y agregar indexador');text('indexerBulk','Test and add eligible public providers','Probar y agregar proveedores públicos compatibles');text('indexerCancel','Stop after current provider','Detener después del proveedor actual');$('advancedIndexerFields').querySelector('summary').textContent=tr('Advanced provider settings','Ajustes avanzados del proveedor');$('indexerBulk').hidden=$('indexerPrivacy').value!=='public';$('indexerBulk').disabled=busy;
  for(const id of ['indexerLoad','indexerPrivacy','indexerTemplate','indexerName','indexerConsent','indexerAdd'])$(id).disabled=busy;
  for(const el of $('indexerFields').querySelectorAll('input,select'))el.disabled=busy;
 }
@@ -66,11 +66,11 @@ $('indexerTemplate').onchange=async()=>{
  for(const field of indexerFields){const label=document.createElement('label');const caption=document.createElement('span');caption.className='field-caption';caption.textContent=field.label+(field.required===true&&!field.has_default?' *':'');label.append(caption);const el=document.createElement(field.type==='select'?'select':'input');
  if(field.type==='select'){const empty=document.createElement('option');empty.value='';empty.textContent=tr('Default','Predeterminado');el.append(empty);field.choices.forEach((choice,n)=>{const o=document.createElement('option');o.value=String(n);o.textContent=choice.label;el.append(o)})}
  else{el.type=({password:'password',number:'number',checkbox:'checkbox',url:'url'})[field.type]||'text';el.maxLength=1024;el.autocomplete='off'}
- el.required=field.required===true&&!field.has_default&&field.type!=='checkbox';el.dataset.field=field.name;label.append(el);if(field.help){const info=document.createElement('button');info.type='button';info.className='field-info';info.textContent='ⓘ';info.setAttribute('aria-label',field.help);info.title=field.help;info.onclick=()=>info.classList.toggle('show-help');const help=document.createElement('span');help.className='field-tooltip';help.textContent=field.help;caption.append(info,help)}$('indexerFields').append(label)}$('advancedIndexerFields').open=indexerFields.some(f=>f.required===true&&!f.has_default);
+ el.required=field.required===true&&!field.has_default&&field.type!=='checkbox';el.dataset.field=field.name;if(field.type==='checkbox'){el.indeterminate=true;el.addEventListener('change',()=>{el.dataset.changed='1';el.indeterminate=false})}label.append(el);if(field.help){const info=document.createElement('button');info.type='button';info.className='field-info';info.textContent='ⓘ';info.setAttribute('aria-label',field.help);info.title=field.help;info.onclick=()=>info.classList.toggle('show-help');const help=document.createElement('span');help.className='field-tooltip';help.textContent=field.help;caption.append(info,help)}$('indexerFields').append(label)}$('advancedIndexerFields').open=indexerFields.some(f=>f.required===true&&!f.has_default);
  }catch{text('indexerStatus','Could not load provider fields.','No se pudo cargar el proveedor.')}finally{busy=false;render()}
 };
 $('indexerForm').onsubmit=async e=>{
- e.preventDefault();if(busy)return;const values={};for(const el of $('indexerFields').querySelectorAll('[data-field]')){const f=indexerFields.find(x=>x.name===el.dataset.field);if(f.type==='checkbox'){values[f.name]=el.checked}else if(el.value!==''){values[f.name]=f.type==='number'?Number(el.value):f.type==='select'?f.choices[Number(el.value)].value:el.value}if(el.type==='password')el.value=''}
+ e.preventDefault();if(busy)return;const values={};for(const el of $('indexerFields').querySelectorAll('[data-field]')){const f=indexerFields.find(x=>x.name===el.dataset.field);if(f.type==='checkbox'){if(el.dataset.changed==='1')values[f.name]=el.checked}else if(el.value!==''){values[f.name]=f.type==='number'?Number(el.value):f.type==='select'?f.choices[Number(el.value)].value:el.value}if(el.type==='password')el.value=''}
  busy=true;render();try{text('indexerStatus','Testing provider…','Probando proveedor…');const result=await api('indexers',{action:'add',id:$('indexerTemplate').value,name:$('indexerName').value,values,consent:$('indexerConsent').checked});if(result.created){await loadIndexers();text('indexerStatus',result.name+': test passed and installation confirmed.',result.name+': prueba aprobada e instalación confirmada.')}else if(result.state==='test_failed'){$('indexerStatus').textContent=tr('Provider test failed: ','Prueba fallida: ')+(result.reason||tr('No response or invalid settings.','Sin respuesta o ajustes inválidos.'))}else{text('indexerStatus','Test passed but creation not confirmed. Refresh before retrying.','Prueba aprobada pero creación no confirmada. Actualiza antes de reintentar.')}}catch{text('indexerStatus','Indexer not confirmed. Refresh before retrying; verify credentials and provider access.','Indexador no confirmado. Actualiza antes de reintentar; verifica las credenciales.')}finally{for(const key of Object.keys(values))delete values[key];busy=false;$('indexerConsent').checked=false;render()}
 };
 $('optDns').onchange=()=>renderOptions();
@@ -114,3 +114,36 @@ $('fleetForm').onsubmit=async e=>{e.preventDefault();if(busy||!$('fleetConsent')
 $('fleetDisable').onclick=async()=>{if(busy)return;busy=true;render();try{state=await api('fleet-support',{action:'disable'});if(state.fleet_notice==='disabled_local_only')text('fleetNotice','Local reporting stopped. Ask JobbiSoft to revoke the server credential.','Informes locales detenidos. Solicita a JobbiSoft revocar la credencial.');else text('fleetNotice','Reporting disabled.','Informes desactivados.')}catch{text('fleetNotice','Could not confirm withdrawal. Review locally.','No se pudo confirmar la revocación. Revisa localmente.')}finally{busy=false;render()}};
 
 $('ownerCreate').onclick=async()=>{if(busy)return;busy=true;render();try{const result=await api('owner-code',{});$('ownerCode').textContent=result.code;$('ownerCode').hidden=false;state.owner_console=true}catch{text('status','Could not create owner code.','No se pudo crear el código.')}finally{busy=false;render()}};
+
+// The user explicitly confirms the public-provider batch. Each provider is tested
+// separately; credential-required providers are skipped, and no failed test is installed.
+let indexerBulkStop=false;
+$('indexerCancel').onclick=()=>{indexerBulkStop=true;$('indexerCancel').disabled=true;};
+$('indexerBulk').onclick=async()=>{
+ if(busy||$('indexerPrivacy').value!=='public')return;
+ if(!confirm(tr('Test public providers that you are authorized to use? Providers needing accounts or custom settings will be skipped.','¿Probar los proveedores públicos que tienes autorización para usar? Se omitirán los que requieran cuentas o ajustes personalizados.')))return;
+ const ask=q=>api('indexers',q);const results=$('indexerResults');results.replaceChildren();
+ busy=true;indexerBulkStop=false;$('indexerCancel').hidden=false;$('indexerCancel').disabled=false;render();
+ let added=0,skipped=0,failed=0;
+ const line=(name,message)=>{const e=document.createElement('p');e.textContent=name+' · '+message;results.append(e)};
+ try{
+  const initial=await ask({action:'list'});
+  const installed=new Set(initial.installed.map(x=>x.name.toLowerCase()));
+  const eligible=initial.templates.filter(x=>x.privacy==='public');
+  for(const [n,row] of eligible.entries()){
+   if(indexerBulkStop)break;
+   $('indexerStatus').textContent=(n+1)+' / '+eligible.length+' · '+row.name;
+   if(installed.has(row.name.toLowerCase())){skipped++;line(row.name,tr('Already installed','Ya instalado'));continue;}
+   try{
+    const data=await ask({action:'fields',id:row.id});
+    if(data.fields.some(x=>x.type==='password'||(x.required===true&&!x.has_default))){skipped++;line(row.name,tr('Needs manual configuration','Requiere configuración manual'));continue;}
+    const outcome=await ask({action:'add',id:row.id,name:row.name,values:{},consent:true});
+    if(outcome.created){added++;installed.add(row.name.toLowerCase());line(row.name,tr('Added','Agregado'));}
+    else{failed++;line(row.name,outcome.reason||tr('Not confirmed; check native Prowlarr','No confirmado; revisa Prowlarr'));}
+   }catch{failed++;line(row.name,tr('Request failed; check Prowlarr','Solicitud fallida; revisa Prowlarr'));}
+  }
+  await loadIndexers();$('indexerPrivacy').value='public';filterIndexers();
+  $('indexerStatus').textContent=tr('Added: ','Agregados: ')+added+tr(' · Skipped: ',' · Omitidos: ')+skipped+tr(' · Failed: ',' · Fallidos: ')+failed;
+ }catch{$('indexerStatus').textContent=tr('Could not complete batch. Refresh installed providers.','No se pudo completar el lote. Actualiza los proveedores instalados.');}
+ finally{busy=false;$('indexerCancel').hidden=true;render();}
+};
