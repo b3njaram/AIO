@@ -55,7 +55,7 @@ def journal(i):
     p=i/'.fleet-maintenance.json'
     try:
         data=private_read(p,os.getuid())
-        if not isinstance(data,dict) or len(data)>100 or any(not re.fullmatch('[a-f0-9]{32}',k) for k in data):raise ValueError('Invalid maintenance history')
+        if not isinstance(data,dict) or len(data)>60 or any(not re.fullmatch('[a-f0-9]{32}',k) for k in data):raise ValueError('Invalid maintenance history')
         return data
     except FileNotFoundError:return {}
 def handle(i,q,operate):
@@ -72,7 +72,7 @@ def handle(i,q,operate):
             contact(i,{'action':'reject',**body});return {'state':'rejected'}
         history=journal(i)
         ident=approved['id']
-        if ident in history or len(history)>=100:raise ValueError('Request already handled or local history full')
+        if ident in history or len(history)>=60:raise ValueError('Request already handled or local history full')
         # Consume before claim; response loss never causes an automatic retry.
         history[ident]={'state':'claiming'};atomic(i/'.fleet-maintenance.json',history)
         claimed=contact(i,{'action':'claim',**body})

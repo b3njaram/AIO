@@ -26,7 +26,7 @@ def directory(p,uid=0,mode=0o700):
     p.mkdir(mode=mode,parents=False,exist_ok=True)
     s=p.lstat()
     if not stat.S_ISDIR(s.st_mode) or s.st_uid!=uid or s.st_mode&0o022:raise ValueError('Unsafe directory')
-    if p==ROOT:p.chmod(mode)
+    if p in (ROOT,ROOT.parent):p.chmod(mode)
 def write(p,data,mode=0o600,uid=None,gid=None):
     fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,mode)
     with os.fdopen(fd,'w') as out:
