@@ -1,0 +1,84 @@
+"""Private owner-only service diagnostics and account management."""
+import json,re,subprocess
+from pathlib import Path
+from diagnostics import inspect
+from active_instance import env
+from production_cutover import snapshot
+ROOT=Path(__file__).resolve().parents[1]
+RESTARTABLE={'dashboard','frontend','backend','prowlarr','torrserver','navidrome','jobbi-music','immich-server','immich-machine-learning','nextcloud','vaultwarden','vikunja','uptime-kuma','slskd','invidious','invidious-companion','pihole'}
+MOVIES="""import fs from 'node:fs';
+import {listAccounts,createAccount,updateAccount} from './admin.js';
+import {db} from './db.js';
+const q=JSON.parse(fs.readFileSync(0,'utf8'));
+if(q.action==='list'){
+ console.log(JSON.stringify(listAccounts().map(({id,username,isAdmin,disabled})=>({id,username,isAdmin,disabled}))));
+}else if(q.action==='create'){
+ db.transaction(()=>createAccount(q.username,q.password)).immediate();
+ console.log(JSON.stringify({ok:true}));
+}else{
+ db.transaction(()=>{
+  const u=listAccounts().find(x=>x.id===q.id);
+  if(!u||u.isAdmin)throw Error('Only ordinary accounts');
+  updateAccount(0,q.id,q.action,q.password);
+ }).immediate();
+ console.log(JSON.stringify({ok:true}));
+}
+"""
+def call(i,args,payload=None):
+    result=subprocess.run(['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args],input=payload,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT if args[0]=='logs' else subprocess.DEVNULL,timeout=90,check=True)
+    if len(result.stdout)>262144:raise ValueError('Response too large')
+    return result.stdout
+def installed(i):return set(env(i)['COMPOSE_PROFILES'].split(','))
+def password(v):
+    if not isinstance(v,str) or not 12<=len(v)<=128 or any(ord(c)<32 or ord(c)==127 for c in v):raise ValueError('Use 12–128 printable characters')
+    return v
+def username(v):
+    if not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,39}',v):raise ValueError('Invalid username')
+    return v
+def movie(i,q):
+    return json.loads(call(i,['exec','-T','backend','node','--input-type=module','-e',MOVIES],json.dumps(q)))
+def account(i,q):
+    app=q.get('app');action=q.get('action')
+    if app not in ('movies','files') or app not in installed(i):raise ValueError('Use native app administration')
+    if action=='list' and set(q)=={'app','action'}:
+        if app=='movies':return {'users':movie(i,{'action':'list'})}
+        result=json.loads(call(i,['exec','-T','-u','www-data','nextcloud','php','occ','user:list','--output=json']))
+        if not isinstance(result,dict):raise ValueError('Unexpected account response')
+        return {'users':[{'username':name} for name in sorted(result)]}
+    if q.get('consent') is not True:raise ValueError('Explicit owner approval required')
+    if action=='create' and set(q)=={'app','action','username','password','consent'}:
+        u=username(q['username']);pw=password(q['password'])
+        if app=='movies':return movie(i,{'action':'create','username':u,'password':pw})
+        call(i,['exec','-T','-u','www-data','nextcloud','sh','-c','IFS= read -r OC_PASS && export OC_PASS && exec php occ user:add --password-from-env -- "$1"','jobbi-account',u],pw+'\n')
+        return {'ok':True}
+    if app=='movies' and action in ('enable','disable','reset-password'):
+        keys={'app','action','id','consent'}|({'password'} if action=='reset-password' else set())
+        if set(q)!=keys or type(q['id']) is not int or not 1<=q['id']<=2147483647:raise ValueError('Invalid action')
+        data={'action':action,'id':q['id']}
+        if action=='reset-password':data['password']=password(q['password'])
+        return movie(i,data)
+    raise ValueError('Unsupported account operation')
+def diagnostics(i,q):
+    if q=={'action':'status'}:
+        d=inspect(i)
+        return {k:d[k] for k in ('at','data_free_percent','docker_free_percent','ram_gib','load_average','thermal_zones','services','alerts')}
+    name=q.get('service')
+    if not isinstance(name,str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}',name):raise ValueError('Invalid service')
+    row=next((x for x in snapshot(i) if x['service']==name),None)
+    if not row:raise ValueError('Service not installed')
+    if q=={'action':'restart','service':name,'consent':True} and q['consent'] is True:
+        if name not in RESTARTABLE:raise ValueError('Unsupported service')
+        call(i,['restart','--timeout','15',name])
+        after=next((x for x in snapshot(i) if x['service']==name),None)
+        if not after or after['id']!=row['id']:raise ValueError('Container identity changed')
+        return {'running':after['running'],'health':after['health']}
+    if q=={'action':'events','service':name}:
+        raw=call(i,['logs','--no-color','--tail','100','--since','30m',name])
+        counts={k:sum(bool(re.search(p,line,re.I)) for line in raw.splitlines()) for k,p in [('error',r'\b(error|fatal|panic|exception)\b'),('warning',r'\b(warn|warning)\b'),('timeout',r'\b(timeout|timed out)\b')]}
+        return {'counts':counts,'sample_lines':len(raw.splitlines())}
+    raise ValueError('Unsupported diagnostic operation')
+def handle(i,q):
+    if not isinstance(q,dict):raise ValueError('Invalid request')
+    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'restartable':sorted(RESTARTABLE)}
+    if 'app' in q:return account(i,q)
+    return diagnostics(i,q)

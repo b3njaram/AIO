@@ -55,6 +55,14 @@ def main():
             assert status['installed'] and not status['maintenance'] and not status['needsDbUpgrade'],status
             print('PASS: Nextcloud 32 to 33 migration preserved account access and file contents')
         return
+    # Test the real management adapter against the installed Nextcloud version.
+    from owner_management import handle
+    extra='managed'+secrets.token_hex(4);extra_pw=secrets.token_urlsafe(24)
+    assert handle(instance,{'app':'files','action':'create','username':extra,'password':extra_pw,'consent':True})['ok']
+    assert extra in {x['username'] for x in handle(instance,{'app':'files','action':'list'})['users']}
+    q=urllib.request.Request(base+'/remote.php/dav/files/'+extra+'/',method='PROPFIND',headers={'Authorization':'Basic '+base64.b64encode((extra+':'+extra_pw).encode()).decode(),'Depth':'0'})
+    with urllib.request.urlopen(q,timeout=20) as response:assert response.status==207
+    print('PASS: real managed Nextcloud standard user creation, listing and WebDAV authentication')
     # Exercise exact origin application and rollback before local WebDAV checks.
     import nextcloud_origin
     original=nextcloud_origin.read(instance)
