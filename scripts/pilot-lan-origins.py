@@ -40,6 +40,7 @@ def main():
         if soulseek_ui_available(i):proposed['apps'].append({'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files','es':'Mensajes, transferencias y archivos compartidos','url':'https://'+addr+':18092/'})
     from owner_console import enabled
     if enabled(i):proposed['owner_url']='https://'+addr+':18093/'
+    if 'movies' in apps:proposed['prowlarr_url']='https://'+addr+':'+str(int(env['PROWLARR_PORT']))+'/'
     try:
         prepare(i,proposed,updates)
         if 'files' in apps:nextcloud_origin.prepare(i,urls['files'],allow_lab=True)

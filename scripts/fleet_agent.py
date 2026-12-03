@@ -14,7 +14,7 @@ def identity(i):
     return env
 def valid_token(t):return isinstance(t,str) and bool(re.fullmatch(r"[A-Za-z0-9_-]{43}",t))
 def request(path,token,data):
-    if path not in ("/v1/enroll","/v1/agent/health","/v1/agent/revoke") or not valid_token(token):raise ValueError("Invalid request")
+    if path not in ("/v1/enroll","/v1/agent/health","/v1/agent/revoke","/v1/agent/ssh-support") or not valid_token(token):raise ValueError("Invalid request")
     c=http.client.HTTPSConnection(HOST,443,timeout=10,context=ssl.create_default_context())
     try:
         c.request("POST",path,body=json.dumps(data).encode(),headers={"Authorization":"Bearer "+token,"Content-Type":"application/json"})

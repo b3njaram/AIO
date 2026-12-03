@@ -1,12 +1,24 @@
 name: JobbiSoft Home connected installer image
 on:
   push:
-    branches: [release/jobbi-home-1.0-rc]
+    branches: [release/jobbi-home-1.0-rc, pilot/home-workspace-redesign, pilot/host-updates, pilot/management-qualification]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  regression:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/unit-regression.yml
+  browser:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/browser.yml
+  customer:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/pilot.yml
+    with:
+      full_stack: true
   iso:
+    needs: [regression, browser, customer]
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:
@@ -23,7 +35,7 @@ jobs:
           curl --fail --location --retry 3 --max-time 900 https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso -o /tmp/ubuntu.iso
           python3 scripts/make-laptop-iso.py --release-candidate --ubuntu-iso /tmp/ubuntu.iso --iso-sha256 97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8 --out /tmp/jobbi-rc
           git rev-parse HEAD > /tmp/jobbi-rc/REVISION
-          cp docs/{RELEASE-1.0-RC,HARDWARE-QUALIFICATION,OFFLINE-RECOVERY,SECURITY-REMEDIATION,COMMERCIAL-RELEASE-REVIEW,CUSTOMER-SERVICES-PILOT}.md /tmp/jobbi-rc/
+          cp docs/{RELEASE-1.0-RC,HARDWARE-QUALIFICATION,OFFLINE-RECOVERY,SECURITY-REMEDIATION,COMMERCIAL-RELEASE-REVIEW,CUSTOMER-SERVICES-PILOT,HOST-UPDATES,SSH-SUPPORT}.md /tmp/jobbi-rc/
           cd /tmp/jobbi-rc
           sha256sum -c SHA256SUMS
           cat SHA256SUMS

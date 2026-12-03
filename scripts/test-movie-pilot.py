@@ -30,6 +30,26 @@ def main():
         try:account_setup.create(instance,'movies',username,'pilot@example.invalid','wrong-password-fixture-123')
         except ValueError:pass
         else:raise AssertionError('Existing StreamHub account password reset unexpectedly')
+        # Exercise the exact owner-management adapter on the disposable movie app.
+        from owner_management import handle
+        extra='managed_'+secrets.token_hex(4);initial=secrets.token_urlsafe(24);replacement=secrets.token_urlsafe(24)
+        assert handle(instance,{'app':'movies','action':'create','username':extra,'password':initial,'consent':True})['ok']
+        users=handle(instance,{'app':'movies','action':'list'})['users'];row=next(x for x in users if x['username']==extra)
+        assert not row['isAdmin'] and not row['disabled']
+        assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':initial,'remember':False})[0]==200
+        def mutate(action,**fields):return handle(instance,{'app':'movies','action':action,'id':row['id'],'consent':True,**fields})
+        assert mutate('reset-password',password=replacement)['ok']
+        assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==200
+        assert mutate('disable')['ok']
+        assert next(x for x in handle(instance,{'app':'movies','action':'list'})['users'] if x['id']==row['id'])['disabled']
+        assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==401
+        assert mutate('enable')['ok']
+        assert account_setup.request(base,'/api/auth/login',{'username':extra,'password':replacement,'remember':False})[0]==200
+        admin=next(x for x in users if x['isAdmin'])
+        try:handle(instance,{'app':'movies','action':'disable','id':admin['id'],'consent':True})
+        except subprocess.CalledProcessError:pass
+        else:raise AssertionError('Administrator mutation was not denied')
+        print('PASS: real managed movie account create, login, reset, disable, enable and administrator protection')
         run('ffmpeg','-hide_banner','-loglevel','error','-f','lavfi','-i','color=c=blue:s=160x120:r=10','-t','2','-c:v','libx264','-pix_fmt','yuv420p','-movflags','+faststart',str(media))
         os.umask(0o077)
         a.fixture.write_text(json.dumps({'username':username,'password':password,'sha256':hashlib.sha256(media.read_bytes()).hexdigest()}))

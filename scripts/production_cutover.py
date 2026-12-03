@@ -107,16 +107,43 @@ def ready(i):
     for n in range(24):
         if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
             rows=snapshot(i)
-            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):return
+            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):
+                try:
+                    verify_vendor_readiness(i)
+                    return
+                except (ValueError,OSError,KeyError,TypeError):pass
         if n<23:time.sleep(5)
     raise ValueError('Restored services did not reach ready state')
+def verify_vendor_readiness(i):
+    """Read-only application checks for direct images without our health probes."""
+    release=json.loads((i/'release.json').read_text()) if (i/'release.json').is_file() else {}
+    selected=release.get('upstream_image_refs',{})
+    if not selected:return
+    from urllib.request import build_opener,ProxyHandler,HTTPRedirectHandler
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    opener=build_opener(ProxyHandler({}),NoRedirect())
+    settings=env(i)
+    probes={'nextcloud':('CLOUD_PORT','/status.php'),'immich-server':('PHOTO_PORT','/api/server/ping'),'vaultwarden':('VAULT_PORT','/alive'),'prowlarr':('PROWLARR_PORT','/ping')}
+    for name,(key,path) in probes.items():
+        if name not in selected:continue
+        port=int(settings[key])
+        if not 1024<=port<=65535:raise ValueError('Invalid application port')
+        with opener.open('http://127.0.0.1:'+str(port)+path,timeout=5) as response:
+            if response.status!=200:raise ValueError('Upstream application not ready')
+            if name=='nextcloud':
+                status=json.loads(response.read(65536))
+                if status.get('installed') is not True or status.get('maintenance') is not False or status.get('needsDbUpgrade') is not False:raise ValueError('Nextcloud migration incomplete')
+            elif name=='immich-server':
+                status=json.loads(response.read(65536))
+                if status.get('res')!='pong':raise ValueError('Immich not ready')
 def routes(cfg):
     return {x['id']:x.get('url','') for x in cfg['apps']}
 def rebind(source,target,archived_env,archived_cfg):
     """Preserve archived secrets and active host endpoints; change only network identity."""
     live=env(source);restored=env(target)
     current=json.loads((source/'dashboard.json').read_text())
-    if set(live.get('COMPOSE_PROFILES','').split(','))!=set(restored.get('COMPOSE_PROFILES','').split(',')) or routes(current)!=routes(archived_cfg) or current.get('owner_url')!=archived_cfg.get('owner_url'):raise ValueError('Backup app selection or private routes differ from production')
+    if set(live.get('COMPOSE_PROFILES','').split(','))!=set(restored.get('COMPOSE_PROFILES','').split(',')) or routes(current)!=routes(archived_cfg) or current.get('owner_url')!=archived_cfg.get('owner_url') or current.get('prowlarr_url')!=archived_cfg.get('prowlarr_url'):raise ValueError('Backup app selection or private routes differ from production')
     if any(live.get(k)!=archived_env.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Backup network origins differ from production')
     if any(restored.get(k)!=live.get(k) for k in ('OWNER_UID','OWNER_GID','BIND_IP')):raise ValueError('Backup operator or binding differs')
     for k in PORT_KEYS+ORIGINS:
@@ -224,8 +251,18 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         ae,ac,ar=metadata(files['instance.tar.gz'])
         target_release=json.loads(read_record(target/'release.json'))
         if update:
-            from release_updates import contract
-            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
+            from release_updates import contract,release_after,upstream_after
+            actual_images={k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}
+            if 'update_services' in mark:
+                selected=set(mark['update_services'])
+                if not selected or not selected<=set(actual_images):raise ValueError('Invalid update selection')
+                if 'upstream_images' in mark:
+                    if mark['update_tag']!='upstream' or set(mark['upstream_images'])!=selected:raise ValueError('Invalid upstream update record')
+                    expected=upstream_after(ar,set(actual_images),mark['upstream_images'])
+                else:expected=release_after(ar,set(actual_images),selected,mark['update_tag'])
+                release_valid=target_release==expected==mark.get('release_state')
+            else:release_valid=target_release.get('image_release')==mark.get('update_tag')
+            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or not release_valid or actual_images!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
         elif ar!=target_release:raise ValueError('Recovery archive release mismatch')
         if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name:raise ValueError('Recovery archive identity mismatch')
         compare(target)
@@ -234,7 +271,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         if any(x['running'] for x in tr) or (update and (any(x['running'] or x['restart']!='no' for x in current_source) or {x['id'] for x in current_source}!={x['id'] for x in sr})) or (not update and not any(x['running'] for x in sr)):raise ValueError('Source/candidate runtime state differs')
         # Preflight production origin compatibility before any service interruption.
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
-        if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
+        if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or cfg.get('prowlarr_url')!=ac.get('prowlarr_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
         validate(source)
         # Inspect actual compose bindings, not only .env. All trial ports must
         # be loopback and disjoint from the live project's production ports.

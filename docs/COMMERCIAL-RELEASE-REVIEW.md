@@ -21,3 +21,7 @@ Review the exact pinned revisions of every application and base image, including
 - [ ] Release-owner approval and evidence stored privately; no contractual or customer secrets in public Git.
 
 Do not designate the installation ISO as commercially released until these decisions and the technical release gates are recorded. This document records preliminary research and open decisions only.
+
+## Remote support and direct update qualification (2026-12-03)
+
+The Canonical OEM FAQ and intellectual property policy were rechecked: modified installer redistribution and preinstalled hardware require an applicable written decision. Tailscale's current Personal plan is for non-commercial use; its terms restrict resale. A customer-owned account is not a license to resell the service. The dedicated OpenSSH relay avoids dependence on Tailscale for authorized technician support, but its hosting terms and separate privacy/security obligations still apply. Disclose reporting, support-session consent, access scope, retention, revocation, and incident handling before sale. Direct vendor updates can change security posture and licensing; retain exact image identity and reassess redistribution obligations. GNU GPL/AGPL obligations depend on the actual covered work and distribution/network use. See https://www.gnu.org/licenses/gpl-faq.html and https://www.gnu.org/licenses/gpl-3.0.en.html. Obtain version-specific notices, corresponding source/build materials, and qualified legal review. No third-party agreement or production distribution approval has been obtained.
