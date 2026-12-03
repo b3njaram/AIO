@@ -1,10 +1,11 @@
 """Approved app-image releases, independent of root-owned host software updates.
 
-A published release is a deliberate distribution decision, not an upstream
-mutable latest tag. No code, command, filesystem path or URL is accepted from
-the browser. The same frozen deployment contract and source pins are required.
+Supports both published appliance bundles and explicitly chosen upstream vendor
+images. The browser supplies only a fixed application ID, never a registry,
+command or URL. Vendor tags are resolved to immutable digests before staging.
 """
-import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, fcntl, hashlib, json, os, platform, re, shutil, subprocess, sys, time, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from active_instance import env,resolve,read
 from private_origins import atomic_write
@@ -63,15 +64,217 @@ def fetch_manifest():
     return validate_manifest(json.loads(raw),tag)
 def contract(release):
     return {k:release[k] for k in ('aio_commit','customer_patch_version','source_pins')}
-def plan(i,m):
+APP_GROUPS={
+    'home':('JobbiSoft Home',{'dashboard','jobbi-storage-agent'}),
+    'music':('Jobbi Music',{'navidrome','jobbi-music','jobbi-social-db','slskd','invidious','invidious-db','invidious-companion'}),
+    'movies':('StreamHub / Prowlarr',{'backend','frontend','prowlarr','torrserver'}),
+    'photos':('Immich',{'immich-server','immich-machine-learning','immich-redis','immich-db'}),
+    'files':('Nextcloud',{'nextcloud','nextcloud-db'}),
+    'passwords':('Vaultwarden',{'vaultwarden'}),
+    'tasks':('Vikunja',{'vikunja','vikunja-db'}),
+    'dns':('Pi-hole',{'pihole'}),
+    'monitor':('Uptime Kuma',{'uptime-kuma'}),
+}
+def selected_services(names,group):
+    if group is None:return set(names)
+    if group not in APP_GROUPS:raise ValueError('Unknown application group')
+    selected=set(names)&APP_GROUPS[group][1]
+    if not selected:raise ValueError('Application is not installed')
+    return selected
+def installed_tag(release,name):
+    if name in release.get('upstream_image_refs',{}):return None
+    return release.get('app_image_releases',{}).get(name,release.get('image_release'))
+def release_after(release,all_names,selected,tag):
+    updated={**release}
+    versions={k:installed_tag(release,k) for k in all_names if installed_tag(release,k)}
+    for k in selected:versions[k]=tag
+    if set(versions)==set(all_names) and all(version(v)>=version(tag) for v in versions.values()):
+        updated['image_release']=min(versions.values(),key=version)
+    updated['app_image_releases']=versions
+    upstream={k:v for k,v in release.get('upstream_image_refs',{}).items() if k not in selected}
+    if upstream:updated['upstream_image_refs']=upstream;updated.pop('image_release',None)
+    else:updated.pop('upstream_image_refs',None)
+    return updated
+# Read-only upstream release discovery, independent of installation.
+UPSTREAM={
+    'photos':('immich-app/immich','immich-server'),
+    'files':('nextcloud/server','nextcloud'),
+    'passwords':('dani-garcia/vaultwarden','vaultwarden'),
+    'monitor':('louislam/uptime-kuma','uptime-kuma'),
+    'movies':('b3njaram/movies','frontend'),
+    'dns':('pi-hole/pi-hole','pihole'),
+    'tasks':('vikunja/vikunja','vikunja'),
+}
+# Fixed vendor repositories and stable channels; intentionally exclude databases,
+# custom JobbiSoft source builds, and infrastructure requiring schema migration.
+# Update Immich server and ML together on the same stable channel.
+VENDOR_IMAGES={
+    'music':{'navidrome':'docker.io/navidrome/navidrome:latest','slskd':'ghcr.io/slskd/slskd:latest'},
+    'movies':{'prowlarr':'docker.io/linuxserver/prowlarr:latest','torrserver':'docker.io/yourok/torrserver:latest'},
+    'photos':{'immich-server':'ghcr.io/immich-app/immich-server:release','immich-machine-learning':'ghcr.io/immich-app/immich-machine-learning:release'},
+    'files':{'nextcloud':'docker.io/library/nextcloud:apache'},
+    'passwords':{'vaultwarden':'docker.io/vaultwarden/server:alpine'},
+    'tasks':{'vikunja':'docker.io/vikunja/vikunja:latest'},
+    'dns':{'pihole':'docker.io/pihole/pihole:latest'},
+    'monitor':{'uptime-kuma':'docker.io/louislam/uptime-kuma:2'},
+}
+def vendor_selection(names,group):
+    if group is not None and group not in VENDOR_IMAGES:raise ValueError('No direct vendor channel for this application')
+    mapping={k:v for key,images in VENDOR_IMAGES.items() if group is None or key==group for k,v in images.items() if k in names}
+    if not mapping:raise ValueError('No installed vendor applications selected')
+    if ('immich-server' in mapping)!=('immich-machine-learning' in mapping):raise ValueError('Immich requires both application images')
+    return mapping
+def canonical_repo(repo):
+    if repo.startswith('docker.io/'):return repo
+    if repo.startswith(('ghcr.io/','quay.io/')):return repo
+    if '/' not in repo:return 'docker.io/library/'+repo
+    return 'docker.io/'+repo
+def vendor_digest(tag,repo_digests):
+    repo=tag.rsplit(':',1)[0]
+    matches=set()
+    for value in repo_digests:
+        if not isinstance(value,str) or '@' not in value:continue
+        name,digest=value.rsplit('@',1)
+        if canonical_repo(name)==repo and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(repo+'@'+digest)
+    if len(matches)!=1:raise ValueError('Vendor image digest could not be uniquely resolved')
+    return matches.pop()
+def vendor_tag_allowed(tag):
+    if tag in {v for mapping in VENDOR_IMAGES.values() for v in mapping.values()}:return True
+    if not isinstance(tag,str) or ':' not in tag:return False
+    repo,version_tag=tag.rsplit(':',1)
+    if repo=='docker.io/library/nextcloud':return bool(re.fullmatch(r'[1-9][0-9]{0,2}-apache',version_tag))
+    return repo in {v.rsplit(':',1)[0] for v in VENDOR_IMAGES.get('photos',{}).values()} and bool(re.fullmatch(r'v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}',version_tag))
+def vendor_manifest_digest(document,arch):
+    if arch not in ('amd64','arm64'):raise ValueError('Unsupported appliance architecture')
+    rows=document if isinstance(document,list) else [document]
+    matches=set()
+    for row in rows:
+        if not isinstance(row,dict):continue
+        descriptor=row.get('Descriptor') or {}
+        if not isinstance(descriptor,dict):continue
+        target=descriptor.get('platform') or {}
+        if target and (target.get('os')!='linux' or target.get('architecture')!=arch):continue
+        if not target and isinstance(document,list):continue
+        digest=descriptor.get('digest','')
+        if isinstance(digest,str) and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(digest)
+    if len(matches)!=1:raise ValueError('Vendor platform manifest could not be uniquely resolved')
+    return matches.pop()
+def remote_vendor_ref(tag):
+    if not vendor_tag_allowed(tag):raise ValueError('Unknown vendor image')
+    arch={'x86_64':'amd64','aarch64':'arm64','amd64':'amd64','arm64':'arm64'}.get(platform.machine())
+    raw=subprocess.check_output(['docker','manifest','inspect','--verbose',tag],text=True,stderr=subprocess.DEVNULL,timeout=18)
+    if len(raw)>2*1024*1024:raise ValueError('Oversized manifest')
+    return tag.rsplit(':',1)[0]+'@'+vendor_manifest_digest(json.loads(raw),arch)
+def pull_vendor(tag):
+    ref=remote_vendor_ref(tag)
+    if not DIGEST.fullmatch(ref) or ref.split('@')[0]!=tag.rsplit(':',1)[0]:raise ValueError('Invalid vendor image reference')
+    run_network(['docker','pull',ref],phase='Downloading upstream vendor image')
+    return ref,cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])
+def latest_release(repo):
+    if repo not in {r for r,_ in UPSTREAM.values()}:raise ValueError('Unknown upstream repository')
+    req=urllib.request.Request('https://api.github.com/repos/'+repo+'/releases/latest',headers={'User-Agent':'JobbiSoft-Home-VersionCheck/1','Accept':'application/json'})
+    with urllib.request.urlopen(req,timeout=5) as response:
+        raw=response.read(65537)
+        if len(raw)>65536:raise ValueError('Oversized version response')
+        data=json.loads(raw)
+    tag=data.get('tag_name')
+    return tag if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag) else None
+def nextcloud_major(i):
+    port=int(env(i)['CLOUD_PORT'])
+    if not 1024<=port<=65535:raise ValueError('Invalid Nextcloud port')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    with opener.open('http://127.0.0.1:'+str(port)+'/status.php',timeout=5) as response:
+        status=json.loads(response.read(65536))
+    match=re.fullmatch(r'([1-9][0-9]{0,2})\.[0-9]+\.[0-9]+(?:\.[0-9]+)?',status.get('version',''))
+    if not match or status.get('installed') is not True or status.get('maintenance') is not False or status.get('needsDbUpgrade') is not False:raise ValueError('Nextcloud must be healthy before updating')
+    return int(match[1])
+def nextcloud_channel(current,latest,already_current):
+    if type(current) is not int or type(latest) is not int or not 1<=current<=latest<=999:raise ValueError('Invalid Nextcloud version sequence')
+    return str(min(current+int(already_current),latest))+'-apache'
+def matched_vendor_tags(mapping,i=None,release=None):
+    mapping=dict(mapping)
+    if 'immich-server' in mapping:
+        tag=latest_release('immich-app/immich')
+        if not tag:raise ValueError('Could not confirm a matching stable Immich version')
+        version_tag='v'+tag.lstrip('v')
+        for k in ('immich-server','immich-machine-learning'):mapping[k]=mapping[k].rsplit(':',1)[0]+':'+version_tag
+    if 'nextcloud' in mapping:
+        if i is None:raise ValueError('Nextcloud requires an installed version check')
+        current=nextcloud_major(i);latest=numeric_version(latest_release('nextcloud/server'))
+        if not latest:raise ValueError('Could not confirm a stable Nextcloud release')
+        same=remote_vendor_ref('docker.io/library/nextcloud:'+str(current)+'-apache')
+        already_current=(release or {}).get('upstream_image_refs',{}).get('nextcloud')==same
+        mapping['nextcloud']='docker.io/library/nextcloud:'+nextcloud_channel(current,latest[0],already_current)
+    return mapping
+def vendor_check(key,names,release,i):
+    if not (names&set(VENDOR_IMAGES.get(key,{}))):return {}
+    try:
+        mapping=matched_vendor_tags(vendor_selection(names,key),i,release)
+        refs={k:remote_vendor_ref(v) for k,v in mapping.items()}
+        previous=release.get('upstream_image_refs',{})
+        state='current' if all(previous.get(k)==v for k,v in refs.items()) else 'available'
+        return {'vendor_state':state,'vendor_candidates':refs}
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        return {'vendor_state':'unknown','vendor_candidates':{}}
+def upstream_after(release,all_names,images):
+    if not images or not set(images)<=set(all_names):raise ValueError('Invalid upstream selection')
+    allowed={k:v.rsplit(':',1)[0] for group in VENDOR_IMAGES.values() for k,v in group.items()}
+    if any(k not in allowed or not DIGEST.fullmatch(v) or v.split('@')[0]!=allowed[k] for k,v in images.items()):raise ValueError('Invalid upstream digest map')
+    updated={**release}
+    updated['app_image_releases']={k:installed_tag(release,k) for k in all_names if k not in images and installed_tag(release,k)}
+    updated.pop('image_release',None)
+    updated['upstream_image_refs']={**release.get('upstream_image_refs',{}),**images}
+    return updated
+VERSION_TEXT=re.compile(r'v?[0-9]+\.[0-9]+\.[0-9]+')
+def numeric_version(value):
+    if isinstance(value,str) and VERSION_TEXT.fullmatch(value):
+        return tuple(map(int,value.lstrip('v').split('.')))
+    return None
+def upstream_info(key,rows):
+    if key not in UPSTREAM:return {}
+    repo,service=UPSTREAM[key]
+    row=next((r for r in rows if r['service']==service),None)
+    if not row:return {}
+    current=None;latest=None
+    try:
+        cid=row['id']
+        if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container identity')
+        label=subprocess.check_output(['docker','inspect','--format','{{index .Config.Labels "org.opencontainers.image.version"}}',cid],text=True,stderr=subprocess.DEVNULL,timeout=5).strip()
+        if numeric_version(label):current=label
+    except (OSError,KeyError,ValueError,subprocess.SubprocessError):pass
+    try:
+        latest=latest_release(repo)
+    except (OSError,ValueError,TypeError):pass
+    return {'upstream_installed':current,'upstream_latest':latest,'upstream_newer':bool(current and latest and numeric_version(latest)>numeric_version(current))}
+def groups(i,manifest=None):
+    r=json.loads((i/'release.json').read_text())
+    rows=cutover.snapshot(i)
+    names={x['service'] for x in rows}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
+        upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r,i)},keys)))
+    result=[]
+    for key,(label,services) in APP_GROUPS.items():
+        chosen=names&services
+        if not chosen:continue
+        versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
+        p=plan(i,manifest,key,rows=rows) if manifest else {'state':'no_release'}
+        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),'vendor_services':sorted(chosen&set(VENDOR_IMAGES.get(key,{}))),'vendor_images':{k:v for k,v in r.get('upstream_image_refs',{}).items() if k in chosen},**upstream.get(key,{})})
+    return result
+def plan(i,m,group=None,rows=None):
     r=json.loads((i/'release.json').read_text())
     installed=r.get('image_release')
-    if installed and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
+    if installed and not r.get('upstream_image_refs') and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    rows=cutover.snapshot(i);names={x['service'] for x in rows}
+    rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows};selected=selected_services(names,group)
+    tags=[installed_tag(r,n) for n in selected]
+    if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(names)}
+    return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(selected),'all_services':sorted(names)}
 def job(anchor):
     p=anchor/JOB
     if not p.exists():return {'state':'idle'}
@@ -90,12 +293,14 @@ def pull_image(reference):
     ident=cutover.out(['docker','image','inspect','--format','{{.Id}}',reference])
     if not re.fullmatch(r'sha256:[a-f0-9]{64}',ident):raise ValueError('Invalid downloaded image identity')
     return ident
-def apply_images(target,images,identities,tag):
+def apply_images(target,images,identities,tag,upstream=False):
     # All original bind mounts, environment, credentials, named volumes and
     # service definitions remain untouched. Only the exact image overlay changes.
     previous=json.loads((target/'image-inventory.json').read_text())
-    if set(previous['services'])!=set(images) or set(images)!=set(identities):raise ValueError('Image coverage mismatch')
-    overlay={'services':{}}
+    if not images or not set(images)<=set(previous['services']) or set(images)!=set(identities):raise ValueError('Image coverage mismatch')
+    overlay=json.loads((target/'deployment/recovery-images.json').read_text())
+    if set(overlay['services'])!=set(previous['services']):raise ValueError('Restored image coverage mismatch')
+    expected={k:v['id'] for k,v in previous['services'].items()};expected.update(identities)
     for name,ref in images.items():
         identity=identities[name]
         if cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])!=identity:raise ValueError('Downloaded image identity changed')
@@ -105,11 +310,12 @@ def apply_images(target,images,identities,tag):
     cutover.run(cutover.ctl(target,'create','--force-recreate','--no-build','--pull','never'),900)
     cutover.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(target),'--record'],120)
     current=json.loads((target/'image-inventory.json').read_text())
-    if {k:v['id'] for k,v in current['services'].items()}!=identities:raise ValueError('Candidate does not contain all approved images')
-    release=json.loads((target/'release.json').read_text());release['image_release']=tag
+    if {k:v['id'] for k,v in current['services'].items()}!=expected:raise ValueError('Candidate image set differs from selected update and retained images')
+    before=json.loads((target/'release.json').read_text())
+    release=upstream_after(before,set(expected),images) if upstream else release_after(before,set(expected),set(images),tag)
     cutover.write(target/'release.json',release)
     mark=cutover.private_json(target/cutover.MARK)
-    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':identities})
+    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':expected,'update_services':sorted(images),'release_state':release,**({'upstream_images':images} if upstream else {})})
 def preflight(i,b):
     backup_drive_client.check(b)
     root=Path(cutover.out(['docker','info','--format','{{.DockerRootDir}}']))
@@ -152,13 +358,23 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
-    i=resolve(anchor);m=manifest if manifest is not None else fetch_manifest()
-    if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
-    validate_manifest(m,tag);p=plan(i,m)
-    if p['state']!='available':raise ValueError('No compatible newer release')
+    i=resolve(anchor)
+    if upstream:
+        if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
+        current=cutover.snapshot(i);names={x['service'] for x in current}
+        if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in current):raise ValueError('Restore service health first')
+        vendor=matched_vendor_tags(vendor_selection(names,group),i,json.loads((i/'release.json').read_text()))
+        p={'services':sorted(vendor),'all_services':sorted(names)}
+        images={}
+    else:
+        m=manifest if manifest is not None else fetch_manifest()
+        if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
+        validate_manifest(m,tag);p=plan(i,m,group)
+        if p['state']!='available':raise ValueError('No compatible newer release')
+        images={k:m['images'][k] for k in p['services']}
     preflight(i,b)
     from backup_mount import mount_identity
     backup_identity=mount_identity(b)
@@ -166,17 +382,32 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         if mount_identity(b)!=backup_identity:raise ValueError('Backup disk changed or disconnected')
         backup_drive_client.check(b,backup_identity)
     write_job(anchor,'downloading',tag)
-    images={k:m['images'][k] for k in p['services']}
     identities={}
     try:
-        for name,ref in images.items():
-            write_job(anchor,'downloading',tag,name)
-            identities[name]=pull_image(ref)
+        if upstream:
+            resolved={}
+            for name,vendor_tag in vendor.items():
+                write_job(anchor,'downloading',tag,name)
+                ref,identity=pull_vendor(vendor_tag)
+                if not re.fullmatch('sha256:[a-f0-9]{64}',identity):raise ValueError('Invalid vendor image identity')
+                cid=next(x['id'] for x in current if x['service']==name)
+                if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container ID')
+                old=subprocess.check_output(['docker','inspect','--format','{{.Image}}',cid],text=True,timeout=15).strip()
+                resolved[name]=(ref,identity)
+                if old!=identity:images[name]=ref;identities[name]=identity
+            if set(images)&{'immich-server','immich-machine-learning'}:
+                for name in ('immich-server','immich-machine-learning'):images[name],identities[name]=resolved[name]
+            if not images:
+                write_job(anchor,'current',tag);return job(anchor)
+        else:
+            for name,ref in images.items():
+                write_job(anchor,'downloading',tag,name)
+                identities[name]=pull_image(ref)
         preflight(i,b);check_disk()
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.
         sr=cutover.snapshot(i)
-        if {x['service'] for x in sr}!=set(images) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
+        if {x['service'] for x in sr}!=set(p['all_services']) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
         candidate='recovered-update-'+str(time.time_ns())[-16:]
         journal={'source':i.name,'candidate':candidate,'tag':tag,'source_rows':sr}
         cutover.write(anchor/PENDING,journal)
@@ -197,7 +428,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         cutover.run([sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(i.parent),'--name',candidate,'--base-port','19080'],3600)
         cutover.record_candidate(i,target,archive)
         write_job(anchor,'installing',tag)
-        apply_images(target,images,identities,tag)
+        apply_images(target,images,identities,tag,upstream=upstream)
         check_disk();backup_drive_client.check(archive,backup_identity)
         write_job(anchor,'activating',tag)
         cutover.promote(anchor,i,candidate,b,True,update_rows=sr)

@@ -21,6 +21,11 @@ class Tests(unittest.TestCase):
         self.assertIn('listen 192.168.1.166:18092 ssl;',c)
         self.assertIn('proxy_pass http://127.0.0.1:18092;',c)
         self.assertNotIn('50300',c)
+    def test_native_prowlarr_route(self):
+        c=m.config('192.168.1.166','192.168.1.20',prowlarr=True)
+        self.assertIn('listen 192.168.1.166:18084 ssl;',c)
+        self.assertIn('proxy_pass http://127.0.0.1:18084;',c)
+        self.assertEqual(c.count('deny all;'),10)
     def test_reject_nonprivate(self):
         with self.assertRaises(ValueError):m.config('8.8.8.8','192.168.1.20')
         with self.assertRaises(ValueError):m.config('192.168.1.20','192.168.1.20')

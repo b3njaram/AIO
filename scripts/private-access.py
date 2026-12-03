@@ -18,7 +18,7 @@ def hostname(raw):
     return host
 def routes(env,config,host,base,invidious=False,soulseek=False,owner=False):
     host=hostname(host)
-    if not 1024<=base<=(65523 if owner else 65524 if soulseek else 65525):raise ValueError('Use a dedicated HTTPS base port between 1024 and 65525')
+    if not 1024<=base<=(65522 if 'movies' in {a['id'] for a in config['apps']} else 65523 if owner else 65524 if soulseek else 65525):raise ValueError('Use a dedicated HTTPS base port between 1024 and 65525')
     if env.get('BIND_IP')!='127.0.0.1':raise ValueError('Use loopback-only application bindings')
     selected={'dashboard'}|{a['id'] for a in config['apps']}
     if 'dns' in selected:
@@ -37,6 +37,10 @@ def routes(env,config,host,base,invidious=False,soulseek=False,owner=False):
     if invidious:result['invidious']={'port':base+10,'target':'http://127.0.0.1:18091','url':'https://'+host+':'+str(base+10)}
     if soulseek:result['soulseek']={'port':base+11,'target':'http://127.0.0.1:18092','url':'https://'+host+':'+str(base+11)}
     if owner:result['owner']={'port':base+12,'target':'http://127.0.0.1:18093','url':'https://'+host+':'+str(base+12)}
+    if 'movies' in selected:
+        port=int(env['PROWLARR_PORT'])
+        if not 1024<=port<=65535:raise ValueError('Invalid Prowlarr port')
+        result['prowlarr']={'port':base+13,'target':'http://127.0.0.1:'+str(port),'url':'https://'+host+':'+str(base+13)}
     if len({x['target'] for x in result.values()})!=len(result):raise ValueError('Duplicate backend ports')
     reserved={int(y['target'].rsplit(':',1)[1]) for y in result.values()}
     if 'dns' in selected:reserved.add(int(env['DNS_LISTEN_PORT']))
@@ -129,6 +133,7 @@ def main():
     if sl and not any(app['id']=='soulseek' for app in cfg['apps']):
         cfg['apps'].append({'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files','es':'Mensajes, transferencias y archivos compartidos','url':plan['soulseek']['url']})
     if 'owner' in plan:cfg['owner_url']=plan['owner']['url']+'/'
+    if 'prowlarr' in plan:cfg['prowlarr_url']=plan['prowlarr']['url']+'/'
     media=invidious_origin.desired(i,plan['invidious']['url']) if iv else None
     changes={}
     if 'movies' in plan:changes['MOVIE_HTTPS']='true'

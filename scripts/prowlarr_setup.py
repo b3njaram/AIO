@@ -23,7 +23,11 @@ def client(i,env):
                 raw=res.read(8*1024*1024+1)
                 if len(raw)>8*1024*1024:raise ValueError('Response too large')
                 return json.loads(raw) if raw.strip() else None
-        except (OSError,ValueError) as exc:
+        except urllib.error.HTTPError as exc:
+            raise ValueError('Prowlarr HTTP '+str(exc.code)) from None
+        except TimeoutError:
+            raise ValueError('Provider request timed out') from None
+        except (OSError,ValueError):
             raise ValueError('Local Prowlarr operation failed') from None
     return call
 
@@ -110,7 +114,10 @@ def handle(call,request):
     payload.pop('id',None)
     payload['fields']=[{**f,**({'value':values[f['name']]} if f.get('name') in values else {})} for f in row.get('fields',[])]
     try:call('/api/v1/indexer/test',payload)
-    except ValueError:return {'created':False,'tested':False,'state':'test_failed'}
+    except ValueError as exc:
+        reason=str(exc)
+        if not re.fullmatch(r'Prowlarr HTTP [0-9]{3}|Provider request timed out|Local Prowlarr operation failed',reason):reason='Provider rejected the test or did not respond'
+        return {'created':False,'tested':False,'state':'test_failed','reason':reason}
     try:created=call('/api/v1/indexer',payload)
     except ValueError:return {'created':False,'tested':True,'state':'creation_unconfirmed'}
     if not isinstance(created,dict) or not isinstance(created.get('id'),int):

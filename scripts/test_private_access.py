@@ -35,6 +35,11 @@ class Tests(unittest.TestCase):
         self.assertEqual(p['soulseek']['target'],'http://127.0.0.1:18092')
         self.assertEqual(p['soulseek']['port'],19454)
         with self.assertRaises(ValueError):m.routes(e,{'apps':[{'id':'soulseek'}]},'customer.example.ts.net',19443)
+    def test_native_prowlarr_route(self):
+        e={**self.env,'MOVIE_PORT':'18083','PROWLARR_PORT':'18084'}
+        p=m.routes(e,{'apps':[{'id':'movies'}]},'customer.example.ts.net',19443)
+        self.assertEqual(p['prowlarr']['target'],'http://127.0.0.1:18084')
+        self.assertEqual(p['prowlarr']['port'],19456)
     def test_refusals(self):
         for host in ('example.com','x.ts.net/abc','x.ts.net;touch'):
             with self.assertRaises(ValueError):m.routes(self.env,self.config,host,19443)

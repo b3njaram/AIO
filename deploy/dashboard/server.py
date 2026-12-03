@@ -74,6 +74,7 @@ class Handler(BaseHTTPRequestHandler):
         elif self.path == '/api/config':
             safe = {'name':CONFIG['name'], 'apps':[{k:v for k,v in a.items() if k!='probe'} for a in CONFIG['apps']]}
             if isinstance(CONFIG.get('owner_url'),str):safe['owner_url']=CONFIG['owner_url']
+            if isinstance(CONFIG.get('prowlarr_url'),str):safe['prowlarr_url']=CONFIG['prowlarr_url']
             self.send(json.dumps(safe).encode(), 'application/json')
         elif self.path == '/api/status':
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:

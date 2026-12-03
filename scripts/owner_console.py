@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Dedicated owner operations: fixed instance, fixed commands, no Docker socket in UI."""
-import argparse, fcntl, hashlib, hmac, http.server, ipaddress, json, os, re, secrets, subprocess, threading, time, urllib.request, urllib.parse
+import argparse, fcntl, hashlib, hmac, http.server, http.client, ipaddress, json, os, re, secrets, subprocess, threading, time, urllib.request, urllib.parse
 from pathlib import Path
 from private_origins import atomic_write
 from provisioning_retry import run_network
@@ -115,13 +115,25 @@ def operate(i,data):
     if action=='updates' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from owner_recovery import request as recovery_request
         return recovery_request(i,{'operation':'updates','request':data['request']})
+    anchor=i
     try:i=resolve(i)
     except ValueError:
         if action=='status' and set(data)=={'action'}:return {'tmdb':False,'soulseek':False,'prowlarr':False,'cutover_pending':True}
         raise
     environment(i)
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
-    if action=='status' and set(data)=={'action'}:return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(',')}
+    if action=='status' and set(data)=={'action'}:
+        import fleet_agent
+        try: fleet=fleet_agent.status(anchor)
+        except (OSError,ValueError,TypeError): fleet='review'
+        return {'tmdb':bool(environment(i).get('TMDB_API_KEY')),'soulseek':(i/'data/pilot-media/soulseek.json').is_file(),'prowlarr':'movies' in environment(i)['COMPOSE_PROFILES'].split(','),'fleet_agent':fleet}
+    if action=='fleet' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        import fleet_agent
+        q=data['request']
+        if q=={'action':'disable'}:return {'state':fleet_agent.operate(i,'disable',credential_instance=anchor)}
+        if set(q)=={'action','code','consent'} and q['action']=='enable' and q['consent'] is True:
+            return {'state':fleet_agent.operate(i,'enable',q['code'],True,credential_instance=anchor)}
+        raise ValueError('Invalid enrollment request')
     if action=='indexers' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:
@@ -149,7 +161,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/healthz':self.send(200,b'ok','text/plain');return
         if not allowed_host(self.headers.get('Host','')):self.send(403,{'error':'Private HTTPS only'});return
-        files={'/':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
+        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
         if urllib.parse.urlsplit(self.path).path not in files:self.send(404,{'error':'Not found'});return
         name,mime=files[urllib.parse.urlsplit(self.path).path];self.send(200,(ROOT/'scripts'/name).read_bytes(),mime)
     def do_POST(self):
@@ -164,7 +176,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(lengths)!=1 or not 0<int(lengths[0])<=4096:raise ValueError('Invalid request')
             data=json.loads(self.rfile.read(int(lengths[0])))
             self.send(200,operate(self.server.instance,data))
-        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
             self.send(409,{'error':'Operation failed or maintenance is busy. Check settings or contact support.'})
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('--create-code',action='store_true');a=p.parse_args()

@@ -1,0 +1,57 @@
+"""Browser fixture for direct update navigation, consent and feed independence."""
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+ROOT=Path(__file__).resolve().parent
+token='a'*43
+calls=[]
+group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
+def route(r):
+    path=r.request.url.split('jobbi-fixture.test',1)[1]
+    assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
+    if path in assets:
+        name,mime=assets[path];r.fulfill(status=200,content_type=mime,body=(ROOT/name).read_text());return
+    if path!='/api/action':r.fulfill(status=404);return
+    assert r.request.headers['authorization']=='Bearer '+token
+    data=r.request.post_data_json;calls.append(data)
+    action=data['action'];q=data.get('request',{})
+    if action=='status':payload={'tmdb':True,'soulseek':True,'prowlarr':True,'fleet_agent':'disabled'}
+    elif action=='recovery':payload={'configured':True,'mounts':[],'backups':[],'production':'fixture','candidates':[]}
+    elif action=='updates':
+        if q['action']=='check':r.fulfill(status=503);return
+        if q['action']=='groups':payload={'groups':[group]}
+        elif q['action']=='status':payload={'state':'idle','running':False,'pending':False}
+        elif q['action']=='upstream':payload={'state':'complete'}
+        else:raise AssertionError(q)
+    elif action=='fleet':payload={'state':'enabled'}
+    else:raise AssertionError(action)
+    r.fulfill(status=200,content_type='application/json',body=json.dumps(payload))
+with sync_playwright() as pw:
+    browser=pw.chromium.launch()
+    page=browser.new_page(viewport={'width':1440,'height':900})
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.route('http://jobbi-fixture.test/**',route)
+    page.goto('http://jobbi-fixture.test/updates')
+    page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
+    expect(page.locator('#fleetCard')).to_be_hidden()
+    expect(page.locator('#upstreamAll')).to_be_enabled()
+    direct=page.get_by_role('button',name='Update from upstream')
+    expect(direct).to_be_enabled()
+    page.once('dialog',lambda d:d.dismiss());direct.click()
+    assert not any(x.get('request',{}).get('action')=='upstream' for x in calls)
+    page.once('dialog',lambda d:d.accept());direct.click()
+    expect(direct).to_be_enabled()
+    assert {'action':'updates','request':{'action':'upstream','group':'photos','consent':True}} in calls
+    page.goto('http://jobbi-fixture.test/')
+    page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#fleetCard')).to_be_visible()
+    expect(page.locator('#updates')).to_be_hidden()
+    page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
+    expect(page.locator('#fleetState')).to_have_text('Connected')
+    for width in (1440,768,390):
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+    assert not errors,errors
+    browser.close()
+print('PASS: independent upstream UI, owner consent, dedicated updates route, Fleet enrollment and responsive layout (mock external operations)')

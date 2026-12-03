@@ -1,12 +1,24 @@
 name: JobbiSoft Home connected installer image
 on:
   push:
-    branches: [release/jobbi-home-1.0-rc]
+    branches: [release/jobbi-home-1.0-rc, pilot/home-workspace-redesign]
   workflow_dispatch:
 permissions:
   contents: read
 jobs:
+  regression:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/unit-regression.yml
+  browser:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/browser.yml
+  customer:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/pilot.yml
+    with:
+      full_stack: true
   iso:
+    needs: [regression, browser, customer]
     runs-on: ubuntu-24.04
     timeout-minutes: 100
     steps:

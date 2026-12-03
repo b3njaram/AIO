@@ -129,6 +129,7 @@ def main():
     (dest/'.env').write_text(''.join(k+'='+v+'\n' for k,v in env.items()));(dest/'.env').chmod(0o600)
     cfg['name']='Jobbi Home · '+a.name
     cfg.pop('owner_url',None)
+    cfg.pop('prowlarr_url',None)
     # Do not carry host-specific enrollment tokens or private routes to a clone.
     for app in cfg['apps']:
         app.pop('url',None)
