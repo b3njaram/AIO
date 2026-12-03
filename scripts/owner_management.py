@@ -123,6 +123,30 @@ def support_bundle(instance):
         'services': services,
     }
 
+EVENT_TYPES = (
+    ('error', re.compile(r'\b(error|fatal|panic|exception)\b', re.I)),
+    ('warning', re.compile(r'\b(warn|warning)\b', re.I)),
+    ('timeout', re.compile(r'\b(timeout|timed out)\b', re.I)),
+)
+LOG_TIMESTAMP = re.compile(r'\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?Z')
+
+
+def diagnostic_events(instance, service, minutes):
+    if type(minutes) is not int or minutes not in (5, 15, 30):
+        raise ValueError('Select an available diagnostic window')
+    raw = call(instance, ['logs', '--no-color', '--no-log-prefix', '--timestamps',
+                          '--tail', '100', '--since', str(minutes) + 'm', service])
+    events = []
+    for line in raw.splitlines():
+        timestamp, _, message = line.partition(' ')
+        if not LOG_TIMESTAMP.fullmatch(timestamp):
+            continue
+        for name, pattern in EVENT_TYPES:
+            if pattern.search(message):
+                events.append({'at': timestamp, 'type': name})
+    return {'events': events}
+
+
 def diagnostics(i,q):
     if q == {'action': 'support-bundle'}:
         return support_bundle(i)
@@ -139,6 +163,8 @@ def diagnostics(i,q):
         after=next((x for x in snapshot(i) if x['service']==name),None)
         if not after or after['id']!=row['id']:raise ValueError('Container identity changed')
         return {'running':after['running'],'health':after['health']}
+    if set(q) == {'action', 'service', 'minutes'} and q['action'] == 'timeline':
+        return diagnostic_events(i, name, q['minutes'])
     if q=={'action':'events','service':name}:
         raw=call(i,['logs','--no-color','--tail','100','--since','30m',name])
         counts={k:sum(bool(re.search(p,line,re.I)) for line in raw.splitlines()) for k,p in [('error',r'\b(error|fatal|panic|exception)\b'),('warning',r'\b(warn|warning)\b'),('timeout',r'\b(timeout|timed out)\b')]}

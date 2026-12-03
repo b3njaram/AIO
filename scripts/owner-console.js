@@ -7,7 +7,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -146,7 +146,7 @@ var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
  $('managementPanel').hidden=!managementPage;
- for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['usersTitle','User management','Usuarios'],['usersHelp','Manage StreamHub and Nextcloud accounts. Other apps retain native administration.','Administra cuentas de StreamHub y Nextcloud. Las demás apps conservan su administración nativa.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
+ for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['diagnosticsWindowLabel','Event window','Intervalo de eventos'],['diagnosticsFilterLabel','Filter events','Filtrar eventos'],['diagnosticsLiveLabel','Refresh selected events automatically','Actualizar eventos seleccionados automáticamente'],['usersTitle','User management','Usuarios'],['usersHelp','Manage StreamHub and Nextcloud accounts. Other apps retain native administration.','Administra cuentas de StreamHub y Nextcloud. Las demás apps conservan su administración nativa.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
  for(const id of ['diagnosticsRefresh','diagnosticsDownload','accountList','accountAdd'])$(id).disabled=busy;
 }
 $('diagnosticsDownload').onclick=()=>action(async()=>{
@@ -170,13 +170,33 @@ async function loadManagement(){
  $('accountCreate').hidden=!managementCaps.account_apps.length;$('accountList').hidden=!managementCaps.account_apps.length;
  await refreshDiagnostics();if(managementCaps.account_apps.length)await refreshAccounts();
 }
+let diagnosticTimeline=[], diagnosticService='';
+async function loadDiagnosticTimeline(service){
+ const response=await managementApi({action:'timeline',service,minutes:Number($('diagnosticsWindow').value)});
+ diagnosticService=service;
+ diagnosticTimeline=response.events;
+ $('diagnosticsTimelineTitle').textContent=service+' · '+response.events.length+' '+tr('events','eventos');
+ renderDiagnosticTimeline();
+}
+if(managementPage)setInterval(()=>{
+ if(token&&diagnosticService&&$('diagnosticsLive').checked)action(()=>loadDiagnosticTimeline(diagnosticService));
+},15000);
+function renderDiagnosticTimeline(){
+ const query=$('diagnosticsFilter').value.trim().toLowerCase();
+ const labels={error:tr('Error','Error'),warning:tr('Warning','Advertencia'),timeout:tr('Timeout','Tiempo de espera')};
+ const rows=diagnosticTimeline.map(event=>event.at+' · '+labels[event.type]);
+ $('diagnosticsTimeline').replaceChildren(...rows.filter(line=>line.toLowerCase().includes(query)).map(line=>{
+  const item=document.createElement('li');item.textContent=line;return item;
+ }));
+}
+$('diagnosticsFilter').oninput=renderDiagnosticTimeline;
 async function refreshDiagnostics(){
  const d=await managementApi({action:'status'});
  $('diagnosticsSummary').textContent=tr('Data free: ','Datos libres: ')+d.data_free_percent+'% · '+tr('RAM available: ','RAM disponible: ')+(d.ram_gib.MemAvailable??'—')+' GiB · '+(d.alerts||[]).join('; ');
  const host=$('diagnosticsRows');host.replaceChildren();
  for(const s of d.services){
   const row=document.createElement('div');row.className='management-row';const label=document.createElement('strong');label.textContent=s.Service;const info=document.createElement('span');info.textContent=s.State+' · '+(s.Health||'—');row.append(label,info);
-  row.append(managementButton(tr('Recent events','Eventos recientes'),async()=>{const e=await managementApi({action:'events',service:s.Service});info.textContent=JSON.stringify(e.counts)+' · '+e.sample_lines+' lines'}));
+  row.append(managementButton(tr('Recent events','Eventos recientes'),()=>loadDiagnosticTimeline(s.Service)));
   if(managementCaps.restartable.includes(s.Service))row.append(managementButton(tr('Restart','Reiniciar'),async()=>{if(!confirm(tr('Restart this service?','¿Reiniciar este servicio?')))return;await managementApi({action:'restart',service:s.Service,consent:true});await refreshDiagnostics()}));
   host.append(row);
  }

@@ -33,6 +33,7 @@ def route(r):
             assert sorted(q['passwords'])==['files','movies']
             assert q['passwords']['files']!=q['passwords']['movies']
             payload={'results':{'files':'created','movies':'needs_review'}}
+        elif q['action']=='timeline':payload={'events':[{'at':'2026-12-03T18:00:00Z','type':'warning'}]}
         elif q['action']=='restart':payload={'running':True,'health':'healthy'}
         else:raise AssertionError(q)
     elif action=='host_update_status':payload={'phase':'idle','installed':'c'*40,'trust_configured':True}
@@ -88,6 +89,10 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept())
     page.locator('#accountAdd').click()
     expect(page.locator('#managementNotice')).to_contain_text('Check the account list before retrying')
+    page.get_by_role('button',name='Recent events',exact=True).click()
+    expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
+    page.locator('#diagnosticsFilter').fill('no result')
+    expect(page.locator('#diagnosticsTimeline li')).to_have_count(0)
     with page.expect_download() as bundle:
         page.locator('#diagnosticsDownload').click()
     assert json.loads(bundle.value.path().read_text())['kind']=='jobbi-owner-support'

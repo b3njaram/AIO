@@ -68,3 +68,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(result, {'ok': True})
         self.assertNotIn(secret, str(call.call_args.args[1]))
         self.assertEqual(call.call_args.args[2], secret + '\n')
+
+    def test_timeline_returns_fixed_categories_without_container_text(self):
+        service = {'service': 'backend'}
+        log = '2026-12-03T18:00:00.123Z ERROR private token=hidden\ncontinuation secret'
+        with patch.object(m, 'snapshot', return_value=[service]), patch.object(m, 'call', return_value=log) as call:
+            request = {'action': 'timeline', 'service': 'backend', 'minutes': 15}
+            with self.assertRaises(ValueError):
+                m.handle(Path('/fixture'), {**request, 'minutes': 10000})
+            call.assert_not_called()
+            self.assertEqual(m.handle(Path('/fixture'), request), {
+                'events': [{'at': '2026-12-03T18:00:00.123Z', 'type': 'error'}],
+            })
+            self.assertIn('100', call.call_args.args[1])
