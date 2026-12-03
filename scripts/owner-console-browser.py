@@ -8,7 +8,7 @@ calls=[]
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
     path=r.request.url.split('jobbi-fixture.test',1)[1]
-    assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
+    assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
         name,mime=assets[path];r.fulfill(status=200,content_type=mime,body=(ROOT/name).read_text());return
     if path!='/api/action':r.fulfill(status=404);return
@@ -24,6 +24,12 @@ def route(r):
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
+    elif action=='management':
+        if q['action']=='capabilities':payload={'account_apps':['movies'],'restartable':['backend']}
+        elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
+        elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
+        elif q['action']=='restart':payload={'running':True,'health':'healthy'}
+        else:raise AssertionError(q)
     elif action=='host_update_status':payload={'phase':'idle','installed':'c'*40,'trust_configured':True}
     elif action=='ssh_support':
         if q['action']=='status':payload={'state':'ready','relay':'relay.example.com'}
@@ -66,6 +72,10 @@ with sync_playwright() as pw:
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+    page.goto('http://jobbi-fixture.test/management');page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
+    page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
+    expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls
     assert not errors,errors
     browser.close()
 print('PASS: independent upstream UI, owner consent, dedicated updates route, Fleet enrollment and responsive layout (mock external operations)')
