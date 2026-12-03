@@ -1,4 +1,4 @@
-"""CI-only test of the guided quote and preserved calculator/download workflow."""
+"""CI-only test of the guided quote and preserved calculator/clipboard workflow."""
 import json,subprocess,sys,time,urllib.request
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
@@ -46,8 +46,10 @@ def main():
                 expect(page.locator('#reviewPrice')).to_have_text(page.locator('#livePrice').inner_text())
                 expect(page.locator('#reviewConfig')).to_contain_text('2 TB · 16 GB')
                 expect(page.locator('#reviewWarning')).not_to_contain_text('below the recommended')
-                with page.expect_download() as manual:page.locator('#export').click()
-                manual_data=json.loads(Path(manual.value.path()).read_text())
+                page.context.grant_permissions(['clipboard-read','clipboard-write'])
+                page.locator('#export').click();expect(page.locator('#jsonStatus')).to_have_text('JSON copied')
+                manual_data=json.loads(page.locator('#quoteJSON').input_value())
+                assert json.loads(page.evaluate('navigator.clipboard.readText()'))==manual_data
                 assert manual_data['ramGB']==16 and manual_data['ramMode']=='manual' and manual_data['recommendedHardware']['ram']==16 and manual_data['ssdGB']==256 and manual_data['recommendedHardware']['dataTB']==1
                 page.locator('[data-step="0"]').click()
                 page.locator('#ram').select_option('0')
@@ -79,8 +81,9 @@ def main():
                 page.locator('#next').click()
                 expect(page.locator('#reviewPrice')).to_have_text(page.locator('#livePrice').inner_text())
                 expect(page.locator('#stats')).to_be_visible()
-                with page.expect_download() as d:page.locator('#export').click()
-                data=json.loads(Path(d.value.path()).read_text())
+                page.locator('#export').click();expect(page.locator('#jsonStatus')).to_have_text('JSON copied')
+                data=json.loads(page.evaluate('navigator.clipboard.readText()'))
+                assert data==json.loads(page.locator('#quoteJSON').input_value())
                 assert data['requestedTB']==12 and data['supportMonths']==12 and 'dns' in data['apps']
                 assert data['recommendedHardware']['cores']==6 and data['recommendedHardware']['ssdGB']==256 and data['ramGB']==16 and data['ssdGB']==256
                 assert page.locator('#request').get_attribute('href').startswith('mailto:')
