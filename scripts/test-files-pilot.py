@@ -62,7 +62,17 @@ def main():
     assert extra in {x['username'] for x in handle(instance,{'app':'files','action':'list'})['users']}
     q=urllib.request.Request(base+'/remote.php/dav/files/'+extra+'/',method='PROPFIND',headers={'Authorization':'Basic '+base64.b64encode((extra+':'+extra_pw).encode()).decode(),'Depth':'0'})
     with urllib.request.urlopen(q,timeout=20) as response:assert response.status==207
-    print('PASS: real managed Nextcloud standard user creation, listing and WebDAV authentication')
+    managed={'app':'files','username':extra}
+    assert handle(instance,{**managed,'action':'inspect'})['managed']
+    assert handle(instance,{**managed,'action':'disable','consent':True})['ok']
+    assert handle(instance,{**managed,'action':'inspect'})['disabled']
+    assert handle(instance,{**managed,'action':'enable','consent':True})['ok']
+    assert not handle(instance,{**managed,'action':'inspect'})['disabled']
+    new_password=secrets.token_urlsafe(24)
+    assert handle(instance,{**managed,'action':'reset-password','password':new_password,'consent':True})['ok']
+    q.add_header('Authorization','Basic '+base64.b64encode((extra+':'+new_password).encode()).decode())
+    with urllib.request.urlopen(q,timeout=20) as response:assert response.status==207
+    print('PASS: real managed Nextcloud account creation, disable, enable, reset and WebDAV authentication')
     # Exercise exact origin application and rollback before local WebDAV checks.
     import nextcloud_origin
     original=nextcloud_origin.read(instance)

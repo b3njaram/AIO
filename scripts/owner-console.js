@@ -187,6 +187,26 @@ async function refreshAccounts(){
  for(const u of d.users){const row=document.createElement('div');row.className='management-row';const name=document.createElement('strong');name.textContent=u.username;row.append(name);
  if(app==='movies'){const info=document.createElement('span');info.textContent=u.isAdmin?tr('Administrator','Administrador'):u.disabled?tr('Disabled','Deshabilitado'):tr('Enabled','Habilitado');row.append(info);
  if(!u.isAdmin){row.append(managementButton(u.disabled?tr('Enable','Habilitar'):tr('Disable','Deshabilitar'),async()=>{if(!confirm(tr('Change account access?','¿Cambiar acceso de cuenta?')))return;await managementApi({app,action:u.disabled?'enable':'disable',id:u.id,consent:true});await refreshAccounts()}));row.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{const pw=$('accountPassword').value;$('accountPassword').value='';if(pw.length<12||!confirm(tr('Reset this user password?','¿Restablecer contraseña?')))return;await managementApi({app,action:'reset-password',id:u.id,password:pw,consent:true});await refreshAccounts()}));}}
+ if(app==='files')row.append(managementButton(tr('Account controls','Controles de cuenta'),async()=>{
+  const info=await managementApi({app,action:'inspect',username:u.username});
+  const controls=document.createElement('div');
+  if(!info.managed){
+   controls.textContent=tr('Manage this account in Nextcloud.','Administra esta cuenta en Nextcloud.');
+  }else{
+   const change=info.disabled?'enable':'disable';
+   const access=info.disabled?tr('Enable','Habilitar'):tr('Disable','Deshabilitar');
+   controls.append(managementButton(access,async()=>{
+    if(!confirm(tr('Change account access?','¿Cambiar acceso de cuenta?')))return;
+    await managementApi({app,action:change,username:u.username,consent:true});await refreshAccounts();
+   }));
+   controls.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{
+    const password=$('accountPassword').value;$('accountPassword').value='';
+    if(password.length<12||!confirm(tr('Reset this user password?','¿Restablecer contraseña?')))return;
+    await managementApi({app,action:'reset-password',username:u.username,password,consent:true});await refreshAccounts();
+   }));
+  }
+  row.lastElementChild.replaceWith(controls);
+ }));
  host.append(row);}
 }
 $('diagnosticsRefresh').onclick=()=>action(refreshDiagnostics);$('accountList').onclick=()=>action(refreshAccounts);$('accountApp').onchange=()=>action(refreshAccounts);

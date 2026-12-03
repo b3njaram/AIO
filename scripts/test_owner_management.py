@@ -45,3 +45,26 @@ class Tests(unittest.TestCase):
             result = m.handle(Path('/fixture'), data)
         self.assertEqual(result, {'results': {'movies': 'created', 'files': 'needs_review'}})
         self.assertEqual(create.call_count, 2)
+
+    def test_nextcloud_refuses_grouped_and_external_accounts(self):
+        request = {'app': 'files', 'action': 'disable', 'username': 'fixture', 'consent': True}
+        for groups, backend in [(['admin'], 'Database'), ([], 'LDAP')]:
+            info = {'user_id': 'fixture', 'groups': groups, 'enabled': True, 'backend': backend}
+            with patch.object(m, 'installed', return_value={'files'}), patch.object(
+                m, 'call', return_value=json.dumps(info)
+            ) as call:
+                with self.assertRaises(ValueError):
+                    m.handle(Path('/fixture'), request)
+                self.assertEqual(call.call_count, 1)
+
+    def test_nextcloud_reset_uses_stdin(self):
+        info = {'user_id': 'fixture', 'groups': [], 'enabled': True, 'backend': 'Database'}
+        secret = 'fixture-nextcloud-password'
+        with patch.object(m, 'installed', return_value={'files'}), patch.object(
+            m, 'call', side_effect=[json.dumps(info), '']
+        ) as call:
+            result = m.handle(Path('/fixture'), {'app': 'files', 'action': 'reset-password',
+                                               'username': 'fixture', 'password': secret, 'consent': True})
+        self.assertEqual(result, {'ok': True})
+        self.assertNotIn(secret, str(call.call_args.args[1]))
+        self.assertEqual(call.call_args.args[2], secret + '\n')

@@ -37,6 +37,44 @@ def username(v):
     return v
 def movie(i,q):
     return json.loads(call(i,['exec','-T','backend','node','--input-type=module','-e',MOVIES],json.dumps(q)))
+NEXTCLOUD_OCC = ('exec', '-T', '-u', 'www-data', 'nextcloud', 'php', 'occ')
+NEXTCLOUD_PASSWORD_RESET = (
+    'IFS= read -r OC_PASS && export OC_PASS && '
+    'exec php occ user:resetpassword --password-from-env -- "$1"'
+)
+
+
+def nextcloud_account(instance, request):
+    action = request['action']
+    name = username(request.get('username'))
+    fields = {'app', 'action', 'username'}
+    if action != 'inspect':
+        fields.add('consent')
+    if action == 'reset-password':
+        fields.add('password')
+    if set(request) != fields:
+        raise ValueError('Invalid Nextcloud account request')
+    info = json.loads(call(instance, [*NEXTCLOUD_OCC, 'user:info', '--output=json', '--', name]))
+    if not isinstance(info, dict) or info.get('user_id') != name or type(info.get('enabled')) is not bool:
+        raise ValueError('Unexpected Nextcloud user record')
+    groups = info.get('groups')
+    if not isinstance(groups, list) or any(not isinstance(group, str) for group in groups):
+        raise ValueError('Unexpected Nextcloud group record')
+    managed = not groups and info.get('backend') == 'Database'
+    if action == 'inspect':
+        return {'username': name, 'disabled': not info['enabled'], 'managed': managed}
+    if not managed:
+        raise ValueError('Use native administration for privileged or external accounts')
+    if action == 'reset-password':
+        secret = password(request['password'])
+        call(instance, ['exec', '-T', '-u', 'www-data', 'nextcloud', 'sh', '-c',
+                        NEXTCLOUD_PASSWORD_RESET, 'jobbi-account', name], secret + '\n')
+    else:
+        operation = {'enable': 'user:enable', 'disable': 'user:disable'}[action]
+        call(instance, [*NEXTCLOUD_OCC, operation, '--', name])
+    return {'ok': True}
+
+
 def account(i,q):
     app=q.get('app');action=q.get('action')
     if app not in ('movies','files') or app not in installed(i):raise ValueError('Use native app administration')
@@ -45,12 +83,16 @@ def account(i,q):
         result=json.loads(call(i,['exec','-T','-u','www-data','nextcloud','php','occ','user:list','--output=json']))
         if not isinstance(result,dict):raise ValueError('Unexpected account response')
         return {'users':[{'username':name} for name in sorted(result)]}
+    if app == 'files' and action == 'inspect':
+        return nextcloud_account(i, q)
     if q.get('consent') is not True:raise ValueError('Explicit owner approval required')
     if action=='create' and set(q)=={'app','action','username','password','consent'}:
         u=username(q['username']);pw=password(q['password'])
         if app=='movies':return movie(i,{'action':'create','username':u,'password':pw})
         call(i,['exec','-T','-u','www-data','nextcloud','sh','-c','IFS= read -r OC_PASS && export OC_PASS && exec php occ user:add --password-from-env -- "$1"','jobbi-account',u],pw+'\n')
         return {'ok':True}
+    if app == 'files' and action in ('enable', 'disable', 'reset-password'):
+        return nextcloud_account(i, q)
     if app=='movies' and action in ('enable','disable','reset-password'):
         keys={'app','action','id','consent'}|({'password'} if action=='reset-password' else set())
         if set(q)!=keys or type(q['id']) is not int or not 1<=q['id']<=2147483647:raise ValueError('Invalid action')
