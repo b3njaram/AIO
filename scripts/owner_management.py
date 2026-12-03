@@ -75,8 +75,30 @@ def nextcloud_account(instance, request):
     return {'ok': True}
 
 
+def photo_accounts(instance, request):
+    action = request.get('action')
+    fields = {'app', 'action', 'admin_email', 'admin_password'}
+    if action == 'create':
+        fields.update(('name', 'email', 'password', 'consent'))
+    if action not in ('list', 'create') or set(request) != fields or 'photos' not in installed(instance):
+        raise ValueError('Invalid Immich account request')
+    for field in ('admin_email', 'email') if action == 'create' else ('admin_email',):
+        value = request[field]
+        if not isinstance(value, str) or len(value) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
+            raise ValueError('Enter a valid email address')
+    if not isinstance(request['admin_password'], str) or not 1 <= len(request['admin_password']) <= 256:
+        raise ValueError('Enter the Immich administrator password')
+    if action == 'create':
+        if request['consent'] is not True or not isinstance(request['name'], str) or not 1 <= len(request['name'].strip()) <= 100:
+            raise ValueError('A name and owner approval are required')
+        password(request['password'])
+    script = (ROOT / 'scripts/immich_accounts.cjs').read_text()
+    return json.loads(call(instance, ['exec', '-T', 'immich-server', 'node', '-e', script], json.dumps(request)))
+
+
 def account(i,q):
     app=q.get('app');action=q.get('action')
+    if app == 'photos':return photo_accounts(i, q)
     if app not in ('movies','files') or app not in installed(i):raise ValueError('Use native app administration')
     if action=='list' and set(q)=={'app','action'}:
         if app=='movies':return {'users':movie(i,{'action':'list'})}
@@ -194,7 +216,7 @@ def create_accounts(instance, request):
 
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
-    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'restartable':sorted(RESTARTABLE)}
+    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
     if 'app' in q:return account(i,q)

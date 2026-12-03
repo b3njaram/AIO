@@ -97,6 +97,19 @@ def photos(env,instance,fixture,recover):
     login=js(base,'/auth/login','POST',{'email':email,'password':pw})
     check(login.get('isAdmin') is True,'Expected photo admin')
     h={'Authorization':'Bearer '+login['accessToken']}
+    from owner_management import account
+    ordinary = 'library-fixture@example.invalid'
+    admin = dict(app='photos', admin_email=email, admin_password=pw)
+    if not recover:
+        fixture['ordinary_photo_password'] = secrets.token_urlsafe(24)
+        result = account(instance, {**admin, 'action':'create', 'email':ordinary, 'name':'Library fixture',
+                                    'password':fixture['ordinary_photo_password'], 'consent':True})
+        check(result.get('ok') is True, 'Photo account creation failed')
+    users = account(instance, {**admin, 'action':'list'})['users']
+    check(any(u['email'] == ordinary and u['isAdmin'] is False for u in users), 'Ordinary photo account missing')
+    session = js(base,'/auth/login','POST',{'email':ordinary,'password':fixture['ordinary_photo_password']})
+    check(session.get('isAdmin') is False, 'Photo user unexpectedly privileged')
+    check(request(base,'/admin/users',headers={'Authorization':'Bearer '+session['accessToken']})[0] in (401,403), 'Photo user could list accounts')
     payload=png()
     if not recover:
         date=dt.datetime.now(dt.timezone.utc).isoformat().replace('+00:00','Z')

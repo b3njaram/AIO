@@ -3,6 +3,19 @@ from unittest.mock import patch
 from pathlib import Path
 import owner_management as m
 class Tests(unittest.TestCase):
+    def test_photo_administration_keeps_credentials_on_stdin(self):
+        request = dict(app='photos', action='create', admin_email='owner@example.invalid',
+                       admin_password='admin secret', name='Fixture', email='photo@example.invalid',
+                       password='fixture-password', consent=True)
+        with patch.object(m,'installed',return_value={'photos'}),patch.object(m,'call',return_value='{"ok":true}') as command:
+            for bad in ({'consent':1},{'isAdmin':True},{'email':'bad'},{'password':'short'}):
+                with self.assertRaises(ValueError):m.handle(Path('/fixture'),{**request,**bad})
+            command.assert_not_called()
+            self.assertEqual(m.handle(Path('/fixture'),request),{'ok':True})
+            self.assertEqual(json.loads(command.call_args.args[2]),request)
+            for secret in ('fixture-password','admin secret'):
+                self.assertNotIn(secret,str(command.call_args.args[1]))
+
     def test_accounts(self):
         with patch.object(m,'installed',return_value={'movies','files'}),patch.object(m,'call',return_value='{"ok":true}') as call:
             for app,u,consent in [('movies','test',False),('files','--admin',True)]:
