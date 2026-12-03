@@ -12,3 +12,6 @@ Enter the code at the hidden prompt. The host must already have a recent health 
     python3 /opt/jobbi-aio/scripts/fleet_agent.py /srv/jobbi-data/laptop-test disable
 
 If the remote endpoint is unreachable, local reporting stops; ask the technician to revoke the server credential. The admin website remains private and only the receiver is published. No update execution or remote technician session is implemented by this phase. Physical and cross-network qualification are required.
+
+## Temporary SSH support (pilot)
+See [SSH-SUPPORT.md](SSH-SUPPORT.md). This is a separate customer-initiated session, not part of health enrollment. The appliance does not create a standing remote shell or automatically start SSH support after reboot.
