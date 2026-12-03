@@ -29,6 +29,27 @@ class UpdateTests(unittest.TestCase):
                 data['images'].pop('uptime-kuma');self.assertEqual(m.plan(i,data)['state'],'incompatible')
                 (i/'release.json').write_text(json.dumps({**r,'image_release':'jobbi-home-v2.0.0'}))
                 self.assertEqual(m.plan(i,data)['state'],'current')
+    def test_group_selection_and_partial_version_tracking(self):
+        r={'aio_commit':'a'*40,'customer_patch_version':7,'source_pins':{}}
+        tag='jobbi-home-v1.2.3'
+        names={'dashboard','uptime-kuma'}
+        self.assertEqual(m.selected_services(names,'monitor'),{'uptime-kuma'})
+        with self.assertRaises(ValueError):m.selected_services(names,'photos')
+        partial=m.release_after(r,names,{'uptime-kuma'},tag)
+        self.assertNotIn('image_release',partial)
+        self.assertEqual(m.installed_tag(partial,'uptime-kuma'),tag)
+        self.assertIsNone(m.installed_tag(partial,'dashboard'))
+        complete=m.release_after(partial,names,{'dashboard'},tag)
+        self.assertEqual(complete['image_release'],tag)
+    def test_group_plan_does_not_mark_other_apps_current(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);data=manifest();r=data['compatible'][0]
+            rows=[{'service':'dashboard','running':True},{'service':'uptime-kuma','running':True}]
+            (i/'release.json').write_text(json.dumps(m.release_after(r,{'dashboard','uptime-kuma'},{'uptime-kuma'},data['tag'])))
+            with patch.object(m.cutover,'snapshot',return_value=rows):
+                self.assertEqual(m.plan(i,data,'monitor')['state'],'current')
+                self.assertEqual(m.plan(i,data,'home')['services'],['dashboard'])
+                self.assertEqual(m.plan(i,data)['state'],'available')
     def test_update_requires_consent(self):
         with patch.object(m,'fetch_manifest') as fetch:
             with self.assertRaises(ValueError):m.apply(Path('/unused'),Path('/unused'),'jobbi-home-v1.2.3',False)

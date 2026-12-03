@@ -63,15 +63,56 @@ def fetch_manifest():
     return validate_manifest(json.loads(raw),tag)
 def contract(release):
     return {k:release[k] for k in ('aio_commit','customer_patch_version','source_pins')}
-def plan(i,m):
+APP_GROUPS={
+    'home':('JobbiSoft Home',{'dashboard','jobbi-storage-agent'}),
+    'music':('Jobbi Music',{'navidrome','jobbi-music','jobbi-social-db','slskd','invidious','invidious-db','invidious-companion'}),
+    'movies':('StreamHub / Prowlarr',{'backend','frontend','prowlarr','torrserver'}),
+    'photos':('Immich',{'immich-server','immich-machine-learning','immich-redis','immich-db'}),
+    'files':('Nextcloud',{'nextcloud','nextcloud-db'}),
+    'passwords':('Vaultwarden',{'vaultwarden'}),
+    'tasks':('Vikunja',{'vikunja','vikunja-db'}),
+    'dns':('Pi-hole',{'pihole'}),
+    'monitor':('Uptime Kuma',{'uptime-kuma'}),
+}
+def selected_services(names,group):
+    if group is None:return set(names)
+    if group not in APP_GROUPS:raise ValueError('Unknown application group')
+    selected=set(names)&APP_GROUPS[group][1]
+    if not selected:raise ValueError('Application is not installed')
+    return selected
+def installed_tag(release,name):
+    return release.get('app_image_releases',{}).get(name,release.get('image_release'))
+def release_after(release,all_names,selected,tag):
+    updated={**release}
+    versions={k:installed_tag(release,k) for k in all_names if installed_tag(release,k)}
+    for k in selected:versions[k]=tag
+    if set(versions)==set(all_names) and all(version(v)>=version(tag) for v in versions.values()):
+        updated['image_release']=min(versions.values(),key=version)
+    updated['app_image_releases']=versions
+    return updated
+def groups(i,manifest=None):
+    r=json.loads((i/'release.json').read_text())
+    names={x['service'] for x in cutover.snapshot(i)}
+    result=[]
+    for key,(label,services) in APP_GROUPS.items():
+        chosen=names&services
+        if not chosen:continue
+        versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
+        p=plan(i,manifest,key) if manifest else {'state':'no_release'}
+        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available')})
+    return result
+def plan(i,m,group=None):
     r=json.loads((i/'release.json').read_text())
     installed=r.get('image_release')
     if installed and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    rows=cutover.snapshot(i);names={x['service'] for x in rows}
+    rows=cutover.snapshot(i);names={x['service'] for x in rows};selected=selected_services(names,group)
+    tags=[installed_tag(r,n) for n in selected]
+    if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(names)}
+    return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(selected),'all_services':sorted(names)}
 def job(anchor):
     p=anchor/JOB
     if not p.exists():return {'state':'idle'}
@@ -94,8 +135,10 @@ def apply_images(target,images,identities,tag):
     # All original bind mounts, environment, credentials, named volumes and
     # service definitions remain untouched. Only the exact image overlay changes.
     previous=json.loads((target/'image-inventory.json').read_text())
-    if set(previous['services'])!=set(images) or set(images)!=set(identities):raise ValueError('Image coverage mismatch')
-    overlay={'services':{}}
+    if not images or not set(images)<=set(previous['services']) or set(images)!=set(identities):raise ValueError('Image coverage mismatch')
+    overlay=json.loads((target/'deployment/recovery-images.json').read_text())
+    if set(overlay['services'])!=set(previous['services']):raise ValueError('Restored image coverage mismatch')
+    expected={k:v['id'] for k,v in previous['services'].items()};expected.update(identities)
     for name,ref in images.items():
         identity=identities[name]
         if cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])!=identity:raise ValueError('Downloaded image identity changed')
@@ -105,11 +148,11 @@ def apply_images(target,images,identities,tag):
     cutover.run(cutover.ctl(target,'create','--force-recreate','--no-build','--pull','never'),900)
     cutover.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(target),'--record'],120)
     current=json.loads((target/'image-inventory.json').read_text())
-    if {k:v['id'] for k,v in current['services'].items()}!=identities:raise ValueError('Candidate does not contain all approved images')
-    release=json.loads((target/'release.json').read_text());release['image_release']=tag
+    if {k:v['id'] for k,v in current['services'].items()}!=expected:raise ValueError('Candidate image set differs from selected update and retained images')
+    release=release_after(json.loads((target/'release.json').read_text()),set(expected),set(images),tag)
     cutover.write(target/'release.json',release)
     mark=cutover.private_json(target/cutover.MARK)
-    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':identities})
+    cutover.write(target/cutover.MARK,{**mark,'update_tag':tag,'base_release':contract(release),'images':expected,'update_services':sorted(images),'release_state':release})
 def preflight(i,b):
     backup_drive_client.check(b)
     root=Path(cutover.out(['docker','info','--format','{{.DockerRootDir}}']))
@@ -152,12 +195,12 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor);m=manifest if manifest is not None else fetch_manifest()
     if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
-    validate_manifest(m,tag);p=plan(i,m)
+    validate_manifest(m,tag);p=plan(i,m,group)
     if p['state']!='available':raise ValueError('No compatible newer release')
     preflight(i,b)
     from backup_mount import mount_identity
@@ -176,7 +219,7 @@ def apply(anchor,b,tag,confirmed,manifest=None):
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.
         sr=cutover.snapshot(i)
-        if {x['service'] for x in sr}!=set(images) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
+        if {x['service'] for x in sr}!=set(p['all_services']) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
         candidate='recovered-update-'+str(time.time_ns())[-16:]
         journal={'source':i.name,'candidate':candidate,'tag':tag,'source_rows':sr}
         cutover.write(anchor/PENDING,journal)

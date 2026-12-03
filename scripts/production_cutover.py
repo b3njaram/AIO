@@ -116,7 +116,7 @@ def rebind(source,target,archived_env,archived_cfg):
     """Preserve archived secrets and active host endpoints; change only network identity."""
     live=env(source);restored=env(target)
     current=json.loads((source/'dashboard.json').read_text())
-    if set(live.get('COMPOSE_PROFILES','').split(','))!=set(restored.get('COMPOSE_PROFILES','').split(',')) or routes(current)!=routes(archived_cfg) or current.get('owner_url')!=archived_cfg.get('owner_url'):raise ValueError('Backup app selection or private routes differ from production')
+    if set(live.get('COMPOSE_PROFILES','').split(','))!=set(restored.get('COMPOSE_PROFILES','').split(',')) or routes(current)!=routes(archived_cfg) or current.get('owner_url')!=archived_cfg.get('owner_url') or current.get('prowlarr_url')!=archived_cfg.get('prowlarr_url'):raise ValueError('Backup app selection or private routes differ from production')
     if any(live.get(k)!=archived_env.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Backup network origins differ from production')
     if any(restored.get(k)!=live.get(k) for k in ('OWNER_UID','OWNER_GID','BIND_IP')):raise ValueError('Backup operator or binding differs')
     for k in PORT_KEYS+ORIGINS:
@@ -224,8 +224,15 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         ae,ac,ar=metadata(files['instance.tar.gz'])
         target_release=json.loads(read_record(target/'release.json'))
         if update:
-            from release_updates import contract
-            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or target_release.get('image_release')!=mark.get('update_tag') or {k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
+            from release_updates import contract,release_after
+            actual_images={k:v['id'] for k,v in json.loads(read_record(target/'image-inventory.json',limit=1048576))['services'].items()}
+            if 'update_services' in mark:
+                selected=set(mark['update_services'])
+                if not selected or not selected<=set(actual_images):raise ValueError('Invalid update selection')
+                expected=release_after(ar,set(actual_images),selected,mark['update_tag'])
+                release_valid=target_release==expected==mark.get('release_state')
+            else:release_valid=target_release.get('image_release')==mark.get('update_tag')
+            if h['backup']!=str(archive) or contract(ar)!=mark.get('base_release') or contract(target_release)!=contract(ar) or not release_valid or actual_images!=mark.get('images'):raise ValueError('Updated candidate identity mismatch')
         elif ar!=target_release:raise ValueError('Recovery archive release mismatch')
         if ae['INSTANCE_DIR']!=str(source) or ae['COMPOSE_PROJECT_NAME']!='jobbi-'+source.name:raise ValueError('Recovery archive identity mismatch')
         compare(target)
@@ -234,7 +241,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         if any(x['running'] for x in tr) or (update and (any(x['running'] or x['restart']!='no' for x in current_source) or {x['id'] for x in current_source}!={x['id'] for x in sr})) or (not update and not any(x['running'] for x in sr)):raise ValueError('Source/candidate runtime state differs')
         # Preflight production origin compatibility before any service interruption.
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
-        if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
+        if routes(cfg)!=routes(ac) or cfg.get('owner_url')!=ac.get('owner_url') or cfg.get('prowlarr_url')!=ac.get('prowlarr_url') or any(live.get(k)!=ae.get(k) for k in PORT_KEYS+ORIGINS):raise ValueError('Archive has different private routes; restore-point handoff requires review')
         validate(source)
         # Inspect actual compose bindings, not only .env. All trial ports must
         # be loopback and disjoint from the live project's production ports.

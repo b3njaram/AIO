@@ -70,11 +70,12 @@ def request(anchor,data):
             import release_updates as updates
             q=data['request']
             if q=={'action':'check'}:return updates.check(anchor)
+            if q=={'action':'groups'}:return {'groups':updates.groups(resolve(anchor),updates.fetch_manifest())}
             if q=={'action':'resume','consent':True}:updates.resume_original(anchor);return updates.job(anchor)
-            if isinstance(q,dict) and set(q)=={'action','tag','consent'} and q['action']=='apply' and q['consent'] is True:
+            if isinstance(q,dict) and set(q) in ({'action','tag','consent'},{'action','tag','consent','group'}) and q['action']=='apply' and q['consent'] is True:
                 i=resolve(anchor);b=destination(i)
                 if b is None:raise ValueError('Select independent backup drive before updating')
-                return updates.apply(anchor,b,q['tag'],True)
+                return updates.apply(anchor,b,q['tag'],True,group=q.get('group'))
             raise ValueError('Invalid update request')
         if op=='rollback' and set(data)=={'operation','consent'}:
             rollback(anchor,data['consent'])

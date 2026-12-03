@@ -68,7 +68,7 @@ async function runCutover(request){const poll=setInterval(()=>recoveryStatus().c
 $('candidateSelect').onchange=renderRecovery;
 $('promoteCopy').onclick=()=>{if(!confirm(tr('Activate the selected restore point? Apps will temporarily stop. Changes after the backup will not appear in production. The original is retained.','¿Activar el punto de restauración? Las apps se detendrán temporalmente. Los cambios posteriores al respaldo no aparecerán en producción. Se conserva el original.')))return;action(()=>runCutover({operation:'promote',candidate:$('candidateSelect').value,consent:true}))};
 $('rollbackCopy').onclick=()=>{if(!confirm(tr('Return to the previous server? Confirm that no new customer writes will be lost or that you have reconciled them. Both data sets will be retained.','¿Volver al servidor anterior? Confirma que no se perderán cambios nuevos o que ya los has reconciliado. Se conservan ambos conjuntos de datos.')))return;action(()=>runCutover({operation:'rollback',consent:true}))};
-let updatePlan=null,updateJob=null;
+let updatePlan=null,updateJob=null,appUpdateGroups=[];
 const updateApi=request=>api({action:'updates',request});
 function renderUpdates(){
  text('updateTitle','Application updates','Actualizaciones de aplicaciones');
@@ -81,9 +81,10 @@ function renderUpdates(){
  $('refresh').disabled=busy||!!s?.running||!!s?.pending||cutoverPending;
  $('installUpdate').disabled=busy||!!s?.running||!!s?.pending||cutoverPending||!recoveryReady||p?.state!=='available';
  $('resumeUpdate').hidden=!s?.pending||cutoverPending;$('resumeUpdate').disabled=busy||!!s?.running;
+ renderAppUpdates();
 }
 async function updateStatus(){updateJob=await updateApi({action:'status'});renderUpdates()}
-async function checkUpdates(){updatePlan=await updateApi({action:'check'});renderUpdates()}
+async function checkUpdates(){updatePlan=await updateApi({action:'check'});try{appUpdateGroups=(await updateApi({action:'groups'})).groups||[]}catch{appUpdateGroups=[]}renderUpdates()}
 $('refresh').onclick=()=>action(async()=>{await updateStatus();await checkUpdates()});
 $('installUpdate').onclick=()=>{if(!updatePlan||!confirm(tr('Install '+updatePlan.available+'? JobbiSoft will download the new images, take a fresh backup and briefly stop services during the update. The original is retained.','¿Instalar '+updatePlan.available+'? JobbiSoft descargará imágenes nuevas, creará un respaldo y detendrá temporalmente los servicios. Se conserva la instancia original.')))return;action(async()=>{const tag=updatePlan.available;const timer=setInterval(()=>updateStatus().catch(()=>{}),2000);try{await updateApi({action:'apply',tag,consent:true});updatePlan=null;await recoveryStatus();await checkUpdates()}finally{clearInterval(timer);await updateStatus().catch(()=>{});await recoveryStatus().catch(()=>{})}})};
 $('resumeUpdate').onclick=()=>{if(!confirm(tr('Recover the interrupted update and restart the retained original if activation did not complete?','¿Recuperar la actualización interrumpida y reiniciar el original si no se completó la activación?')))return;action(async()=>{await updateApi({action:'resume',consent:true});await updateStatus();await recoveryStatus()})};
@@ -125,3 +126,5 @@ $('indexerBulk').onclick=async()=>{
  }catch{$('indexerStatus').textContent=tr('Could not complete batch. Refresh installed providers.','No se pudo completar el lote. Actualiza los proveedores instalados.');}
  finally{busy=false;$('indexerCancel').hidden=true;render();}
 };
+
+function renderAppUpdates(){const host=$('appUpdateCards');host.replaceChildren();for(const app of appUpdateGroups){const card=document.createElement('article');card.className='app-update-card';const h=document.createElement('h3');h.textContent=app.name;const p=document.createElement('p');p.textContent=tr('Installed release: ','Versión instalada: ')+app.installed;const state=document.createElement('p');state.textContent=app.state==='available'?tr('Update available: ','Actualización disponible: ')+app.available:app.state==='current'?tr('Up to date','Al día'):app.state==='no_release'?tr('No update published yet','Aún no hay actualización publicada'):tr('Update unavailable','Actualización no disponible');const b=document.createElement('button');b.type='button';b.textContent=tr('Update application','Actualizar aplicación');b.disabled=busy||!!updateJob?.running||!!updateJob?.pending||cutoverPending||!recoveryReady||app.state!=='available';b.onclick=()=>{if(!confirm(tr('Update '+app.name+'? A fresh backup and short service interruption are required.','¿Actualizar '+app.name+'? Se requiere respaldo y una interrupción breve.')))return;action(async()=>{const timer=setInterval(()=>updateStatus().catch(()=>{}),2000);try{await updateApi({action:'apply',tag:app.available,group:app.id,consent:true});await recoveryStatus();await checkUpdates()}finally{clearInterval(timer);await updateStatus().catch(()=>{});await recoveryStatus().catch(()=>{})}})};card.append(h,p,state,b);host.append(card)}}
