@@ -25,7 +25,7 @@ if(q.action==='list'){
 }
 """
 def call(i,args,payload=None):
-    result=subprocess.run(['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args],input=payload,text=True,stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,timeout=90,check=True)
+    result=subprocess.run(['bash',str(ROOT/'scripts/ctl.sh'),str(i),*args],input=payload,text=True,stdout=subprocess.PIPE,stderr=subprocess.STDOUT if args[0]=='logs' else subprocess.DEVNULL,timeout=90,check=True)
     if len(result.stdout)>262144:raise ValueError('Response too large')
     return result.stdout
 def installed(i):return set(env(i)['COMPOSE_PROFILES'].split(','))
