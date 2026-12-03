@@ -29,6 +29,9 @@ class UpdateTests(unittest.TestCase):
                 data['images'].pop('uptime-kuma');self.assertEqual(m.plan(i,data)['state'],'incompatible')
                 (i/'release.json').write_text(json.dumps({**r,'image_release':'jobbi-home-v2.0.0'}))
                 self.assertEqual(m.plan(i,data)['state'],'current')
+    def test_version_comparison_does_not_guess(self):
+        self.assertEqual(m.numeric_version('v1.2.3'),(1,2,3))
+        for value in ('latest','1.2.3-rc','v2',None,'sha256:abc'):self.assertIsNone(m.numeric_version(value))
     def test_group_selection_and_partial_version_tracking(self):
         r={'aio_commit':'a'*40,'customer_patch_version':7,'source_pins':{}}
         tag='jobbi-home-v1.2.3'

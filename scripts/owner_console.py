@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Dedicated owner operations: fixed instance, fixed commands, no Docker socket in UI."""
-import argparse, fcntl, hashlib, hmac, http.server, ipaddress, json, os, re, secrets, subprocess, threading, time, urllib.request, urllib.parse
+import argparse, fcntl, hashlib, hmac, http.server, http.client, ipaddress, json, os, re, secrets, subprocess, threading, time, urllib.request, urllib.parse
 from pathlib import Path
 from private_origins import atomic_write
 from provisioning_retry import run_network
@@ -176,7 +176,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if len(lengths)!=1 or not 0<int(lengths[0])<=4096:raise ValueError('Invalid request')
             data=json.loads(self.rfile.read(int(lengths[0])))
             self.send(200,operate(self.server.instance,data))
-        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError):
+        except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
             self.send(409,{'error':'Operation failed or maintenance is busy. Check settings or contact support.'})
 def main():
     p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('--create-code',action='store_true');a=p.parse_args()

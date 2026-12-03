@@ -5,6 +5,7 @@ mutable latest tag. No code, command, filesystem path or URL is accepted from
 the browser. The same frozen deployment contract and source pins are required.
 """
 import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from active_instance import env,resolve,read
 from private_origins import atomic_write
@@ -90,23 +91,66 @@ def release_after(release,all_names,selected,tag):
         updated['image_release']=min(versions.values(),key=version)
     updated['app_image_releases']=versions
     return updated
+# Read-only upstream release discovery. No user-supplied repository, URL or tag.
+# Appliance images can carry patches and dependent database services, so an
+# upstream version is information, not a substitute for an installable image.
+UPSTREAM={
+    'photos':('immich-app/immich','immich-server'),
+    'files':('nextcloud/server','nextcloud'),
+    'passwords':('dani-garcia/vaultwarden','vaultwarden'),
+    'monitor':('louislam/uptime-kuma','uptime-kuma'),
+    'movies':('b3njaram/movies','frontend'),
+    'dns':('pi-hole/pi-hole','pihole'),
+    'tasks':('vikunja/vikunja','vikunja'),
+}
+VERSION_TEXT=re.compile(r'v?[0-9]+\.[0-9]+\.[0-9]+')
+def numeric_version(value):
+    if isinstance(value,str) and VERSION_TEXT.fullmatch(value):
+        return tuple(map(int,value.lstrip('v').split('.')))
+    return None
+def upstream_info(key,rows):
+    if key not in UPSTREAM:return {}
+    repo,service=UPSTREAM[key]
+    row=next((r for r in rows if r['service']==service),None)
+    if not row:return {}
+    current=None;latest=None
+    try:
+        cid=row['id']
+        if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container identity')
+        label=subprocess.check_output(['docker','inspect','--format','{{index .Config.Labels "org.opencontainers.image.version"}}',cid],text=True,stderr=subprocess.DEVNULL,timeout=5).strip()
+        if numeric_version(label):current=label
+    except (OSError,KeyError,ValueError,subprocess.SubprocessError):pass
+    try:
+        req=urllib.request.Request('https://api.github.com/repos/'+repo+'/releases/latest',headers={'User-Agent':'JobbiSoft-Home-VersionCheck/1','Accept':'application/json'})
+        with urllib.request.urlopen(req,timeout=5) as response:
+            raw=response.read(65537)
+            if len(raw)>65536:raise ValueError('Oversized version response')
+            data=json.loads(raw)
+        tag=data.get('tag_name')
+        if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag):latest=tag
+    except (OSError,ValueError,TypeError):pass
+    return {'upstream_installed':current,'upstream_latest':latest,'upstream_newer':bool(current and latest and numeric_version(latest)>numeric_version(current))}
 def groups(i,manifest=None):
     r=json.loads((i/'release.json').read_text())
-    names={x['service'] for x in cutover.snapshot(i)}
+    rows=cutover.snapshot(i)
+    names={x['service'] for x in rows}
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
+        upstream=dict(zip(keys,pool.map(lambda k:upstream_info(k,rows),keys)))
     result=[]
     for key,(label,services) in APP_GROUPS.items():
         chosen=names&services
         if not chosen:continue
         versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
-        p=plan(i,manifest,key) if manifest else {'state':'no_release'}
-        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available')})
+        p=plan(i,manifest,key,rows=rows) if manifest else {'state':'no_release'}
+        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),**upstream.get(key,{})})
     return result
-def plan(i,m,group=None):
+def plan(i,m,group=None,rows=None):
     r=json.loads((i/'release.json').read_text())
     installed=r.get('image_release')
     if installed and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    rows=cutover.snapshot(i);names={x['service'] for x in rows};selected=selected_services(names,group)
+    rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows};selected=selected_services(names,group)
     tags=[installed_tag(r,n) for n in selected]
     if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}

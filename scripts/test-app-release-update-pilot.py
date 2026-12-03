@@ -40,17 +40,20 @@ def main():
             # fixture substitutes only the trusted feed/disk checks.
             with patch.object(m,'DIGEST',re.compile(r'127\.0\.0\.1:15000/[a-z-]+@sha256:[a-f0-9]{64}')),patch.object(m,'preflight'):
                 assert m.plan(source,manifest)['state']=='available'
-                result=m.apply(source,backup,manifest['tag'],True,manifest=manifest)
+                result=m.apply(source,backup,manifest['tag'],True,manifest=manifest,group='home')
             assert result['state']=='complete'
             target=resolve(source)
             assert target!=source and (target/'data/customer-marker').read_text()=='must survive new release'
-            assert json.loads((target/'release.json').read_text())['image_release']==manifest['tag']
+            updated=json.loads((target/'release.json').read_text())
+            assert updated['app_image_releases']['dashboard']==manifest['tag'] and 'image_release' not in updated
             assert not any(x['running'] for x in c.snapshot(source))
             assert all(x['restart']=='no' for x in c.snapshot(source))
             inventory=json.loads((target/'image-inventory.json').read_text())['services']
             assert inventory['dashboard']['id']!=old
             ping('http://127.0.0.1:18100/healthz')
-            assert m.plan(target,manifest)['state']=='current'
+            assert m.plan(target,manifest,'home')['state']=='current'
+            assert m.plan(target,manifest,'monitor')['state']=='available'
+            assert inventory['uptime-kuma']['id']==out('docker','image','inspect','--format','{{.Id}}',refs['uptime-kuma'])
             c.rollback(source,True)
             assert resolve(source)==source and (source/'data/customer-marker').read_text()=='must survive new release'
             ping('http://127.0.0.1:18100/healthz')
