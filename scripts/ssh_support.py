@@ -1,5 +1,5 @@
 """Customer-initiated, bounded OpenSSH relay session; never accepts remote commands."""
-import datetime as dt, fcntl, json, os, pwd, re, stat, subprocess
+import datetime as dt, fcntl, http.client, json, os, re, stat, subprocess
 from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic, private_read
@@ -29,16 +29,21 @@ def configured(i):
 def command(i,c):
     key,known=files(i)
     return ['/usr/bin/ssh','-F','/dev/null','-N','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no','-o','ForwardAgent=no','-o','ForwardX11=no','-o','ExitOnForwardFailure=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-i',str(key),'-p',str(c['relay_port']),'-R',f"127.0.0.1:{c['forward_port']}:127.0.0.1:{LOCAL_PORT}",c['relay_user']+'@'+c['relay']]
+def user_bus():
+    runtime='/run/user/'+str(os.getuid())
+    return {**os.environ,'XDG_RUNTIME_DIR':runtime,'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus'}
 def unit_active():
-    return subprocess.run(['systemctl','--user','is-active','--quiet',UNIT],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0
+    return subprocess.run(['systemctl','--user','is-active','--quiet',UNIT],env=user_bus(),stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=5).returncode==0
+def stop_unit():
+    subprocess.run(['systemctl','--user','stop',UNIT],env=user_bus(),check=True,timeout=20)
+    if unit_active():raise ValueError('Support session did not stop')
 def state(i):
     c=configured(i)
-    if not c:return {'state':'not_configured'}
-    try:s=private_read(i/STATE,os.getuid())
-    except (OSError,ValueError,KeyError,TypeError):return {'state':'ready','relay':c['relay']}
-    if dt.datetime.fromisoformat(s['expires'])>now() and unit_active():
-        return {'state':'active','relay':c['relay'],'expires':s['expires']}
-    return {'state':'ready','relay':c['relay']}
+    if unit_active():
+        try:s=private_read(i/STATE,os.getuid());expires=s['expires']
+        except (OSError,ValueError,KeyError,TypeError):expires=None
+        return {'state':'active','relay':c['relay'] if c else None,'expires':expires}
+    return {'state':'ready','relay':c['relay']} if c else {'state':'not_configured'}
 def report(i,c,active,expires=None):
     a=fleet_agent.read(i)
     if not a or a['state']!='enabled':raise ValueError('Enroll with Fleet first')
@@ -58,11 +63,11 @@ def operate(i,q):
         fcntl.flock(lock,fcntl.LOCK_EX)
         c=configured(i)
         if q=={'action':'stop'}:
-            subprocess.run(['systemctl','--user','stop',UNIT],check=True,timeout=20)
+            stop_unit()
             (i/STATE).unlink(missing_ok=True)
             audit(i,'stopped')
             try:report(i,c,False)
-            except (OSError,ValueError,KeyError,TypeError):pass
+            except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):pass
             return state(i)
         if not isinstance(q,dict) or set(q)!={'action','minutes','consent'} or q['action']!='start' or q['consent'] is not True or type(q['minutes']) is not int or not 5<=q['minutes']<=MAX_MINUTES:raise ValueError('Explicit temporary support approval required')
         if not c:raise ValueError('Relay is not provisioned')
@@ -76,13 +81,14 @@ def operate(i,q):
             if not sock.recv(64).startswith(b'SSH-'):raise ValueError('Support SSH server unavailable')
         expires=(now()+dt.timedelta(minutes=q['minutes'])).isoformat()
         audit(i,'customer_approved')
-        subprocess.run(['systemd-run','--user','--unit='+UNIT,'--collect','--property=RuntimeMaxSec='+str(q['minutes']*60)+'s','--property=KillMode=control-group','--property=Restart=no','--property=TimeoutStopSec=5s','--',*command(i,c)],check=True,timeout=15,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         try:
+            subprocess.run(['systemd-run','--user','--unit='+UNIT,'--collect','--property=Type=exec','--property=RuntimeMaxSec='+str(q['minutes']*60)+'s','--property=KillMode=control-group','--property=Restart=no','--property=TimeoutStopSec=5s','--',*command(i,c)],env=user_bus(),check=True,timeout=15,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+            if not unit_active():raise ValueError('SSH worker failed to start')
             atomic(i/STATE,{'expires':expires})
             report(i,c,True,expires)
         except BaseException:
-            subprocess.run(['systemctl','--user','stop',UNIT],check=False,timeout=20)
-            (i/STATE).unlink(missing_ok=True)
+            try:stop_unit()
+            finally:(i/STATE).unlink(missing_ok=True)
             raise
         audit(i,'started')
         return state(i)

@@ -24,6 +24,13 @@ def route(r):
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
+    elif action=='ssh_support':
+        if q['action']=='status':payload={'state':'ready','relay':'relay.example.com'}
+        elif q['action']=='start':
+            assert q=={'action':'start','minutes':30,'consent':True}
+            payload={'state':'active','relay':'relay.example.com','expires':'fixture expiry'}
+        elif q['action']=='stop':payload={'state':'ready','relay':'relay.example.com'}
+        else:raise AssertionError(q)
     else:raise AssertionError(action)
     r.fulfill(status=200,content_type='application/json',body=json.dumps(payload))
 with sync_playwright() as pw:
@@ -49,6 +56,11 @@ with sync_playwright() as pw:
     expect(page.locator('#updates')).to_be_hidden()
     page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
     expect(page.locator('#fleetState')).to_have_text('Connected')
+    expect(page.locator('#sshStart')).to_be_disabled()
+    page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
+    page.locator('#sshStart').click();expect(page.locator('#sshState')).to_contain_text('reachability unverified')
+    expect(page.locator('#sshStop')).to_be_enabled();page.locator('#sshStop').click()
+    expect(page.locator('#sshState')).to_contain_text('Relay configured')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
