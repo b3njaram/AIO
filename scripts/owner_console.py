@@ -111,6 +111,9 @@ def operate(i,data):
     if action=='recovery' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from owner_recovery import request
         return request(i,data['request'])
+    if action=='ssh_support' and set(data)=={'action','request'} and isinstance(data['request'],dict):
+        import ssh_support
+        return ssh_support.operate(i,data['request'])
     from active_instance import resolve,read
     if action=='updates' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from owner_recovery import request as recovery_request
@@ -130,7 +133,10 @@ def operate(i,data):
     if action=='fleet' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         import fleet_agent
         q=data['request']
-        if q=={'action':'disable'}:return {'state':fleet_agent.operate(i,'disable',credential_instance=anchor)}
+        if q=={'action':'disable'}:
+            import ssh_support
+            if ssh_support.unit_active():ssh_support.operate(anchor,{'action':'stop'})
+            return {'state':fleet_agent.operate(i,'disable',credential_instance=anchor)}
         if set(q)=={'action','code','consent'} and q['action']=='enable' and q['consent'] is True:
             return {'state':fleet_agent.operate(i,'enable',q['code'],True,credential_instance=anchor)}
         raise ValueError('Invalid enrollment request')
