@@ -79,6 +79,26 @@
       "integrity": "sha512-7qASPzhKF2l2KLboRZux8CCTRMdGiV08vWmyKzPz22qZ7ZjQBOeY7rNzNoCLSUiftJ7HUq0GERHmxw/t0dCdMw==",
       "source": "https://github.com/postcss/postcss-selector-parser/blob/4eb3468e754f9f94d2092d103767bae98aa41438/package.json",
       "sha256": "48c903f98c5591d8d26f16f389d5cb3435459474c645209a79f6241bf4b657b6"
+    },
+    {
+      "path": "/usr/src/app/server/node_modules/.pnpm/ws@8.21.3/node_modules/ws",
+      "from": "8.21.3",
+      "name": "ws",
+      "to": "8.23.1",
+      "url": "https://registry.npmjs.org/ws/-/ws-8.23.1.tgz",
+      "integrity": "sha512-1rzWDSN0NOi3tpwgHsQExjWRoKUGtjCkJ2gZRaaRtzhYLboMytOI9pj9PU7yCgY37auqdd4OyLofZDbkeuZmPA==",
+      "source": "https://github.com/websockets/ws/blob/321d47c8ff234a400b55ec606b8aed589328e24b/package.json",
+      "sha256": "86236e8c3cc4fd2d136d413670efb5b105ebddfbda975f1143b8b0429d584ade"
+    },
+    {
+      "path": "/usr/local/lib/node_modules/npm/node_modules/ip-address",
+      "from": "10.5.0",
+      "name": "ip-address",
+      "to": "10.7.5",
+      "url": "https://registry.npmjs.org/ip-address/-/ip-address-10.7.5.tgz",
+      "integrity": "sha512-t2v0rkILYv9WXmSL7TpAaU3HXgaFYOPUcH3QHgwQ++gpJuH3bqyMy4Fvt/DJCTKwzH3Cf+bAp5W/mFL39KPLzA==",
+      "source": "https://github.com/beaugunderson/ip-address/blob/db0dbda0505a70ddbbfeea7f04023798c0f156bf/package.json",
+      "sha256": "13411b6b3bb984844bd04eba6543a5adf22c1e8749f721dc2d56af4339ba93a4"
     }
   ]
 }

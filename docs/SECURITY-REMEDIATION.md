@@ -90,3 +90,5 @@ The next Kuma image upgrades both copies of cross-spawn to 7.1.0 for CVE-2026-13
 
 - [3af14ad image report](https://github.com/b3njaram/AIO/actions/runs/47028692564/artifacts/15682622144)
 - [b9657bc image report](https://github.com/b3njaram/AIO/actions/runs/47193523897/artifacts/15770650286)
+
+The exact 3089c3a6 report (security run 47202532877) contains 6,458 findings across all severities and three high source findings. The image report located vulnerable ws 8.21.3 at four Kuma paths and one Immich server path, and ip-address 10.5.0 in the Immich npm runtime. The candidate recipes pin ws 8.23.1 and ip-address 10.7.5 to verified upstream archives. Both packages retain the same major version and have no mandatory runtime dependencies. Qualification requires an exact-image rescan and the application pilots.

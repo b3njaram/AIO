@@ -2,6 +2,8 @@
 # Keep upstream runtime, entrypoint, user, application version and data format.
 ARG BASE_IMAGE
 FROM scratch AS npm_archives
+ADD --checksum=sha256:86236e8c3cc4fd2d136d413670efb5b105ebddfbda975f1143b8b0429d584ade https://registry.npmjs.org/ws/-/ws-8.23.1.tgz /archives/86236e8c3cc4fd2d136d413670efb5b105ebddfbda975f1143b8b0429d584ade.tgz
+ADD --checksum=sha256:13411b6b3bb984844bd04eba6543a5adf22c1e8749f721dc2d56af4339ba93a4 https://registry.npmjs.org/ip-address/-/ip-address-10.7.5.tgz /archives/13411b6b3bb984844bd04eba6543a5adf22c1e8749f721dc2d56af4339ba93a4.tgz
 ADD --checksum=sha256:48c903f98c5591d8d26f16f389d5cb3435459474c645209a79f6241bf4b657b6 https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-7.1.6.tgz /archives/48c903f98c5591d8d26f16f389d5cb3435459474c645209a79f6241bf4b657b6.tgz
 ADD --checksum=sha256:051db69e7aad989abddc95fef96f19f1da68ef6890ff834d0c40a7fb48b9751d https://registry.npmjs.org/postcss-selector-parser/-/postcss-selector-parser-6.1.5.tgz /archives/051db69e7aad989abddc95fef96f19f1da68ef6890ff834d0c40a7fb48b9751d.tgz
 ADD --checksum=sha256:313c77944b719f68012fa3f114544bb0ca4e75b3107ce1954b8cbc6519b241ec https://registry.npmjs.org/systeminformation/-/systeminformation-5.33.16.tgz /archives/313c77944b719f68012fa3f114544bb0ca4e75b3107ce1954b8cbc6519b241ec.tgz
