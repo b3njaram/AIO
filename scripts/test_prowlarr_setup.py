@@ -39,6 +39,7 @@ class Tests(unittest.TestCase):
             return self.call(path,data)
         self.assertEqual(m.handle(fail,{'action':'add','id':self.id,'name':'Customer fixture','values':{},'consent':True})['state'],'test_failed')
         self.assertFalse(self.installed)
+        self.assertEqual(m.handle(fail,{'action':'add','id':self.id,'name':'Customer fixture','values':{},'consent':True})['reason'],'Provider rejected the test or did not respond')
 
     def test_required_metadata_and_installed_test(self):
         self.row['fields'][0].update(required=True,value='')
