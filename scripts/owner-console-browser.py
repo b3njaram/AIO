@@ -24,6 +24,7 @@ def route(r):
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
+    elif action=='host_update_status':payload={'phase':'idle','installed':'c'*40,'trust_configured':True}
     elif action=='ssh_support':
         if q['action']=='status':payload={'state':'ready','relay':'relay.example.com'}
         elif q['action']=='start':
@@ -41,6 +42,7 @@ with sync_playwright() as pw:
     page.goto('http://jobbi-fixture.test/updates')
     page.locator('#code').fill(token);page.locator('#login').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
+    expect(page.locator('#hostUpdateInfo')).to_contain_text('cccccccccccc')
     expect(page.locator('#fleetCard')).to_be_hidden()
     expect(page.locator('#upstreamAll')).to_be_enabled()
     direct=page.get_by_role('button',name='Update from upstream')

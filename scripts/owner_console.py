@@ -111,6 +111,9 @@ def operate(i,data):
     if action=='recovery' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         from owner_recovery import request
         return request(i,data['request'])
+    if action=='host_update_status' and set(data)=={'action'}:
+        from host_update_status import status
+        return status()
     if action=='ssh_support' and set(data)=={'action','request'} and isinstance(data['request'],dict):
         import ssh_support
         return ssh_support.operate(i,data['request'])

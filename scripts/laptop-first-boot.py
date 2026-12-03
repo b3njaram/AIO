@@ -108,6 +108,7 @@ def main():
     if owner_unit.exists():raise ValueError('Existing owner console unit; review')
     owner_unit.write_text('[Unit]\nDescription=Jobbi private owner console\nAfter=docker.service\nRequires=docker.service\nRequiresMountsFor='+str(instance)+'\n[Service]\nUser='+user.pw_name+'\nUMask=0077\nNoNewPrivileges=true\nExecStart=/usr/bin/python3 '+str(ROOT/'scripts/owner_console.py')+' '+str(instance)+'\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n')
     run('systemctl','daemon-reload');run('systemctl','enable','--now','jobbi-owner-console.service')
+    run(sys.executable,str(ROOT/'scripts/host_update.py'),'install')
     setup_service(instance,user)
     STATE.mkdir(mode=0o700,exist_ok=True);(STATE/'pilot-provisioned').write_text('Installed; browser onboarding and private access pending\n')
 if __name__=='__main__':
