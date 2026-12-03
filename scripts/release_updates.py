@@ -142,7 +142,8 @@ def vendor_tag_allowed(tag):
     if tag in {v for mapping in VENDOR_IMAGES.values() for v in mapping.values()}:return True
     if not isinstance(tag,str) or ':' not in tag:return False
     repo,version_tag=tag.rsplit(':',1)
-    return repo in {v.rsplit(':',1)[0] for v in VENDOR_IMAGES['photos'].values()} and bool(re.fullmatch(r'v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}',version_tag))
+    if repo=='docker.io/library/nextcloud':return bool(re.fullmatch(r'[1-9][0-9]{0,2}-apache',version_tag))
+    return repo in {v.rsplit(':',1)[0] for v in VENDOR_IMAGES.get('photos',{}).values()} and bool(re.fullmatch(r'v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}',version_tag))
 def vendor_manifest_digest(document,arch):
     if arch not in ('amd64','arm64'):raise ValueError('Unsupported appliance architecture')
     rows=document if isinstance(document,list) else [document]
@@ -178,16 +179,39 @@ def latest_release(repo):
         data=json.loads(raw)
     tag=data.get('tag_name')
     return tag if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag) else None
-def matched_vendor_tags(mapping):
-    if 'immich-server' not in mapping:return mapping
-    tag=latest_release('immich-app/immich')
-    if not tag:raise ValueError('Could not confirm a matching stable Immich version')
-    version_tag='v'+tag.lstrip('v')
-    return {k:v.rsplit(':',1)[0]+':'+version_tag if k in ('immich-server','immich-machine-learning') else v for k,v in mapping.items()}
-def vendor_check(key,names,release):
+def nextcloud_major(i):
+    port=int(env(i)['CLOUD_PORT'])
+    if not 1024<=port<=65535:raise ValueError('Invalid Nextcloud port')
+    class NoRedirect(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
+    with opener.open('http://127.0.0.1:'+str(port)+'/status.php',timeout=5) as response:
+        status=json.loads(response.read(65536))
+    match=re.fullmatch(r'([1-9][0-9]{0,2})\.[0-9]+\.[0-9]+(?:\.[0-9]+)?',status.get('version',''))
+    if not match or status.get('installed') is not True or status.get('maintenance') is not False or status.get('needsDbUpgrade') is not False:raise ValueError('Nextcloud must be healthy before updating')
+    return int(match[1])
+def nextcloud_channel(current,latest,already_current):
+    if type(current) is not int or type(latest) is not int or not 1<=current<=latest<=999:raise ValueError('Invalid Nextcloud version sequence')
+    return str(min(current+int(already_current),latest))+'-apache'
+def matched_vendor_tags(mapping,i=None,release=None):
+    mapping=dict(mapping)
+    if 'immich-server' in mapping:
+        tag=latest_release('immich-app/immich')
+        if not tag:raise ValueError('Could not confirm a matching stable Immich version')
+        version_tag='v'+tag.lstrip('v')
+        for k in ('immich-server','immich-machine-learning'):mapping[k]=mapping[k].rsplit(':',1)[0]+':'+version_tag
+    if 'nextcloud' in mapping:
+        if i is None:raise ValueError('Nextcloud requires an installed version check')
+        current=nextcloud_major(i);latest=numeric_version(latest_release('nextcloud/server'))
+        if not latest:raise ValueError('Could not confirm a stable Nextcloud release')
+        same=remote_vendor_ref('docker.io/library/nextcloud:'+str(current)+'-apache')
+        already_current=(release or {}).get('upstream_image_refs',{}).get('nextcloud')==same
+        mapping['nextcloud']='docker.io/library/nextcloud:'+nextcloud_channel(current,latest[0],already_current)
+    return mapping
+def vendor_check(key,names,release,i):
     if not (names&set(VENDOR_IMAGES.get(key,{}))):return {}
     try:
-        mapping=matched_vendor_tags(vendor_selection(names,key))
+        mapping=matched_vendor_tags(vendor_selection(names,key),i,release)
         refs={k:remote_vendor_ref(v) for k,v in mapping.items()}
         previous=release.get('upstream_image_refs',{})
         state='current' if all(previous.get(k)==v for k,v in refs.items()) else 'available'
@@ -230,7 +254,7 @@ def groups(i,manifest=None):
     names={x['service'] for x in rows}
     with ThreadPoolExecutor(max_workers=4) as pool:
         keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
-        upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r)},keys)))
+        upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r,i)},keys)))
     result=[]
     for key,(label,services) in APP_GROUPS.items():
         chosen=names&services
@@ -342,7 +366,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}
         if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in current):raise ValueError('Restore service health first')
-        vendor=matched_vendor_tags(vendor_selection(names,group))
+        vendor=matched_vendor_tags(vendor_selection(names,group),i,json.loads((i/'release.json').read_text()))
         p={'services':sorted(vendor),'all_services':sorted(names)}
         images={}
     else:

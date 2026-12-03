@@ -21,6 +21,7 @@ def push(image,repo):
     return next(d for d in json.loads(out('docker','image','inspect','--format','{{json .RepoDigests}}',tag)) if d.startswith(repo+'@'))
 def main():
     if os.environ.get('GITHUB_ACTIONS')!='true':raise ValueError('Disposable CI runner only')
+    upstream='--upstream' in sys.argv
     with tempfile.TemporaryDirectory(prefix='jobbi-update-') as tmp:
         parent=Path(tmp);data=parent/'data';backup=parent/'backups';data.mkdir();backup.mkdir()
         source=data/'source'
@@ -33,29 +34,43 @@ def main():
             rows=c.snapshot(source)
             refs={x['service']:out('docker','inspect','--format','{{.Config.Image}}',x['id']) for x in rows}
             old=out('docker','image','inspect','--format','{{.Id}}',refs['dashboard'])
+            old_monitor=out('docker','image','inspect','--format','{{.Id}}',refs['uptime-kuma'])
+            if upstream:run('docker','build','-t','jobbi-update-fixture-monitor','-',input=('FROM '+refs['uptime-kuma']+'\nLABEL org.jobbi.update.fixture="vendor-version"\n').encode())
             run('docker','build','-t','jobbi-update-fixture-dashboard','-',input=('FROM '+refs['dashboard']+'\nLABEL org.jobbi.update.fixture="new-version"\n').encode())
-            images={'dashboard':push('jobbi-update-fixture-dashboard','127.0.0.1:15000/dashboard'),'uptime-kuma':push(refs['uptime-kuma'],'127.0.0.1:15000/uptime-kuma')}
+            images={'dashboard':push('jobbi-update-fixture-dashboard','127.0.0.1:15000/dashboard'),'uptime-kuma':push('jobbi-update-fixture-monitor' if upstream else refs['uptime-kuma'],'127.0.0.1:15000/uptime-kuma')}
             manifest={'schema':1,'tag':'jobbi-home-v1.2.3','compatible':[m.contract(json.loads((source/'release.json').read_text()))],'images':images}
             # Production never accepts a localhost registry. This isolated
             # fixture substitutes only the trusted feed/disk checks.
             with patch.object(m,'DIGEST',re.compile(r'127\.0\.0\.1:15000/[a-z-]+@sha256:[a-f0-9]{64}')),patch.object(m,'preflight'):
                 assert m.plan(source,manifest)['state']=='available'
-                result=m.apply(source,backup,manifest['tag'],True,manifest=manifest,group='home')
+                if upstream:
+                    # Only substitute the registry allowlist and remote discovery;
+                    # real pull by digest, backup, staging, cutover and rollback.
+                    with patch.object(m,'VENDOR_IMAGES',{'monitor':{'uptime-kuma':'127.0.0.1:15000/uptime-kuma:fixture'}}),patch.object(m,'remote_vendor_ref',return_value=images['uptime-kuma']),patch.object(m,'fetch_manifest',side_effect=AssertionError('JobbiSoft feed must not be used')):
+                        result=m.apply(source,backup,'upstream',True,group='monitor',upstream=True)
+                else:result=m.apply(source,backup,manifest['tag'],True,manifest=manifest,group='home')
             assert result['state']=='complete'
             target=resolve(source)
             assert target!=source and (target/'data/customer-marker').read_text()=='must survive new release'
             updated=json.loads((target/'release.json').read_text())
-            assert updated['app_image_releases']['dashboard']==manifest['tag'] and 'image_release' not in updated
+            if upstream:assert updated['upstream_image_refs']=={'uptime-kuma':images['uptime-kuma']} and 'image_release' not in updated
+            else:assert updated['app_image_releases']['dashboard']==manifest['tag'] and 'image_release' not in updated
             assert not any(x['running'] for x in c.snapshot(source))
             assert all(x['restart']=='no' for x in c.snapshot(source))
             inventory=json.loads((target/'image-inventory.json').read_text())['services']
-            assert inventory['dashboard']['id']!=old
+            if upstream:
+                assert inventory['dashboard']['id']==old
+                assert inventory['uptime-kuma']['id']!=old_monitor
+                assert m.plan(target,manifest,'monitor')['state']=='available'
+            else:
+                assert inventory['dashboard']['id']!=old
+                assert m.plan(target,manifest,'home')['state']=='current'
+                assert m.plan(target,manifest,'monitor')['state']=='available'
+                assert inventory['uptime-kuma']['id']==old_monitor
             ping('http://127.0.0.1:18100/healthz')
-            assert m.plan(target,manifest,'home')['state']=='current'
-            assert m.plan(target,manifest,'monitor')['state']=='available'
-            assert inventory['uptime-kuma']['id']==out('docker','image','inspect','--format','{{.Id}}',refs['uptime-kuma'])
             c.rollback(source,True)
             assert resolve(source)==source and (source/'data/customer-marker').read_text()=='must survive new release'
+            assert json.loads((source/'image-inventory.json').read_text())['services']['uptime-kuma']['id']==old_monitor
             ping('http://127.0.0.1:18100/healthz')
             print('New digest installed, data and production port retained, previous image restored by rollback')
         finally:

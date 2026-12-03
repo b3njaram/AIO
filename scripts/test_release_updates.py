@@ -70,6 +70,12 @@ class UpdateTests(unittest.TestCase):
             matching=m.matched_vendor_tags(m.VENDOR_IMAGES['photos'])
             self.assertTrue(all(x.endswith(':v3.4.3') and m.vendor_tag_allowed(x) for x in matching.values()))
         self.assertFalse(m.vendor_tag_allowed('ghcr.io/evil/immich-server:v3.4.3'))
+    def test_nextcloud_updates_one_major_at_a_time(self):
+        self.assertEqual(m.nextcloud_channel(33,35,False),'33-apache')
+        self.assertEqual(m.nextcloud_channel(33,35,True),'34-apache')
+        self.assertEqual(m.nextcloud_channel(35,35,True),'35-apache')
+        self.assertTrue(m.vendor_tag_allowed('docker.io/library/nextcloud:34-apache'))
+        with self.assertRaises(ValueError):m.nextcloud_channel(35,33,True)
     def test_vendor_tracking_never_claims_qualified_release(self):
         r={'aio_commit':'a'*40,'customer_patch_version':7,'source_pins':{},'image_release':'jobbi-home-v1.2.3'}
         refs={'nextcloud':'docker.io/library/nextcloud@sha256:'+'f'*64}
