@@ -11,13 +11,13 @@ def private_ip(s):
     ip=ipaddress.IPv4Address(s)
     if not any(ip in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):raise ValueError('Lab LAN only')
     return str(ip)
-def config(addr,client,optional=(),owner=False):
+def config(addr,client,optional=(),owner=False,prowlarr=False):
     addr,client=private_ip(addr),private_ip(client)
     if addr==client:raise ValueError('Pair a separate lab client')
     servers=[]
     if set(optional)-{'dns','invidious','soulseek'}:raise ValueError('Unexpected optional route')
     extra=tuple(port for key,port in (('dns',18089),('invidious',18091),('soulseek',18092)) if key in optional)
-    for port in PORTS+extra+((18093,) if owner else ()):
+    for port in PORTS+extra+((18093,) if owner else ())+((18084,) if prowlarr else ()):
         guard='location ~ ^/admin(?:/|$) { return 404; }' if port==18087 else ''
         servers.append(f'''server {{
  listen {addr}:{port} ssl;
@@ -66,7 +66,7 @@ def main():
         from pilot_media import soulseek_ui_available
         if not soulseek_ui_available(i):optional.remove('soulseek')
     from owner_console import enabled
-    nginx.write_text(config(addr,client,optional,enabled(i)));nginx.chmod(0o640)
+    nginx.write_text(config(addr,client,optional,enabled(i),True));nginx.chmod(0o640)
     def run(*args):subprocess.run(args,check=True)
     origin=['runuser','-u',user.pw_name,'--',sys.executable,str(ROOT/'scripts/pilot-lan-origins.py'),str(i),addr]
     run('/usr/sbin/nginx','-t','-c',str(nginx))

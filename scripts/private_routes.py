@@ -47,7 +47,7 @@ def verify_backends(instance, plan):
                 ports[int(bind['HostPort'])]=service
     if 'movies' in plan and 'backend' not in running:
         raise ValueError('Missing StreamHub backend')
-    owners={'dashboard':'dashboard','music':'jobbi-music','navidrome':'navidrome','movies':'frontend','photos':'immich-server','files':'nextcloud','passwords':'vaultwarden','tasks':'vikunja','monitor':'uptime-kuma','dns':'pihole','invidious':'invidious','soulseek':'slskd'}
+    owners={'dashboard':'dashboard','music':'jobbi-music','navidrome':'navidrome','movies':'frontend','photos':'immich-server','files':'nextcloud','passwords':'vaultwarden','tasks':'vikunja','monitor':'uptime-kuma','dns':'pihole','invidious':'invidious','soulseek':'slskd','prowlarr':'prowlarr'}
     for app,row in plan.items():
         if app=='owner':
             if row['target']!='http://127.0.0.1:18093':raise ValueError('Invalid owner console target')
