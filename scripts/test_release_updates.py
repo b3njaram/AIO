@@ -60,6 +60,16 @@ class UpdateTests(unittest.TestCase):
         digest='sha256:'+'f'*64
         self.assertEqual(m.vendor_digest('docker.io/library/nextcloud:apache',['nextcloud@'+digest]),'docker.io/library/nextcloud@'+digest)
         with self.assertRaises(ValueError):m.vendor_digest('docker.io/library/nextcloud:apache',['evil/nextcloud@'+digest])
+    def test_vendor_manifest_platform_and_matching_versions(self):
+        a='sha256:'+'a'*64;b='sha256:'+'b'*64
+        rows=[{'Descriptor':{'digest':a,'platform':{'os':'linux','architecture':'amd64'}}},{'Descriptor':{'digest':b,'platform':{'os':'linux','architecture':'arm64'}}}]
+        self.assertEqual(m.vendor_manifest_digest(rows,'amd64'),a)
+        self.assertEqual(m.vendor_manifest_digest(rows,'arm64'),b)
+        with self.assertRaises(ValueError):m.vendor_manifest_digest(rows+ [{'Descriptor':{'digest':b,'platform':{'os':'linux','architecture':'amd64'}}}],'amd64')
+        with patch.object(m,'latest_release',return_value='v3.4.3'):
+            matching=m.matched_vendor_tags(m.VENDOR_IMAGES['photos'])
+            self.assertTrue(all(x.endswith(':v3.4.3') and m.vendor_tag_allowed(x) for x in matching.values()))
+        self.assertFalse(m.vendor_tag_allowed('ghcr.io/evil/immich-server:v3.4.3'))
     def test_vendor_tracking_never_claims_qualified_release(self):
         r={'aio_commit':'a'*40,'customer_patch_version':7,'source_pins':{},'image_release':'jobbi-home-v1.2.3'}
         refs={'nextcloud':'docker.io/library/nextcloud@sha256:'+'f'*64}

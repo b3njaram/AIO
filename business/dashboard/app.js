@@ -151,7 +151,7 @@ function renderAppliances(){
  if(r){
    const updateLabels={
      current:'Current at report time', review_available:'Release tag available for review',
-     no_approved_release:'No approved release published', not_checked:'Update check not run', unknown:'Update status unavailable'
+     no_approved_release:'No JobbiSoft package published', not_checked:'Update check not run', unknown:'Update status unavailable'
    };
    c.append(el('p',translate('Appliance update status')+': '+translate(updateLabels[r.updates]||updateLabels.unknown)));
  }

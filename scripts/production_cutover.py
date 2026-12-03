@@ -107,9 +107,36 @@ def ready(i):
     for n in range(24):
         if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
             rows=snapshot(i)
-            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):return
+            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):
+                try:
+                    verify_vendor_readiness(i)
+                    return
+                except (ValueError,OSError,KeyError,TypeError):pass
         if n<23:time.sleep(5)
     raise ValueError('Restored services did not reach ready state')
+def verify_vendor_readiness(i):
+    """Read-only application checks for direct images without our health probes."""
+    release=json.loads((i/'release.json').read_text()) if (i/'release.json').is_file() else {}
+    selected=release.get('upstream_image_refs',{})
+    if not selected:return
+    from urllib.request import build_opener,ProxyHandler,HTTPRedirectHandler
+    class NoRedirect(HTTPRedirectHandler):
+        def redirect_request(self,*args,**kwargs):return None
+    opener=build_opener(ProxyHandler({}),NoRedirect())
+    settings=env(i)
+    probes={'nextcloud':('CLOUD_PORT','/status.php'),'immich-server':('PHOTO_PORT','/api/server/ping'),'vaultwarden':('VAULT_PORT','/alive'),'prowlarr':('PROWLARR_PORT','/ping')}
+    for name,(key,path) in probes.items():
+        if name not in selected:continue
+        port=int(settings[key])
+        if not 1024<=port<=65535:raise ValueError('Invalid application port')
+        with opener.open('http://127.0.0.1:'+str(port)+path,timeout=5) as response:
+            if response.status!=200:raise ValueError('Upstream application not ready')
+            if name=='nextcloud':
+                status=json.loads(response.read(65536))
+                if status.get('installed') is not True or status.get('maintenance') is not False or status.get('needsDbUpgrade') is not False:raise ValueError('Nextcloud migration incomplete')
+            elif name=='immich-server':
+                status=json.loads(response.read(65536))
+                if status.get('res')!='pong':raise ValueError('Immich not ready')
 def routes(cfg):
     return {x['id']:x.get('url','') for x in cfg['apps']}
 def rebind(source,target,archived_env,archived_cfg):

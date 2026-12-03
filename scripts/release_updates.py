@@ -4,7 +4,7 @@ Supports both published appliance bundles and explicitly chosen upstream vendor
 images. The browser supplies only a fixed application ID, never a registry,
 command or URL. Vendor tags are resolved to immutable digests before staging.
 """
-import contextlib, fcntl, hashlib, json, os, re, shutil, subprocess, sys, time, urllib.request, urllib.error
+import contextlib, fcntl, hashlib, json, os, platform, re, shutil, subprocess, sys, time, urllib.request, urllib.error
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from active_instance import env,resolve,read
@@ -138,12 +138,62 @@ def vendor_digest(tag,repo_digests):
         if canonical_repo(name)==repo and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(repo+'@'+digest)
     if len(matches)!=1:raise ValueError('Vendor image digest could not be uniquely resolved')
     return matches.pop()
+def vendor_tag_allowed(tag):
+    if tag in {v for mapping in VENDOR_IMAGES.values() for v in mapping.values()}:return True
+    if not isinstance(tag,str) or ':' not in tag:return False
+    repo,version_tag=tag.rsplit(':',1)
+    return repo in {v.rsplit(':',1)[0] for v in VENDOR_IMAGES['photos'].values()} and bool(re.fullmatch(r'v[0-9]{1,6}\.[0-9]{1,6}\.[0-9]{1,6}',version_tag))
+def vendor_manifest_digest(document,arch):
+    if arch not in ('amd64','arm64'):raise ValueError('Unsupported appliance architecture')
+    rows=document if isinstance(document,list) else [document]
+    matches=set()
+    for row in rows:
+        if not isinstance(row,dict):continue
+        descriptor=row.get('Descriptor') or {}
+        if not isinstance(descriptor,dict):continue
+        target=descriptor.get('platform') or {}
+        if target and (target.get('os')!='linux' or target.get('architecture')!=arch):continue
+        if not target and isinstance(document,list):continue
+        digest=descriptor.get('digest','')
+        if isinstance(digest,str) and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(digest)
+    if len(matches)!=1:raise ValueError('Vendor platform manifest could not be uniquely resolved')
+    return matches.pop()
+def remote_vendor_ref(tag):
+    if not vendor_tag_allowed(tag):raise ValueError('Unknown vendor image')
+    arch={'x86_64':'amd64','aarch64':'arm64','amd64':'amd64','arm64':'arm64'}.get(platform.machine())
+    raw=subprocess.check_output(['docker','manifest','inspect','--verbose',tag],text=True,stderr=subprocess.DEVNULL,timeout=18)
+    if len(raw)>2*1024*1024:raise ValueError('Oversized manifest')
+    return tag.rsplit(':',1)[0]+'@'+vendor_manifest_digest(json.loads(raw),arch)
 def pull_vendor(tag):
-    if tag not in {v for mapping in VENDOR_IMAGES.values() for v in mapping.values()}:raise ValueError('Unknown vendor image')
-    run_network(['docker','pull',tag],phase='Downloading upstream vendor image')
-    raw=subprocess.check_output(['docker','image','inspect','--format','{{json .RepoDigests}}',tag],text=True,timeout=30)
-    ref=vendor_digest(tag,json.loads(raw) or [])
+    ref=remote_vendor_ref(tag)
+    if not DIGEST.fullmatch(ref) or ref.split('@')[0]!=tag.rsplit(':',1)[0]:raise ValueError('Invalid vendor image reference')
+    run_network(['docker','pull',ref],phase='Downloading upstream vendor image')
     return ref,cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])
+def latest_release(repo):
+    if repo not in {r for r,_ in UPSTREAM.values()}:raise ValueError('Unknown upstream repository')
+    req=urllib.request.Request('https://api.github.com/repos/'+repo+'/releases/latest',headers={'User-Agent':'JobbiSoft-Home-VersionCheck/1','Accept':'application/json'})
+    with urllib.request.urlopen(req,timeout=5) as response:
+        raw=response.read(65537)
+        if len(raw)>65536:raise ValueError('Oversized version response')
+        data=json.loads(raw)
+    tag=data.get('tag_name')
+    return tag if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag) else None
+def matched_vendor_tags(mapping):
+    if 'immich-server' not in mapping:return mapping
+    tag=latest_release('immich-app/immich')
+    if not tag:raise ValueError('Could not confirm a matching stable Immich version')
+    version_tag='v'+tag.lstrip('v')
+    return {k:v.rsplit(':',1)[0]+':'+version_tag if k in ('immich-server','immich-machine-learning') else v for k,v in mapping.items()}
+def vendor_check(key,names,release):
+    if not (names&set(VENDOR_IMAGES.get(key,{}))):return {}
+    try:
+        mapping=matched_vendor_tags(vendor_selection(names,key))
+        refs={k:remote_vendor_ref(v) for k,v in mapping.items()}
+        previous=release.get('upstream_image_refs',{})
+        state='current' if all(previous.get(k)==v for k,v in refs.items()) else 'available'
+        return {'vendor_state':state,'vendor_candidates':refs}
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
+        return {'vendor_state':'unknown','vendor_candidates':{}}
 def upstream_after(release,all_names,images):
     if not images or not set(images)<=set(all_names):raise ValueError('Invalid upstream selection')
     allowed={k:v.rsplit(':',1)[0] for group in VENDOR_IMAGES.values() for k,v in group.items()}
@@ -171,13 +221,7 @@ def upstream_info(key,rows):
         if numeric_version(label):current=label
     except (OSError,KeyError,ValueError,subprocess.SubprocessError):pass
     try:
-        req=urllib.request.Request('https://api.github.com/repos/'+repo+'/releases/latest',headers={'User-Agent':'JobbiSoft-Home-VersionCheck/1','Accept':'application/json'})
-        with urllib.request.urlopen(req,timeout=5) as response:
-            raw=response.read(65537)
-            if len(raw)>65536:raise ValueError('Oversized version response')
-            data=json.loads(raw)
-        tag=data.get('tag_name')
-        if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag):latest=tag
+        latest=latest_release(repo)
     except (OSError,ValueError,TypeError):pass
     return {'upstream_installed':current,'upstream_latest':latest,'upstream_newer':bool(current and latest and numeric_version(latest)>numeric_version(current))}
 def groups(i,manifest=None):
@@ -186,7 +230,7 @@ def groups(i,manifest=None):
     names={x['service'] for x in rows}
     with ThreadPoolExecutor(max_workers=4) as pool:
         keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
-        upstream=dict(zip(keys,pool.map(lambda k:upstream_info(k,rows),keys)))
+        upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r)},keys)))
     result=[]
     for key,(label,services) in APP_GROUPS.items():
         chosen=names&services
@@ -298,7 +342,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}
         if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in current):raise ValueError('Restore service health first')
-        vendor=vendor_selection(names,group)
+        vendor=matched_vendor_tags(vendor_selection(names,group))
         p={'services':sorted(vendor),'all_services':sorted(names)}
         images={}
     else:
@@ -317,6 +361,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     identities={}
     try:
         if upstream:
+            resolved={}
             for name,vendor_tag in vendor.items():
                 write_job(anchor,'downloading',tag,name)
                 ref,identity=pull_vendor(vendor_tag)
@@ -324,7 +369,10 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
                 cid=next(x['id'] for x in current if x['service']==name)
                 if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container ID')
                 old=subprocess.check_output(['docker','inspect','--format','{{.Image}}',cid],text=True,timeout=15).strip()
+                resolved[name]=(ref,identity)
                 if old!=identity:images[name]=ref;identities[name]=identity
+            if set(images)&{'immich-server','immich-machine-learning'}:
+                for name in ('immich-server','immich-machine-learning'):images[name],identities[name]=resolved[name]
             if not images:
                 write_job(anchor,'current',tag);return job(anchor)
         else:

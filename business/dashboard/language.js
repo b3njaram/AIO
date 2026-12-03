@@ -4,7 +4,7 @@ Demo only · no login · use test records|Solo demo · sin acceso por contraseñ
 Appliance update status|Estado de actualización del servidor
 Current at report time|Al día al generar el informe
 Release tag available for review|Versión publicada disponible para revisión
-No approved release published|No hay una versión aprobada publicada
+No JobbiSoft package published|No hay un paquete JobbiSoft publicado
 Update check not run|No se buscaron actualizaciones
 Update status unavailable|Estado de actualización no disponible
 Download diagnostic snapshot|Descargar diagnóstico

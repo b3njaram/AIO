@@ -70,7 +70,10 @@ def request(anchor,data):
             import release_updates as updates
             q=data['request']
             if q=={'action':'check'}:return updates.check(anchor)
-            if q=={'action':'groups'}:return {'groups':updates.groups(resolve(anchor),updates.fetch_manifest())}
+            if q=={'action':'groups'}:
+                try:manifest=updates.fetch_manifest()
+                except (OSError,ValueError,TypeError,KeyError):manifest=None
+                return {'groups':updates.groups(resolve(anchor),manifest)}
             if isinstance(q,dict) and set(q)=={'action','group','consent'} and q['action']=='upstream' and q['consent'] is True:
                 i=resolve(anchor);b=destination(i)
                 if b is None:raise ValueError('Select independent backup drive before updating')
