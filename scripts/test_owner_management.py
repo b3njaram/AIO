@@ -32,3 +32,16 @@ class Tests(unittest.TestCase):
         self.assertEqual(bundle['alert_count'], 1)
         self.assertEqual(bundle['services'][0]['health'], 'unverified')
         self.assertNotIn('private', json.dumps(bundle))
+
+    def test_batch_validates_every_target_then_reports_partial_failure(self):
+        data = {'action': 'create-accounts', 'username': 'fixture', 'consent': True,
+                'passwords': {'movies': 'movie-password-xyz', 'files': 'files-password-xyz'}}
+        with patch.object(m, 'installed', return_value={'movies', 'files'}), patch.object(
+            m, 'account', side_effect=[{'ok': True}, ValueError('private provider text')]
+        ) as create:
+            with self.assertRaises(ValueError):
+                m.handle(Path('/fixture'), {**data, 'passwords': {'movies': 'long-password', 'files': 'long-password'}})
+            create.assert_not_called()
+            result = m.handle(Path('/fixture'), data)
+        self.assertEqual(result, {'results': {'movies': 'created', 'files': 'needs_review'}})
+        self.assertEqual(create.call_count, 2)

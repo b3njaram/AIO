@@ -7,7 +7,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('accountPassword').value='';$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -146,7 +146,7 @@ var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
  $('managementPanel').hidden=!managementPage;
- for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['usersTitle','User management','Usuarios'],['usersHelp','Manage StreamHub and Nextcloud accounts. Other apps retain native administration.','Administra cuentas de StreamHub y Nextcloud. Las demás apps conservan su administración nativa.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar']])text(id,en,sp);
+ for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['usersTitle','User management','Usuarios'],['usersHelp','Manage StreamHub and Nextcloud accounts. Other apps retain native administration.','Administra cuentas de StreamHub y Nextcloud. Las demás apps conservan su administración nativa.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
  for(const id of ['diagnosticsRefresh','diagnosticsDownload','accountList','accountAdd'])$(id).disabled=busy;
 }
 $('diagnosticsDownload').onclick=()=>action(async()=>{
@@ -156,9 +156,17 @@ $('diagnosticsDownload').onclick=()=>action(async()=>{
  link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 });
 function managementButton(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>action(fn);return b}
+function renderAccountTargets(){
+ const other=managementCaps.account_apps.length===2;
+ $('accountAlso').hidden=!other;
+ $('accountOtherField').hidden=!other||!$('accountIncludeOther').checked;
+ $('accountOtherPassword').required=!$('accountOtherField').hidden;
+}
+$('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
  $('accountApp').replaceChildren(...managementCaps.account_apps.map(id=>new Option(id==='movies'?'StreamHub':'Nextcloud',id)));
+ renderAccountTargets();
  $('accountCreate').hidden=!managementCaps.account_apps.length;$('accountList').hidden=!managementCaps.account_apps.length;
  await refreshDiagnostics();if(managementCaps.account_apps.length)await refreshAccounts();
 }
@@ -182,4 +190,20 @@ async function refreshAccounts(){
  host.append(row);}
 }
 $('diagnosticsRefresh').onclick=()=>action(refreshDiagnostics);$('accountList').onclick=()=>action(refreshAccounts);$('accountApp').onchange=()=>action(refreshAccounts);
-$('accountCreate').onsubmit=e=>{e.preventDefault();const app=$('accountApp').value,username=$('accountUsername').value,password=$('accountPassword').value;$('accountPassword').value='';if(!confirm(tr('Create this standard account?','¿Crear esta cuenta estándar?')))return;action(async()=>{await managementApi({app,action:'create',username,password,consent:true});$('accountUsername').value='';await refreshAccounts();text('managementNotice','Account created.','Cuenta creada.')})};
+$('accountCreate').onsubmit=e=>{
+ e.preventDefault();
+ const app=$('accountApp').value, username=$('accountUsername').value;
+ const passwords={[app]:$('accountPassword').value};
+ const other=managementCaps.account_apps.find(id=>id!==app);
+ if(other&&$('accountIncludeOther').checked)passwords[other]=$('accountOtherPassword').value;
+ $('accountPassword').value='';
+ $('accountOtherPassword').value='';
+ if(!confirm(tr('Create these standard accounts?','¿Crear estas cuentas estándar?')))return;
+ action(async()=>{
+  const response=await managementApi({action:'create-accounts',username,passwords,consent:true});
+  $('managementNotice').textContent=Object.entries(response.results).map(([id,result])=>
+   (id==='movies'?'StreamHub':'Nextcloud')+' · '+(result==='created'?tr('Created','Creada'):tr('Check the account list before retrying','Consulta la lista antes de reintentar'))
+  ).join(' / ');
+  await refreshAccounts();
+ });
+};

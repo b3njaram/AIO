@@ -25,10 +25,14 @@ def route(r):
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
     elif action=='management':
-        if q['action']=='capabilities':payload={'account_apps':['movies'],'restartable':['backend']}
+        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'restartable':['backend']}
         elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
         elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
         elif q['action']=='support-bundle':payload={'schema':1,'kind':'jobbi-owner-support'}
+        elif q['action']=='create-accounts':
+            assert sorted(q['passwords'])==['files','movies']
+            assert q['passwords']['files']!=q['passwords']['movies']
+            payload={'results':{'files':'created','movies':'needs_review'}}
         elif q['action']=='restart':payload={'running':True,'health':'healthy'}
         else:raise AssertionError(q)
     elif action=='host_update_status':payload={'phase':'idle','installed':'c'*40,'trust_configured':True}
@@ -77,6 +81,13 @@ with sync_playwright() as pw:
     expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
     page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls
+    page.locator('#accountUsername').fill('fixture_both')
+    page.locator('#accountPassword').fill('fixture-files-password')
+    page.locator('#accountIncludeOther').check()
+    page.locator('#accountOtherPassword').fill('fixture-movies-password')
+    page.once('dialog',lambda d:d.accept())
+    page.locator('#accountAdd').click()
+    expect(page.locator('#managementNotice')).to_contain_text('Check the account list before retrying')
     with page.expect_download() as bundle:
         page.locator('#diagnosticsDownload').click()
     assert json.loads(bundle.value.path().read_text())['kind']=='jobbi-owner-support'

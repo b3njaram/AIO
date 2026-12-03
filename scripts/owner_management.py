@@ -102,8 +102,32 @@ def diagnostics(i,q):
         counts={k:sum(bool(re.search(p,line,re.I)) for line in raw.splitlines()) for k,p in [('error',r'\b(error|fatal|panic|exception)\b'),('warning',r'\b(warn|warning)\b'),('timeout',r'\b(timeout|timed out)\b')]}
         return {'counts':counts,'sample_lines':len(raw.splitlines())}
     raise ValueError('Unsupported diagnostic operation')
+def create_accounts(instance, request):
+    if set(request) != {'action', 'username', 'passwords', 'consent'} or request['consent'] is not True:
+        raise ValueError('Explicit owner approval required')
+    name = username(request['username'])
+    passwords = request['passwords']
+    supported = installed(instance) & {'movies', 'files'}
+    if not isinstance(passwords, dict) or not passwords or not passwords.keys() <= supported:
+        raise ValueError('Select installed applications with managed accounts')
+    validated = {app: password(value) for app, value in passwords.items()}
+    if len(set(validated.values())) != len(validated):
+        raise ValueError('Use a different password for each application')
+    results = {}
+    for app, secret in validated.items():
+        try:
+            result = account(instance, {'app': app, 'action': 'create', 'username': name,
+                                        'password': secret, 'consent': True})
+            results[app] = 'created' if result.get('ok') is True else 'needs_review'
+        except (OSError, subprocess.SubprocessError, ValueError):
+            results[app] = 'needs_review'
+    return {'results': results}
+
+
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
     if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'restartable':sorted(RESTARTABLE)}
+    if q.get('action') == 'create-accounts':
+        return create_accounts(i, q)
     if 'app' in q:return account(i,q)
     return diagnostics(i,q)
