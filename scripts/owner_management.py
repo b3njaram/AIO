@@ -2,6 +2,7 @@
 import json,re,subprocess
 from pathlib import Path
 from diagnostics import inspect
+from account_email import valid as valid_email
 from active_instance import env
 from production_cutover import snapshot
 ROOT=Path(__file__).resolve().parents[1]
@@ -84,7 +85,7 @@ def photo_accounts(instance, request):
         raise ValueError('Invalid Immich account request')
     for field in ('admin_email', 'email') if action == 'create' else ('admin_email',):
         value = request[field]
-        if not isinstance(value, str) or len(value) > 254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+', value):
+        if not valid_email(value):
             raise ValueError('Enter a valid email address')
     if not isinstance(request['admin_password'], str) or not 1 <= len(request['admin_password']) <= 256:
         raise ValueError('Enter the Immich administrator password')

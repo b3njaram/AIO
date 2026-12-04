@@ -8,6 +8,7 @@ import select
 import subprocess
 import time
 
+from account_email import valid as valid_email
 from active_instance import env
 
 USER_COMMAND = ['/app/vikunja/vikunja', 'user']
@@ -87,7 +88,7 @@ def operate(instance, request):
             raise ValueError('Use at most 72 UTF-8 bytes without surrounding whitespace')
     if action == 'create':
         email = request['email']
-        if not isinstance(email,str) or len(email)>250 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):
+        if not valid_email(email, 250):
             raise ValueError('Enter a valid email')
         if not users(instance):raise ValueError('Complete appliance owner onboarding first')
         args = ['create','--username',name,'--email',email]

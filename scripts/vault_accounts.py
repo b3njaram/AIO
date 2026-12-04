@@ -8,6 +8,7 @@ import time
 from urllib.parse import urlencode
 from http.cookies import SimpleCookie
 
+from account_email import valid as valid_email
 from active_instance import env
 
 # The owner console manages one active instance. Cache at most one native
@@ -31,7 +32,7 @@ def operate(instance, request):
         raise ValueError('Unsupported vault account operation')
     if action != 'list':
         email = request['email']
-        if request['consent'] is not True or not isinstance(email,str) or len(email)>254 or not re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email):
+        if request['consent'] is not True or not valid_email(email):
             raise ValueError('Confirm the vault email address')
     if action in ('enable','disable') and (not isinstance(request['id'],str) or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',request['id'])):
         raise ValueError('Invalid vault identity')

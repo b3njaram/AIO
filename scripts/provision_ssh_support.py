@@ -28,10 +28,15 @@ def directory(p,uid=0,mode=0o700):
     if not stat.S_ISDIR(s.st_mode) or s.st_uid!=uid or s.st_mode&0o022:raise ValueError('Unsafe directory')
     if p in (ROOT,ROOT.parent):p.chmod(mode)
 def write(p,data,mode=0o600,uid=None,gid=None):
-    fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,mode)
+    if mode not in (0o600, 0o640, 0o644, 0o750) or (uid is not None and mode != 0o600):
+        raise ValueError('Unexpected SSH artifact permissions')
+    fd=os.open(p,os.O_WRONLY|os.O_CREAT|os.O_EXCL|os.O_NOFOLLOW,0o600)
     with os.fdopen(fd,'w') as out:
-        if uid is not None:os.fchown(out.fileno(),uid,gid)
-        os.fchmod(out.fileno(),mode);out.write(data);out.flush();os.fsync(out.fileno())
+        out.write(data)
+        out.flush()
+        if gid is not None:os.fchown(out.fileno(),uid if uid is not None else -1,gid)
+        os.fchmod(out.fileno(),mode)
+        os.fsync(out.fileno())
 def read_json(p):
     fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as inp:
@@ -87,17 +92,17 @@ def install_listener(tech_key):
     # runs only the fixed diagnostic, never a requested shell command.
     report=ROOT/'report.sh'
     body='#!/bin/sh\nprintf "JobbiSoft temporary support connection established\\n"\n/usr/bin/uptime\n/usr/bin/uname -r\n'
-    if not report.exists():write(report,body,0o755)
+    if not report.exists():write(report,body,0o750,gid=u.pw_gid)
     elif report.is_symlink() or report.read_text()!=body or report.stat().st_uid!=0 or report.stat().st_mode&0o022:raise ValueError('Existing support command differs')
     # OpenSSH executes the login shell with -c; this shell ignores all arguments
     # and executes only the fixed diagnostic commands. It never evaluates input.
     shell=ROOT/'support-shell'
     script='#!/bin/sh\nexec /etc/jobbi/ssh-support/report.sh\n'
-    if not shell.exists():write(shell,script,0o755)
+    if not shell.exists():write(shell,script,0o750,gid=u.pw_gid)
     elif shell.is_symlink() or shell.read_text()!=script or shell.stat().st_uid!=0 or shell.stat().st_mode&0o022:raise ValueError('Existing support shell differs')
     run('/usr/sbin/usermod','--shell',str(shell),USER)
     keys=ROOT/'authorized_keys'
-    write(keys,'restrict '+key(tech_key)+'\n',0o644)
+    write(keys,'restrict '+key(tech_key)+'\n',0o640,gid=u.pw_gid)
     cfg=ROOT/'sshd_config'
     config=f"""Port {PORT}
 ListenAddress 127.0.0.1
@@ -122,7 +127,7 @@ StrictModes yes
 ForceCommand {report}
 LogLevel VERBOSE
 """
-    write(cfg,config,0o644)
+    write(cfg,config)
     directory(Path('/run/sshd'),mode=0o755)
     run('/usr/sbin/sshd','-t','-f',str(cfg))
     write(UNIT,f"""[Unit]

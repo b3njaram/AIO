@@ -11,3 +11,15 @@ class Tests(unittest.TestCase):
             with self.assertRaises(ValueError):m.validate_assignment({**d,**change},p)
         for bad in ('ssh-ed25519 AAAA','command="id" '+pub(1),'ssh-rsa AAAA'):
             with self.assertRaises(ValueError):m.key(bad)
+
+    def test_private_creation_and_final_modes(self):
+        import os, tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for mode in (0o600,0o640,0o644,0o750):
+                path=root/str(mode)
+                m.write(path,'fixture',mode,gid=os.getgid())
+                self.assertEqual(path.stat().st_mode & 0o777,mode)
+                with self.assertRaises(FileExistsError):m.write(path,'replacement',mode)
+            with self.assertRaises(ValueError):m.write(root/'unsafe','fixture',0o777)
