@@ -61,6 +61,16 @@ def vault(instance,env,fixture,recover):
     code,login=request(base+'/identity/connect/token',{'grant_type':'password','client_id':'web','scope':'api offline_access','username':email,'password':fixture['password'],'deviceIdentifier':fixture['device'],'deviceName':'Disposable CI','deviceType':'9'},form=True)
     assert code==200,'Vault login HTTP '+str(code)
     token=login['access_token']
+    from owner_management import account
+    def vault_users():return account(instance,{'app':'passwords','action':'list'})['users']
+    member='fixture-member@example.invalid'
+    if not recover:
+        account(instance,{'app':'passwords','action':'invite','email':member,'consent':True})
+        row=next(u for u in vault_users() if u['email']==member)
+        for action, enabled in [('disable',False),('enable',True)]:
+            account(instance,{'app':'passwords','action':action,'email':member,'id':row['id'],'consent':True})
+            assert next(u['enabled'] for u in vault_users() if u['id']==row['id']) is enabled
+
     if not recover:
         code,row=request(base+'/api/folders',{'name':fixture['cipher']},token)
         assert code==200

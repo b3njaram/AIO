@@ -7,7 +7,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -172,6 +172,8 @@ const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
  for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
+ text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
+ text('vaultList','List vault accounts','Ver cuentas de la bóveda');text('vaultEmailLabel','Invitation email','Correo de invitación');text('vaultSend','Invite','Invitar');
  $('managementPanel').hidden=!managementPage;
  for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['diagnosticsWindowLabel','Event window','Intervalo de eventos'],['diagnosticsFilterLabel','Filter events','Filtrar eventos'],['diagnosticsLiveLabel','Refresh selected events automatically','Actualizar eventos seleccionados automáticamente'],['usersTitle','User management','Usuarios'],['usersHelp','Manage accounts for the supported applications installed on this appliance.','Administra las cuentas de las aplicaciones compatibles instaladas en este equipo.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
  for(const id of ['diagnosticsRefresh','diagnosticsDownload','accountList','accountAdd'])$(id).disabled=busy;
@@ -192,6 +194,7 @@ function renderAccountTargets(){
 $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
+ $('vaultAccounts').hidden=!managementCaps.vault_accounts;
  $('taskAccounts').hidden=!managementCaps.task_accounts;
  $('photoAccounts').hidden=!managementCaps.photo_accounts;
  $('accountApp').replaceChildren(...managementCaps.account_apps.map(id=>new Option(id==='movies'?'StreamHub':'Nextcloud',id)));
@@ -347,4 +350,21 @@ $('taskCreate').onsubmit=e=>{
  e.preventDefault();if(!confirm(tr('Create a local Vikunja account?','¿Crear una cuenta local de Vikunja?')))return;
  const request={action:'create',username:$('taskName').value,email:$('taskEmail').value,password:$('taskSecret').value,consent:true};
  $('taskSecret').value='';action(()=>taskRequest(request));
+};
+
+async function listVaultUsers(){
+ const result=await managementApi({app:'passwords',action:'list'});const rows=$('vaultRows');rows.replaceChildren();
+ for(const user of result.users){const row=document.createElement('div');row.className='management-row';
+  const name=document.createElement('strong');name.textContent=user.email;row.append(name);
+  const label=user.enabled?tr('Disable','Deshabilitar'):tr('Enable','Habilitar');
+  row.append(managementButton(label,async()=>{
+   if(!confirm(label+' · '+user.email+'?'))return;
+   await managementApi({app:'passwords',action:user.enabled?'disable':'enable',id:user.id,email:user.email,consent:true});await listVaultUsers();
+  }));rows.append(row);
+ }
+}
+$('vaultList').onclick=()=>action(listVaultUsers);
+$('vaultInvite').onsubmit=e=>{e.preventDefault();const email=$('vaultEmail').value;
+ if(!confirm(tr('Invite ','¿Invitar a ')+email+'?'))return;
+ action(async()=>{await managementApi({app:'passwords',action:'invite',email,consent:true});$('vaultInvite').reset();await listVaultUsers();});
 };
