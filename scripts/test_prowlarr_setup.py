@@ -11,6 +11,7 @@ class Tests(unittest.TestCase):
     def call(self,path,data=None):
         self.ops.append((path,copy.deepcopy(data)))
         if path.endswith('/schema'):return [copy.deepcopy(self.row)]
+        if path=='/api/v1/appprofile':return [{'id':7,'name':'Standard'}]
         if path.endswith('/test'):return None
         if data is None:return self.installed
         self.installed.append({'id':2,'name':data['name'],'enable':True})
@@ -30,6 +31,8 @@ class Tests(unittest.TestCase):
         self.assertTrue(m.handle(self.call,data)['created'])
         self.assertEqual([op[0] for op in self.ops][-3:],['/api/v1/indexer/test','/api/v1/indexer','/api/v1/indexer'])
         self.assertEqual(self.ops[-2][1]['fields'][0]['value'],'customer-secret')
+        self.assertEqual(self.ops[-3][1]['appProfileId'],7)
+        self.assertEqual(self.ops[-2][1]['appProfileId'],7)
         with self.assertRaises(ValueError):m.handle(self.call,data)
         with self.assertRaises(ValueError):m.handle(self.call,{**data,'name':'Other','values':{'internal':'overwrite'}})
         with self.assertRaises(ValueError):m.handle(self.call,{**data,'name':'Other','consent':False})
@@ -47,3 +50,26 @@ class Tests(unittest.TestCase):
         with self.assertRaises(ValueError):m.handle(self.call,{'action':'add','id':self.id,'name':'Fixture','values':{},'consent':True})
         self.installed=[{'id':2,'name':'Existing','enable':True}]
         self.assertTrue(m.handle(self.call,{'action':'test-installed','indexer_id':2})['tested'])
+
+    def test_resolve_live_application_profile(self):
+        self.row['appProfileId']=0
+        self.assertEqual(m.app_profile(self.call,self.row),7)
+        self.row['appProfileId']=99
+        self.assertEqual(m.app_profile(self.call,self.row),7)
+        profiles=lambda path:[{'id':8,'name':'Other'},{'id':7,'name':'Standard'}]
+        self.assertEqual(m.app_profile(profiles,{'appProfileId':8}),8)
+        self.assertEqual(m.app_profile(profiles,{'appProfileId':0}),7)
+        with self.assertRaises(ValueError):
+            m.app_profile(lambda path:[],self.row)
+        with self.assertRaises(ValueError):
+            m.app_profile(lambda path:[{'id':3,'name':'A'},{'id':4,'name':'B'}],self.row)
+        self.assertEqual(m.app_profile(lambda path:[{'id':23,'name':'Custom'}],self.row),23)
+
+    def test_missing_profile_prevents_test_and_creation(self):
+        def missing(path,data=None):
+            if path=='/api/v1/appprofile':return []
+            return self.call(path,data)
+        with self.assertRaisesRegex(ValueError,'No Prowlarr application profile'):
+            m.handle(missing,{'action':'add','id':self.id,'name':'Fixture','values':{},'consent':True})
+        self.assertFalse(self.installed)
+        self.assertFalse(any(path.endswith('/test') for path,_ in self.ops))

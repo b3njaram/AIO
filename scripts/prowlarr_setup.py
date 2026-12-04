@@ -13,8 +13,10 @@ def client(i,env):
         raise ValueError('Local API connection not ready')
     opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoRedirect())
     def call(path,data=None):
-        if path not in ('/api/v1/indexer/schema','/api/v1/indexer','/api/v1/indexer/test'):
+        if path not in ('/api/v1/indexer/schema','/api/v1/indexer','/api/v1/indexer/test','/api/v1/appprofile'):
             raise ValueError('Unsupported API operation')
+        if path=='/api/v1/appprofile' and data is not None:
+            raise ValueError('Application profiles are read-only')
         req=urllib.request.Request('http://127.0.0.1:'+str(port)+path,
             data=None if data is None else json.dumps(data).encode(),
             headers={'X-Api-Key':key,'Accept':'application/json','Content-Type':'application/json'})
@@ -69,6 +71,25 @@ def privacy(row):
     value=str(row.get('privacy','')).lower()
     return value if value in ('public','private','semiPrivate'.lower()) else 'unknown'
 
+def app_profile(call,row):
+    # Prowlarr schema templates can carry appProfileId=0. Resolve against
+    # the live instance, never assume the default profile has ID 1.
+    profiles=call('/api/v1/appprofile')
+    if not isinstance(profiles,list):
+        raise ValueError('Invalid Prowlarr application profiles')
+    valid={p['id']:p for p in profiles if isinstance(p,dict) and type(p.get('id')) is int and p['id']>0}
+    if not valid:
+        raise ValueError('No Prowlarr application profile; configure one in Prowlarr')
+    current=row.get('appProfileId')
+    if type(current) is int and current in valid:
+        return current
+    standard=[k for k,p in valid.items() if str(p.get('name','')).casefold()=='standard']
+    if standard:
+        return min(standard)
+    if len(valid)==1:
+        return next(iter(valid))
+    raise ValueError('No unambiguous Prowlarr application profile; configure a Standard profile')
+
 def handle(call,request):
     action=request.get('action')
     if action=='test-installed' and set(request)=={'action','indexer_id'} and type(request['indexer_id']) is int:
@@ -110,7 +131,7 @@ def handle(call,request):
         if not valid:raise ValueError('Invalid indexer field')
     # Only an exact current vendor schema can be submitted; no caller-supplied
     # endpoints, API keys, implementation classes or arbitrary fields.
-    payload={**row,'name':name,'enable':True}
+    payload={**row,'name':name,'enable':True,'appProfileId':app_profile(call,row)}
     payload.pop('id',None)
     payload['fields']=[{**f,**({'value':values[f['name']]} if f.get('name') in values else {})} for f in row.get('fields',[])]
     try:call('/api/v1/indexer/test',payload)
