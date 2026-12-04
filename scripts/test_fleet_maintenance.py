@@ -22,3 +22,25 @@ class Tests(unittest.TestCase):
         q=self.fixture()
         for change in ({'target':'backend;id'},{'operation':'shell'},{'expires':'2020-01-01T00:00:00+00:00'}):
             with self.assertRaises(ValueError):m.validate({**q,**change})
+
+    def test_old_ledger_plus_new_requests_survive_restart_and_lost_claim(self):
+        import json
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            old = {format(n,'032x'):{'state':'succeeded'} for n in range(60)}
+            m.atomic(root/'.fleet-maintenance.json',old)
+            for n in range(60,125):
+                q = {**self.fixture(), 'id':format(n,'032x')}
+                path, _ = m.reserve_receipt(root,q,'approve')
+                self.assertEqual(json.loads(path.read_text())['state'],'claiming')
+            for n in [0,59,60,124]:
+                with self.assertRaises(ValueError):
+                    m.reserve_receipt(root,{**q,'id':format(n,'032x')},'approve')
+            self.assertEqual(m.journal(root),old)
+            lost = {**q,'id':'f'*32}
+            op = Mock()
+            with patch.object(m.fleet_agent,'identity'),patch.object(m,'request',return_value=lost),patch.object(m,'contact',side_effect=OSError):
+                with self.assertRaises(OSError):m.handle(root,{'action':'approve','request':lost,'consent':True},op)
+                with self.assertRaises(ValueError):m.handle(root,{'action':'approve','request':lost,'consent':True},op)
+                op.assert_not_called()

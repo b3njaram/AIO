@@ -15,3 +15,5 @@ If the remote endpoint is unreachable, local reporting stops; ask the technician
 
 ## Temporary SSH support (pilot)
 See [SSH-SUPPORT.md](SSH-SUPPORT.md). This is a separate customer-initiated session, not part of health enrollment. The appliance does not create a standing remote shell or automatically start SSH support after reboot.
+
+Local maintenance approvals survive restarts. The appliance retains the original pilot ledger and checks it before reserving each new request. Each new approval or rejection gets a private receipt in the original instance's .fleet-maintenance-receipts directory. Preserve both records when migrating that instance. A lost claim response leaves the receipt consumed. Check the appliance and queue a new request with fresh customer approval if another attempt is required.

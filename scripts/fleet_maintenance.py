@@ -50,14 +50,46 @@ def execute(i,q,operate):
         return 'Host update state: '+(d.get('phase') if d.get('phase') in ('idle','staged','switching','installed','rolling_back','rolled_back','not_installed') else 'review')
     raise ValueError('Unsupported operation')
 def journal(i):
-    # Keep the original bounded journal for the first pilot; it fails closed
-    # before exceeding the private reader's 16 KiB limit.
+    # Old appliances retain their bounded JSON ledger as read-only replay evidence.
     p=i/'.fleet-maintenance.json'
     try:
         data=private_read(p,os.getuid())
         if not isinstance(data,dict) or len(data)>60 or any(not re.fullmatch('[a-f0-9]{32}',k) for k in data):raise ValueError('Invalid maintenance history')
         return data
     except FileNotFoundError:return {}
+def sync_directory(path):
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
+
+
+def reserve_receipt(instance, approved, decision):
+    ident = approved['id']
+    if ident in journal(instance):
+        raise ValueError('Request already handled')
+    directory = instance / '.fleet-maintenance-receipts'
+    directory.mkdir(mode=0o700, exist_ok=True)
+    metadata = directory.lstat()
+    if not stat.S_ISDIR(metadata.st_mode) or metadata.st_uid != os.getuid() or metadata.st_mode & 0o077:
+        raise ValueError('Unsafe maintenance history')
+    sync_directory(instance)
+    path = directory / ident
+    # An interrupted or incomplete receipt still consumes the identifier.
+    try:
+        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except FileExistsError:
+        raise ValueError('Request already handled') from None
+    record = {**approved, 'decision': decision, 'at': dt.datetime.now(dt.timezone.utc).isoformat()}
+    with os.fdopen(fd, 'w') as stream:
+        json.dump({**record, 'state': 'claiming' if decision == 'approve' else 'rejecting'}, stream)
+        stream.flush()
+        os.fsync(stream.fileno())
+    sync_directory(directory)
+    return path, record
+
+
 def handle(i,q,operate):
     fleet_agent.identity(i)
     if q=={'action':'list'}:
@@ -68,13 +100,13 @@ def handle(i,q,operate):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if request(i)!=approved:raise ValueError('Request changed')
         body={k:approved[k] for k in ('id','operation','target')}
+        path, record = reserve_receipt(i, approved, q['action'])
         if q['action']=='reject':
-            contact(i,{'action':'reject',**body});return {'state':'rejected'}
-        history=journal(i)
+            contact(i,{'action':'reject',**body})
+            atomic(path, {**record, 'state':'rejected'})
+            sync_directory(path.parent)
+            return {'state':'rejected'}
         ident=approved['id']
-        if ident in history or len(history)>=60:raise ValueError('Request already handled or local history full')
-        # Consume before claim; response loss never causes an automatic retry.
-        history[ident]={'state':'claiming'};atomic(i/'.fleet-maintenance.json',history)
         claimed=contact(i,{'action':'claim',**body})
         if claimed!={'request':approved}:raise ValueError('Claim mismatch')
         result={'state':'failed','summary':'Operation requires local review'}
@@ -83,7 +115,8 @@ def handle(i,q,operate):
             result={'state':'succeeded','summary':summary}
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):pass
         finally:
-            history[ident]=result;atomic(i/'.fleet-maintenance.json',history)
+            atomic(path, {**record, **result})
+            sync_directory(path.parent)
         try:contact(i,{'action':'finish','id':ident,'result':result})
         except (OSError,ValueError,http.client.HTTPException):return {**result,'reported':False}
         return {**result,'reported':True}
