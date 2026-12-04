@@ -151,6 +151,16 @@ def reconcile(config):
 def response(config,request):
     if not isinstance(request,dict):raise ValueError('Invalid request')
     op=request.get('operation')
+    if request=={'operation':'ssh-listener-prepare','consent':True} and request['consent'] is True:
+        from provision_ssh_support import ensure_host
+        return {'host_key':ensure_host()}
+    if op=='ssh-listener-apply' and set(request)=={'operation','consent','technician_key','host_key'} and request['consent'] is True:
+        from provision_ssh_support import ensure_host,install_listener,key,ROOT as SUPPORT_ROOT,UNIT as SUPPORT_UNIT
+        if key(request['host_key'])!=ensure_host():raise ValueError('Support host identity mismatch')
+        if any(p.exists() or p.is_symlink() for p in (SUPPORT_UNIT,SUPPORT_ROOT/'authorized_keys',SUPPORT_ROOT/'sshd_config')):raise ValueError('Existing listener; review locally')
+        install_listener(key(request['technician_key']))
+        run('/usr/bin/loginctl','enable-linger',pwd.getpwuid(config['uid']).pw_name)
+        return {'configured':True}
     if op == 'host-update':
         from host_update import owner_operation
         return owner_operation(request)

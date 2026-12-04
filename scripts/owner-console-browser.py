@@ -5,9 +5,13 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent
 token='a'*43
 calls=[]
+maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
+ssh_setup_fixture={'schema':1,'agent':'a'*32,'relay_client_key':'fixture-client-public','appliance_host_key':'fixture-host-public'}
+ssh_ready=True
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
+    global ssh_ready
     path=r.request.url.split('jobbi-fixture.test',1)[1]
     assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
@@ -25,6 +29,11 @@ def route(r):
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
+    elif action=='fleet_maintenance':
+        if q=={'action':'list'}:payload={'request':maintenance_fixture}
+        else:
+            assert q=={'action':'approve','request':maintenance_fixture,'consent':True}
+            payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'restartable':['backend']}
         elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
@@ -47,7 +56,11 @@ def route(r):
         else:raise AssertionError(q)
         payload={'accepted':True}
     elif action=='ssh_support':
-        if q['action']=='status':payload={'state':'ready','relay':'relay.example.com'}
+        if q['action']=='status':payload={'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
+        elif q['action']=='prepare':
+            assert q=={'action':'prepare','consent':True};payload=ssh_setup_fixture
+        elif q['action']=='apply':
+            assert q=={'action':'apply','assignment':{'fixture':True},'consent':True};ssh_ready=True;payload={'state':'ready','relay':'relay.example.com'}
         elif q['action']=='start':
             assert q=={'action':'start','minutes':30,'consent':True}
             payload={'state':'active','relay':'relay.example.com','expires':'fixture expiry'}
@@ -82,12 +95,26 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());direct.click()
     expect(direct).to_be_enabled()
     assert {'action':'updates','request':{'action':'upstream','group':'photos','consent':True}} in calls
+    ssh_ready=False
     page.goto('http://jobbi-fixture.test/')
     page.locator('#code').fill(token);page.locator('#login').click()
     expect(page.locator('#fleetCard')).to_be_visible()
     expect(page.locator('#updates')).to_be_hidden()
     page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
     expect(page.locator('#fleetState')).to_have_text('Connected')
+    page.locator('#fleetMaintenanceRefresh').click();expect(page.locator('#fleetMaintenanceRequest')).to_contain_text('restart')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#fleetMaintenanceApprove').click()
+    assert not any(x.get('action')=='fleet_maintenance' and x['request'].get('action')=='approve' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetMaintenanceApprove').click()
+    expect(page.locator('#fleetMaintenanceStatus')).to_contain_text('succeeded')
+    page.locator('#sshProvisionTitle').click()
+    page.once('dialog',lambda d:d.accept());page.locator('#sshPrepare').click()
+    expect(page.locator('#sshPublic')).to_have_value(json.dumps(ssh_setup_fixture,indent=2))
+    page.locator('#sshAssignment').fill('{"fixture":true}')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#sshApply').click()
+    assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='apply' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#sshApply').click()
+    expect(page.locator('#sshState')).to_contain_text('Relay configured')
     expect(page.locator('#sshStart')).to_be_disabled()
     page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
     page.locator('#sshStart').click();expect(page.locator('#sshState')).to_contain_text('reachability unverified')
