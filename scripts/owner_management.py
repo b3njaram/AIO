@@ -185,6 +185,9 @@ def diagnostics(i,q):
     if q=={'action':'status'}:
         d=inspect(i)
         return {k:d[k] for k in ('at','data_free_percent','docker_free_percent','ram_gib','load_average','thermal_zones','services','alerts')}
+    if q.get('action')=='logs':
+        from owner_logs import read
+        return read(i,q)
     name=q.get('service')
     if not isinstance(name,str) or not re.fullmatch('[a-z0-9][a-z0-9_-]{0,63}',name):raise ValueError('Invalid service')
     row=next((x for x in snapshot(i) if x['service']==name),None)

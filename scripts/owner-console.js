@@ -7,7 +7,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -168,8 +168,10 @@ $('hostVerify').onclick=()=>action(async()=>{
 $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 
 var managementCaps={account_apps:[],restartable:[]};
+var logRows=[], logGeneration=0, logLoading=false, logResult=null;
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
+ renderLogsLabels();
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
  for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
  text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
@@ -227,10 +229,12 @@ $('diagnosticsFilter').oninput=renderDiagnosticTimeline;
 async function refreshDiagnostics(){
  const d=await managementApi({action:'status'});
  $('diagnosticsSummary').textContent=tr('Data free: ','Datos libres: ')+d.data_free_percent+'% · '+tr('RAM available: ','RAM disponible: ')+(d.ram_gib.MemAvailable??'—')+' GiB · '+(d.alerts||[]).join('; ');
+ populateLogSources(d.services);
  const host=$('diagnosticsRows');host.replaceChildren();
  for(const s of d.services){
   const row=document.createElement('div');row.className='management-row';const label=document.createElement('strong');label.textContent=s.Service;const info=document.createElement('span');info.textContent=s.State+' · '+(s.Health||'—');row.append(label,info);
   row.append(managementButton(tr('Recent events','Eventos recientes'),()=>loadDiagnosticTimeline(s.Service)));
+  const open=document.createElement('button');open.type='button';open.textContent=tr('View logs','Ver registros');open.onclick=()=>{$('logsSource').value=s.Service;resetLogSelection();$('logsTitle').scrollIntoView({block:'start'});refreshLiveLogs()};row.append(open);
   if(managementCaps.restartable.includes(s.Service))row.append(managementButton(tr('Restart','Reiniciar'),async()=>{if(!confirm(tr('Restart this service?','¿Reiniciar este servicio?')))return;await managementApi({action:'restart',service:s.Service,consent:true});await refreshDiagnostics()}));
   host.append(row);
  }
@@ -399,3 +403,46 @@ $('musicCreate').onsubmit=e=>{e.preventDefault();
  const request={action:'create',username:$('musicName').value,email:$('musicEmail').value,password:$('musicSecret').value,consent:true};
  $('musicSecret').value='';action(()=>musicRequest(request));
 };
+
+function renderLogsLabels(){
+ for(const [id,en,sp] of [['logsTitle','Live logs','Registros en vivo'],['logsHelp','Private owner-only view. Recent retained log messages, with best-effort secret redaction. Logs may still contain personal information. No automatic upload or export. Host logs depend on existing journal permissions.','Vista privada del propietario. Mensajes recientes disponibles, con ocultación de secretos cuando se detectan. Pueden contener información personal. Sin carga ni exportación automática. Los registros del sistema dependen de permisos existentes.'],['logsSourceLabel','Service or host unit','Servicio o unidad del sistema'],['logsWindowLabel','Time window','Intervalo'],['logsLimitLabel','Recent lines','Líneas recientes'],['logsLevelLabel','Severity','Gravedad'],['logsSearchLabel','Search messages','Buscar mensajes'],['logsRefresh','Refresh logs','Actualizar registros'],['logsLiveLabel','Live refresh (3 seconds)','Actualización en vivo (3 segundos)'],['logsFollowLabel','Follow newest','Seguir los más recientes']])text(id,en,sp);
+ const labels={all:tr('All','Todos'),error:'Error',warning:tr('Warning','Advertencia'),info:'Info',debug:tr('Debug','Depuración'),other:tr('Other','Otros')};
+ for(const opt of $('logsLevel').options)opt.textContent=labels[opt.value];
+ renderLogRows();
+}
+function clearLiveLogs(){
+ logGeneration++;logRows=[];logResult=null;$('logsLive').checked=false;$('logsSearch').value='';$('logsStatus').textContent='';$('logsCount').textContent='';$('logsRows').replaceChildren();$('logsSource').replaceChildren();
+}
+function populateLogSources(services){
+ const select=$('logsSource'),old=select.value;
+ const names=[...new Set(services.map(s=>s.Service).filter(s=>typeof s==='string'))].sort();
+ select.replaceChildren(...names.map(name=>new Option(name,name)),...Object.entries({'host-docker':'Docker host','host-owner':'JobbiSoft owner console','host-setup':'JobbiSoft setup','host-tailscale':'Tailscale host'}).map(([id,label])=>new Option(label,id)));
+ if([...select.options].some(o=>o.value===old))select.value=old;
+ else {resetLogSelection();}
+}
+function resetLogSelection(){logGeneration++;logRows=[];logResult=null;$('logsStatus').textContent='';renderLogRows()}
+function renderLogRows(){
+ const host=$('logsRows'),query=$('logsSearch').value.trim().toLowerCase(),level=$('logsLevel').value,viewport=$('logsViewport'),scroll=viewport.scrollTop;
+ const filtered=logRows.filter(row=>(level==='all'||row.level===level)&&(!query||(row.at+' '+row.level+' '+row.message).toLowerCase().includes(query)));
+ host.replaceChildren(...filtered.map(row=>{const li=document.createElement('li'),meta=document.createElement('span'),msg=document.createElement('span');meta.className='log-meta';meta.textContent=row.at+' · '+row.level;msg.className='log-message';msg.textContent=row.message;li.dataset.level=row.level;li.append(meta,msg);return li}));
+ if(logResult)$('logsCount').textContent=filtered.length+' / '+logRows.length+' '+tr('messages in retained sample','mensajes en muestra disponible')+(logResult.truncated?' · '+tr('Byte limit reached; older output omitted','Límite alcanzado; salida anterior omitida'):'')+(logRows.length>=logResult.limit?' · '+tr('Line limit reached','Límite de líneas alcanzado'):'');
+ else $('logsCount').textContent='';
+ viewport.scrollTop=$('logsFollow').checked?viewport.scrollHeight:scroll;
+}
+async function refreshLiveLogs(){
+ if(!managementPage||!token||!$('logsSource').value||logLoading||busy||document.hidden)return;
+ const generation=logGeneration,session=token;
+ logLoading=true;
+ try{
+  const result=await managementApi({action:'logs',service:$('logsSource').value,minutes:Number($('logsWindow').value),limit:Number($('logsLimit').value)});
+  if(generation!==logGeneration||session!==token)return;
+  logRows=result.entries;logResult=result;renderLogRows();
+  $('logsStatus').textContent=tr('Last refreshed: ','Última actualización: ')+new Date(result.at).toLocaleTimeString();
+ }catch{
+  if(generation===logGeneration&&session===token)$('logsStatus').textContent=tr('Logs unavailable or maintenance busy. Showing last successful sample, if any.','Registros no disponibles o mantenimiento ocupado. Se muestra la última muestra disponible.');
+ }finally{logLoading=false;if(generation!==logGeneration&&session===token&&$('logsLive').checked)refreshLiveLogs()}
+}
+for(const id of ['logsSource','logsWindow','logsLimit'])$(id).onchange=()=>{resetLogSelection();refreshLiveLogs()};
+$('logsSearch').oninput=renderLogRows;$('logsLevel').onchange=renderLogRows;$('logsFollow').onchange=renderLogRows;
+$('logsRefresh').onclick=refreshLiveLogs;$('logsLive').onchange=()=>{if($('logsLive').checked)refreshLiveLogs()};
+if(managementPage)setInterval(()=>{if($('logsLive').checked)refreshLiveLogs()},3000);

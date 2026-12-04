@@ -43,6 +43,10 @@ def route(r):
             assert sorted(q['passwords'])==['files','movies']
             assert q['passwords']['files']!=q['passwords']['movies']
             payload={'results':{'files':'created','movies':'needs_review'}}
+        elif q['action']=='logs':
+            assert q['service']=='backend' and q['minutes'] in (30,60)
+            count=sum(1 for c in calls if c.get('request',{}).get('action')=='logs')
+            payload={'entries':[{'at':'2026-12-03T18:00:00Z','level':'warning','message':'Fixture database reconnect <script>literal</script>'},{'at':'2026-12-03T18:00:01Z','level':'info','message':'Live fixture '+str(count)}],'truncated':False,'limit':q['limit'],'at':'2026-12-03T18:00:00Z'}
         elif q['action']=='timeline':payload={'events':[{'at':'2026-12-03T18:00:00Z','type':'warning'}]}
         elif q['action']=='restart':payload={'running':True,'health':'healthy'}
         else:raise AssertionError(q)
@@ -138,9 +142,26 @@ with sync_playwright() as pw:
     expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
     page.locator('#diagnosticsFilter').fill('no result')
     expect(page.locator('#diagnosticsTimeline li')).to_have_count(0)
+    page.get_by_role('button',name='View logs',exact=True).click()
+    expect(page.locator('#logsRows')).to_contain_text('Fixture database reconnect')
+    expect(page.locator('#logsRows script')).to_have_count(0)
+    page.locator('#logsSearch').fill('reconnect')
+    expect(page.locator('#logsRows li')).to_have_count(1)
+    page.locator('#logsLevel').select_option('error')
+    expect(page.locator('#logsRows li')).to_have_count(0)
+    page.locator('#logsLevel').select_option('all')
+    page.locator('#logsSearch').fill('')
+    page.locator('#logsWindow').select_option('60')
+    expect(page.locator('#logsRows')).to_contain_text('Fixture database reconnect')
+    page.locator('#logsLive').check()
+    expect(page.locator('#logsRows')).to_contain_text('Live fixture 4',timeout=12000)
+    page.locator('#logsLive').uncheck()
     with page.expect_download() as bundle:
         page.locator('#diagnosticsDownload').click()
     assert json.loads(bundle.value.path().read_text())['kind']=='jobbi-owner-support'
+    page.locator('#logout').click()
+    expect(page.locator('#logsRows li')).to_have_count(0)
+    expect(page.locator('#logsLive')).not_to_be_checked()
     assert not errors,errors
     browser.close()
 print('PASS: independent upstream UI, owner consent, dedicated updates route, Fleet enrollment and responsive layout (mock external operations)')

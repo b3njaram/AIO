@@ -197,6 +197,11 @@ def main():
     else:
         encoded=lambda n:base64.b64encode(secrets.token_bytes(n)).decode()
         fixture={'password':secrets.token_urlsafe(32),'device':str(uuid.uuid4()),'cipher':'2.'+'|'.join(encoded(n) for n in (16,32,32))}
+    from owner_logs import read as read_logs
+    sample=read_logs(instance,{'action':'logs','service':'dashboard','minutes':30,'limit':100})
+    assert sample['limit']==100 and len(sample['entries'])<=100
+    assert all(set(row)=={'at','level','message'} for row in sample['entries'])
+    print('PASS actual installed dashboard Docker log retrieval (bounded, private)')
     vault(instance,env,fixture,recover)
     monitor(instance,env,fixture,recover)
     dns(instance,env,recover)
