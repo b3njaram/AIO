@@ -98,6 +98,9 @@ def photo_accounts(instance, request):
 
 def account(i,q):
     app=q.get('app');action=q.get('action')
+    if app == 'tasks':
+        from task_accounts import operate
+        return operate(i,q)
     if app == 'photos':return photo_accounts(i, q)
     if app not in ('movies','files') or app not in installed(i):raise ValueError('Use native app administration')
     if action=='list' and set(q)=={'app','action'}:
@@ -216,7 +219,7 @@ def create_accounts(instance, request):
 
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
-    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
+    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
     if 'app' in q:return account(i,q)

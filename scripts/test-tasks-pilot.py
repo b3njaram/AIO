@@ -40,6 +40,25 @@ def main():
         account_setup.create(i,'tasks',user,email,pw)
     code,login=request('/login','POST',{'username':user,'password':pw});assert code==200 and login.get('token')
     token=login['token']
+    from owner_management import account
+    ordinary = 'taskmember'
+    listed = lambda: account(i,{'app':'tasks','action':'list'})['users']
+    if not recover:
+        first, replacement = secrets.token_urlsafe(24), secrets.token_urlsafe(24)
+        account(i,{'app':'tasks','action':'create','username':ordinary,'email':ordinary+'@example.invalid',
+                   'password':first,'consent':True})
+        row = next(u for u in listed() if u['username']==ordinary)
+        assert row['managed']
+        req = {'app':'tasks','username':ordinary,'id':row['id'],'consent':True}
+        account(i,{**req,'action':'disable'})
+        assert request('/login','POST',{'username':ordinary,'password':first})[0] >= 400
+        account(i,{**req,'action':'enable'})
+        account(i,{**req,'action':'reset-password','password':replacement})
+        assert request('/login','POST',{'username':ordinary,'password':replacement})[0] == 200
+        assert request('/login','POST',{'username':ordinary,'password':first})[0] >= 400
+    else:
+        assert any(u['username']==ordinary for u in listed())
+
     if not recover:
         code,project=request('/projects','PUT',{'title':'Jobbi pilot project'},token);assert code in (200,201) and project.get('id')
         code,task=request('/projects/'+str(project['id'])+'/tasks','PUT',{'title':'Jobbi synthetic task'},token);assert code in (200,201) and task.get('id')

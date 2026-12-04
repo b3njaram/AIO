@@ -66,3 +66,9 @@ PR #15 (customer-specific NoCloud service selection) and PR #17 (consolidated se
 ## Integrated physical-test ISO request
 
 Build the connected laptop pilot ISO from this integrated release candidate, retaining the credential-free installer and exact SHA-256 manifest. Run full application pilots, installer BIOS/UEFI boot and installed-disk boot without installation media before publishing the testing artifact. This is not approval for commercial distribution or production deployment.
+
+### Vikunja account administration
+
+The Management page uses Vikunja 2.8.0's installed user CLI. The native HTTP admin routes require a licensed feature. The appliance supplies passwords to the CLI's interactive terminal prompts. The first account and external identities are excluded from reset and access changes. Removal uses Vikunja's email-confirmation flow and requires working customer mail delivery. Consult the native application before removing customer data.
+
+The upstream Linux amd64 2.8.0 release archive (SHA-256 0b6ba2934bd432eefaa4209b0f96d20b7f7cd7f7be0269dd79071979c4363423) was exercised against an isolated SQLite database with Pro features disabled. The CLI adapter created and listed a second local account, disabled and re-enabled it, and reset its password through the terminal prompts. The customer pilot exercises the appliance Compose and PostgreSQL paths and checks restored membership separately.
