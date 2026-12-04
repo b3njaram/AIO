@@ -3,6 +3,7 @@ on:
   push:
     branches: [pilot/fleet-remote-maintenance, release/jobbi-home-1.0-rc]
   workflow_dispatch:
+  workflow_call:
 permissions:
   contents: read
 jobs:

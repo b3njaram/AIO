@@ -26,3 +26,7 @@ For optional Invidious, upstream documents its companion and database deployment
 - [Canonical intellectual property policy](https://canonical.com/legal/intellectual-property-policy)
 - [Tailscale pricing and plan terms](https://tailscale.com/pricing)
 - [Invidious installation requirements](https://docs.invidious.io/installation/)
+
+## Integrated Fleet and SSH pilot
+
+The connected installer now includes the owner-approved Fleet maintenance workflow and graphical preparation of the dedicated SSH support listener. The installer pipeline must pass the disposable real OpenSSH listener test in addition to the existing regression, browser, customer and installed-disk BIOS/UEFI gates. See `SSH-SUPPORT.md` and `FLEET-MAINTENANCE.md`. Deploy the matching Fleet dashboard and receiver together; a separately provisioned public VPS, verified technician public key, customer authorization and actual cross-network qualification are required. The included SSH command is limited to read-only diagnostics, not general shell access. The remote maintenance pilot is customer-approved and does not provide unattended root administration. Commercial release, full account management and physical qualification remain separate gates.
