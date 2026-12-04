@@ -153,8 +153,9 @@ with sync_playwright() as pw:
     page.locator('#logsSearch').fill('')
     page.locator('#logsWindow').select_option('60')
     expect(page.locator('#logsRows')).to_contain_text('Fixture database reconnect')
+    before=sum(1 for c in calls if c.get('request',{}).get('action')=='logs')
     page.locator('#logsLive').check()
-    expect(page.locator('#logsRows')).to_contain_text('Live fixture 4',timeout=12000)
+    expect(page.locator('#logsRows')).to_contain_text('Live fixture '+str(before+2),timeout=12000)
     page.locator('#logsLive').uncheck()
     with page.expect_download() as bundle:
         page.locator('#diagnosticsDownload').click()

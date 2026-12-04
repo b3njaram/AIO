@@ -1,3 +1,4 @@
+var logRows=[], logGeneration=0, logLoading=false, logResult=null;
 'use strict';
 const $=id=>document.getElementById(id);let token='',es=false,busy=false;const updatesPage=location.pathname==='/updates'||location.hash==='#updates';document.body.classList.toggle('updates-workspace',updatesPage);const managementPage=location.pathname==='/management';document.body.classList.toggle('management-workspace',managementPage);let fleetState='disabled';
 const tr=(a,b)=>es?b:a;
@@ -168,7 +169,6 @@ $('hostVerify').onclick=()=>action(async()=>{
 $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 
 var managementCaps={account_apps:[],restartable:[]};
-var logRows=[], logGeneration=0, logLoading=false, logResult=null;
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
  renderLogsLabels();
