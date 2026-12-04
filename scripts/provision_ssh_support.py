@@ -74,7 +74,7 @@ def prepare(instance):
     return {'schema':1,'agent':c['id'],'relay_client_key':key(public),'appliance_host_key':ensure_host()}
 def validate_assignment(d,p):
     required={'schema','agent','relay','relay_port','forward_port','relay_user','jump_user','support_user','relay_host_key','relay_client_key','appliance_host_key','technician_key'}
-    if not isinstance(d,dict) or set(d)!=required or d['schema']!=1 or d['agent']!=p['agent']:raise ValueError('Assignment identity mismatch')
+    if not isinstance(d,dict) or set(d) not in (required,required|{'transport'}) or d.get('transport','direct') not in ('direct','cloudflare') or d['schema']!=1 or d['agent']!=p['agent']:raise ValueError('Assignment identity mismatch')
     if not isinstance(d['relay'],str) or not HOST.fullmatch(d['relay']) or '..' in d['relay']:raise ValueError('Invalid relay host')
     if type(d['relay_port']) is not int or not 1024<=d['relay_port']<=65535 or type(d['forward_port']) is not int or not 20000<=d['forward_port']<=59999:raise ValueError('Invalid port')
     if d['relay_user']!='jbr_'+p['agent'][:24] or d['jump_user']!='jbj_'+p['agent'][:24] or d['support_user']!=USER:raise ValueError('Unexpected account assignment')
@@ -149,7 +149,7 @@ def apply(instance,assignment):
     install_listener(d['technician_key'])
     host='['+d['relay']+']:'+str(d['relay_port'])
     write(known,host+' '+key(d['relay_host_key'])+'\n',uid=u.pw_uid,gid=u.pw_gid)
-    c={k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user')}
+    c={k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user','transport') if k in d}
     write(cfg,json.dumps(c)+'\n',uid=u.pw_uid,gid=u.pw_gid)
     run('/usr/bin/loginctl','enable-linger',u.pw_name)
     return {'configured':True,'agent':p['agent'],'support':'customer-initiated only'}

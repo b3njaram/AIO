@@ -14,7 +14,8 @@ def private_file(p):
     if not stat.S_ISREG(s.st_mode) or s.st_uid!=os.getuid() or s.st_mode&0o077:raise ValueError('Use private operator-owned SSH files')
     return p
 def validate(c):
-    if not isinstance(c,dict) or set(c)!={'relay','relay_user','relay_port','forward_port','support_user'}:raise ValueError('Invalid relay configuration')
+    required={'relay','relay_user','relay_port','forward_port','support_user'}
+    if not isinstance(c,dict) or set(c) not in (required,required|{'transport'}) or c.get('transport','direct') not in ('direct','cloudflare'):raise ValueError('Invalid relay configuration')
     if not isinstance(c['relay'],str) or not re.fullmatch(r'[a-z0-9](?:[a-z0-9.-]{1,250})',c['relay']) or '..' in c['relay']:raise ValueError('Invalid relay host')
     for k in ('relay_user','support_user'):
         if not isinstance(c[k],str) or not re.fullmatch(r'[a-z_][a-z0-9_-]{0,31}',c[k]) or c[k]=='root':raise ValueError('Use a dedicated non-root account')
@@ -28,7 +29,15 @@ def configured(i):
     except (OSError,ValueError,KeyError,TypeError):return None
 def command(i,c):
     key,known=files(i)
-    return ['/usr/bin/ssh','-F','/dev/null','-N','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no','-o','ForwardAgent=no','-o','ForwardX11=no','-o','ExitOnForwardFailure=yes','-o','ConnectTimeout=15','-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-i',str(key),'-p',str(c['relay_port']),'-R',f"127.0.0.1:{c['forward_port']}:127.0.0.1:{LOCAL_PORT}",c['relay_user']+'@'+c['relay']]
+    c=validate(c)
+    proxy=[]
+    if c.get('transport')=='cloudflare':
+        # Fixed executable and validated literal DNS name. No interactive login,
+        # arbitrary proxy command, or fallback to a publicly reachable SSH port.
+        binary=Path('/usr/bin/cloudflared')
+        if not binary.is_file():raise ValueError('Cloudflare SSH client not installed')
+        proxy=['-o','ProxyCommand=/usr/bin/cloudflared access ssh --hostname '+c['relay']]
+    return ['/usr/bin/ssh','-F','/dev/null','-N','-T','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','GlobalKnownHostsFile=/dev/null','-o','UpdateHostKeys=no','-o','ForwardAgent=no','-o','ForwardX11=no','-o','ExitOnForwardFailure=yes','-o','ConnectTimeout=15',*proxy,'-o','ServerAliveInterval=15','-o','ServerAliveCountMax=2','-i',str(key),'-p',str(c['relay_port']),'-R',f"127.0.0.1:{c['forward_port']}:127.0.0.1:{LOCAL_PORT}",c['relay_user']+'@'+c['relay']]
 def user_bus():
     runtime='/run/user/'+str(os.getuid())
     return {**os.environ,'XDG_RUNTIME_DIR':runtime,'DBUS_SESSION_BUS_ADDRESS':'unix:path='+runtime+'/bus'}
@@ -78,7 +87,7 @@ def apply_assignment(i,assignment):
     call({'operation':'ssh-listener-apply','consent':True,'technician_key':key(d['technician_key']),'host_key':p['appliance_host_key']})
     known='['+d['relay']+']:'+str(d['relay_port'])
     write(i/'.ssh-support-known-hosts',known+' '+key(d['relay_host_key'])+'\n')
-    atomic(i/CONFIG,{k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user')})
+    atomic(i/CONFIG,{k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user','transport') if k in d})
     audit(i,'listener_provisioned')
     return state(i)
 def operate(i,q):

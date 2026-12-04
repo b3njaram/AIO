@@ -13,6 +13,16 @@ class Tests(unittest.TestCase):
         self.assertIn('ExitOnForwardFailure=yes',args)
         self.assertIn('-N',args)
         self.assertNotIn('0.0.0.0:23456:127.0.0.1:17995',args)
+    def test_cloudflare_proxy(self):
+        c=m.validate({**self.config(),'transport':'cloudflare'})
+        with patch.object(m,'files',return_value=(Path('/private/key'),Path('/private/known'))),patch.object(Path,'is_file',return_value=True):
+            args=m.command(Path('/private'),c)
+            self.assertIn('ProxyCommand=/usr/bin/cloudflared access ssh --hostname relay.example.com',args)
+            self.assertIn('StrictHostKeyChecking=yes',args)
+            self.assertIn('127.0.0.1:23456:127.0.0.1:17995',args)
+        with patch.object(m,'files',return_value=(Path('/private/key'),Path('/private/known'))),patch.object(Path,'is_file',return_value=False):
+            with self.assertRaises(ValueError):m.command(Path('/private'),c)
+        with self.assertRaises(ValueError):m.validate({**self.config(),'transport':'arbitrary-command'})
     def test_reject_bad_config(self):
         for key,value in [('relay','-oProxyCommand=bad'),('relay_user','root'),('support_user','root'),('forward_port',22),('relay_port',True)]:
             with self.subTest(key=key),self.assertRaises(ValueError):m.validate({**self.config(),key:value})

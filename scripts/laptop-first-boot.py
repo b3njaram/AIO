@@ -109,6 +109,10 @@ def main():
     owner_unit.write_text('[Unit]\nDescription=Jobbi private owner console\nAfter=docker.service\nRequires=docker.service\nRequiresMountsFor='+str(instance)+'\n[Service]\nUser='+user.pw_name+'\nUMask=0077\nNoNewPrivileges=true\nExecStart=/usr/bin/python3 '+str(ROOT/'scripts/owner_console.py')+' '+str(instance)+'\nRestart=on-failure\n[Install]\nWantedBy=multi-user.target\n')
     run('systemctl','daemon-reload');run('systemctl','enable','--now','jobbi-owner-console.service')
     run(sys.executable,str(ROOT/'scripts/host_update.py'),'install')
+    # Install the vendor's client only; never enroll a tunnel or install shared credentials.
+    try:
+        run('bash',str(ROOT/'scripts/install-cloudflare-ssh-client.sh'),timeout=300)
+    except (OSError,subprocess.SubprocessError):print('Optional Cloudflare SSH client unavailable; local setup continues',flush=True)
     # OpenSSH client support is included but no relay key or account is shared
     # across customer installs. Enable the user manager only during explicit
     # customer/technician support provisioning, not at installation.
