@@ -7,7 +7,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -174,6 +174,7 @@ function renderManagement(){
  for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
  text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
  text('vaultList','List vault accounts','Ver cuentas de la bóveda');text('vaultEmailLabel','Invitation email','Correo de invitación');text('vaultSend','Invite','Invitar');
+ for(const [id,en,sp] of [['musicAuthLabel','Music owner password for this operation','Contraseña del propietario de música para esta operación'],['musicList','List accounts','Ver cuentas'],['musicNameLabel','Username','Usuario'],['musicEmailLabel','Email','Correo'],['musicPasswordLabel','New or reset password','Contraseña nueva o de restablecimiento'],['musicAdd','Create music account','Crear cuenta de música']])text(id,en,sp);
  $('managementPanel').hidden=!managementPage;
  for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['diagnosticsWindowLabel','Event window','Intervalo de eventos'],['diagnosticsFilterLabel','Filter events','Filtrar eventos'],['diagnosticsLiveLabel','Refresh selected events automatically','Actualizar eventos seleccionados automáticamente'],['usersTitle','User management','Usuarios'],['usersHelp','Manage accounts for the supported applications installed on this appliance.','Administra las cuentas de las aplicaciones compatibles instaladas en este equipo.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
  for(const id of ['diagnosticsRefresh','diagnosticsDownload','accountList','accountAdd'])$(id).disabled=busy;
@@ -194,6 +195,7 @@ function renderAccountTargets(){
 $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
+ $('musicAccounts').hidden=!managementCaps.music_accounts;
  $('vaultAccounts').hidden=!managementCaps.vault_accounts;
  $('taskAccounts').hidden=!managementCaps.task_accounts;
  $('photoAccounts').hidden=!managementCaps.photo_accounts;
@@ -367,4 +369,33 @@ $('vaultList').onclick=()=>action(listVaultUsers);
 $('vaultInvite').onsubmit=e=>{e.preventDefault();const email=$('vaultEmail').value;
  if(!confirm(tr('Invite ','¿Invitar a ')+email+'?'))return;
  action(async()=>{await managementApi({app:'passwords',action:'invite',email,consent:true});$('vaultInvite').reset();await listVaultUsers();});
+};
+
+async function musicRequest(request){
+ if(!$('musicAuth').reportValidity())return;
+ const admin_password=$('musicAuth').value;$('musicAuth').value='';
+ const response=await managementApi({...request,app:'music',admin_password});
+ const rows=$('musicRows');rows.replaceChildren();
+ if(request.action!=='list'){text('managementNotice','Music account updated.','Cuenta de música actualizada.');return;}
+ for(const user of response.users){
+  const row=document.createElement('div');row.className='management-row';const name=document.createElement('strong');name.textContent=user.username;row.append(name);
+  if(user.managed){
+   row.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{
+    if(!confirm(tr('Reset password for ','¿Restablecer la contraseña de ')+user.username+'?'))return;
+    const password=$('musicSecret').value;$('musicSecret').value='';
+    await musicRequest({action:'reset-password',username:user.username,id:user.id,password,consent:true});
+   }));
+   row.append(managementButton(tr('Remove account','Eliminar cuenta'),async()=>{
+    if(prompt(tr('Removal can delete personal playlists. Type the username to confirm: ','La eliminación puede borrar listas personales. Escribe el usuario para confirmar: ')+user.username)!==user.username)return;
+    await musicRequest({action:'remove',username:user.username,id:user.id,consent:true});
+   }));
+  }
+  rows.append(row);
+ }
+}
+$('musicList').onclick=()=>action(()=>musicRequest({action:'list'}));
+$('musicCreate').onsubmit=e=>{e.preventDefault();
+ if(!$('musicAuth').reportValidity()||!confirm(tr('Create a standard music account?','¿Crear una cuenta normal de música?')))return;
+ const request={action:'create',username:$('musicName').value,email:$('musicEmail').value,password:$('musicSecret').value,consent:true};
+ $('musicSecret').value='';action(()=>musicRequest(request));
 };

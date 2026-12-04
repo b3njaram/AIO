@@ -56,6 +56,22 @@ def music(env,instance,fixture,recover):
         status,_=request(base,'/api/search?q=Jobbi')
         return status if status<500 else None
     check(wait(anonymous_status)==401,'Anonymous music search did not return HTTP 401')
+    from owner_management import account
+    admin = {'app':'music','admin_password':pw}
+    member='library-member'
+    if not recover:
+        first=secrets.token_urlsafe(24)
+        account(instance,{**admin,'action':'create','username':member,'password':first,
+                          'email':'library-member@example.invalid','consent':True})
+        row=next(u for u in account(instance,{**admin,'action':'list'})['users'] if u['username']==member)
+        check(row['managed'],'Expected ordinary music account')
+        fixture['member_password']=secrets.token_urlsafe(24)
+        account(instance,{**admin,'action':'reset-password','id':row['id'],'username':member,
+                          'password':fixture['member_password'],'consent':True})
+    member_jar=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    member_login=js(base,'/api/login','POST',{'username':member,'password':fixture['member_password']},{'Origin':base},member_jar)
+    check(member_login.get('admin') is False,'Expected ordinary Jobbi Music login')
+    js(base,'/api/logout','POST',{}, {'Origin':base,'X-CSRF-Token':member_login['csrfToken']},member_jar)
     login=js(base,'/api/login','POST',{'username':user,'password':pw},{'Origin':base},opener)
     check(login.get('admin') is True,'Expected customer admin')
     h={'Origin':base,'X-CSRF-Token':login['csrfToken']}

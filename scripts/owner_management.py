@@ -99,6 +99,9 @@ def photo_accounts(instance, request):
 
 def account(i,q):
     app=q.get('app');action=q.get('action')
+    if app == 'music':
+        from music_accounts import operate
+        return operate(i,q)
     if app == 'passwords':
         from vault_accounts import operate
         return operate(i,q)
@@ -223,7 +226,7 @@ def create_accounts(instance, request):
 
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
-    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
+    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'music_accounts':'music' in installed(i),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
     if 'app' in q:return account(i,q)
