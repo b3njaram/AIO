@@ -29,3 +29,7 @@ The stable bootstrap is independent of the active checkout and does not change a
 ## Qualification required
 
 Verify signed update success, bad signature rejection, bad digest rejection, exact base mismatch, anti-rollback sequence, power interruption around atomic checkout exchange, installed revision after reboot, previous revision rollback, and preserved application data. The regression suite includes a real signed Git bundle, atomic filesystem activation and rollback, preserving a separate fixture data directory. Unit fixtures are not a substitute for a full installed-appliance boot test. A release signing public key and actual signed production package have not been provisioned by the pilot.
+
+On a trusted offline signing workstation, run `python3 scripts/sign_host_release.py generate NEW_PRIVATE_DIRECTORY`. Enter a passphrase at the OpenSSL prompts and record the displayed public key fingerprint. Back up the encrypted private key in your approved key store. Transfer the public key and verify its fingerprint independently before installing it on appliances. No private key belongs on Fleet, appliances, GitHub, or the installer.
+
+Use `python3 scripts/sign_host_release.py package --help` for the signing command. It requires explicit base and target commit SHAs, a release sequence, the encrypted private key and its pinned public key. It verifies the signature before publishing the bundle files.
