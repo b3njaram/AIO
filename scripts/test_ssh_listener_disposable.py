@@ -24,6 +24,40 @@ class Tests(unittest.TestCase):
                 denied=subprocess.run(ssh(unknown),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
                 self.assertNotEqual(denied.returncode,0)
                 u=pwd.getpwnam(p.USER);self.assertNotEqual(u.pw_uid,0);self.assertEqual(set(os.getgrouplist(p.USER,u.pw_gid)),{u.pw_gid})
+                # Exercise the real administrative policy with the same pinned host
+                # and device-specific key. Only the outbound worker is substituted:
+                # the CI runner has no customer Fleet credential or Cloudflare route.
+                from unittest.mock import patch
+                import standing_support as standing
+                original_system=standing.system
+                def system(*args,**kwargs):
+                    if args[-1]==standing.UNIT.name and args[0] in ('enable','disable'):
+                        return subprocess.CompletedProcess(args,0)
+                    return original_system(*args,**kwargs)
+                owner=pwd.getpwnam('runner')
+                with patch.object(standing,'validate_local',return_value=owner),patch.object(standing,'CHECKOUT',Path(__file__).resolve().parents[1]),patch.object(standing,'system',side_effect=system):
+                    try:
+                        standing.enable()
+                        self.assertTrue(standing.enabled())
+                        self.assertIn('Restart=on-failure',standing.UNIT.read_text())
+                        self.assertIn('WantedBy=multi-user.target',standing.UNIT.read_text())
+                        admin=ssh(identity)
+                        admin[-1]='sudo -n /usr/bin/id -u'
+                        self.assertEqual(run(*admin).stdout.strip(),b'0')
+                        denied=subprocess.run(ssh(unknown),stdout=subprocess.PIPE,stderr=subprocess.PIPE,timeout=10)
+                        self.assertNotEqual(denied.returncode,0)
+                        self.assertIn(b'fixture-arbitrary-command',run(*ssh(identity)).stdout)
+                        # The exact signed package delivery uses SFTP.
+                        transfer=root/'upload';transfer.write_text('fixture')
+                        remote='/tmp/jobbi-standing-ci-'+str(os.getpid())
+                        sftp=['/usr/bin/sftp','-b','-','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-P','17995','-i',str(identity),'jobbi-support@127.0.0.1']
+                        run(*sftp,input=('put '+str(transfer)+' '+remote+'\nrm '+remote+'\n').encode())
+                    finally:
+                        if standing.enabled():standing.disable()
+                self.assertFalse(standing.enabled())
+                self.assertFalse(standing.SUDO.exists())
+                self.assertEqual(pwd.getpwnam(p.USER).pw_shell,str(p.ROOT/'support-shell'))
+                self.assertIn(b'JobbiSoft temporary support connection established',run(*ssh(identity)).stdout)
                 listeners=run('/usr/bin/ss','-ltn').stdout.decode()
                 self.assertIn('127.0.0.1:17995',listeners);self.assertNotIn('0.0.0.0:17995',listeners)
             finally:subprocess.run(['/usr/bin/systemctl','stop',p.UNIT.name],check=False)

@@ -59,6 +59,11 @@ def validate_local(instance):
 
 def enable(instance=INSTANCE):
     u=validate_local(instance)
+    # Local CLI and broker share the same guard against overlapping workers.
+    status=subprocess.run(['/usr/sbin/runuser','-u',u.pw_name,'--','/usr/bin/python3','-c',
+        'import ssh_support; raise SystemExit(1 if ssh_support.unit_active() else 0)'],
+        cwd=CHECKOUT/'scripts',stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=10)
+    if status.returncode!=0:raise ValueError('End the temporary session first')
     if any(p.exists() or p.is_symlink() for p in (MARKER,BACKUP,SUDO,UNIT)):
         raise ValueError('Existing standing configuration; revoke or inspect before retry')
     for p in (CONFIG,KEYS,LISTENER):secure(p,stat.S_ISREG)
