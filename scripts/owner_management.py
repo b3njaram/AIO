@@ -263,6 +263,9 @@ def application_power(instance, request):
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
     if q=={'action':'capabilities'}:return {'installed_apps':sorted(installed(i)&{'music','movies','photos','files','passwords','tasks','dns','monitor'}),'account_apps':sorted(installed(i)&{'movies','files'}),'music_accounts':'music' in installed(i),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
+    if q.get('action') in ('service-catalog','install-service','resume-service-install','retire-service','restore-service','configure-service'):
+        from service_lifecycle import handle as lifecycle
+        return lifecycle(i,q)
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
     if q.get('action') in ('start-application', 'stop-application'):

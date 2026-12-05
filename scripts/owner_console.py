@@ -158,6 +158,9 @@ def operate(i,data):
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
+            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install'):
+                raise ValueError('Resume the interrupted service installation first')
         if action == 'host_update' and set(data) == {'action', 'request'}:
             from backup_drive_client import call
             request = data['request']
