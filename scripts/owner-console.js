@@ -23,7 +23,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -186,7 +186,7 @@ $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
- renderLogsLabels();
+ renderLogsLabels();renderBulkAccounts();
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
  for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
  text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
@@ -212,6 +212,7 @@ function renderAccountTargets(){
 $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
+ buildBulkAccounts();
  $('musicAccounts').hidden=!managementCaps.music_accounts;
  $('vaultAccounts').hidden=!managementCaps.vault_accounts;
  $('taskAccounts').hidden=!managementCaps.task_accounts;
@@ -499,3 +500,78 @@ for(const id of ['logsSource','logsWindow','logsLimit'])$(id).onchange=()=>{rese
 $('logsSearch').oninput=renderLogRows;$('logsLevel').onchange=renderLogRows;$('logsFollow').onchange=renderLogRows;
 $('logsRefresh').onclick=refreshLiveLogs;$('logsLive').onchange=()=>{if($('logsLive').checked)refreshLiveLogs()};
 if(managementPage)setInterval(()=>{if($('logsLive').checked)refreshLiveLogs()},3000);
+
+function buildBulkAccounts(){
+ const available={movies:'StreamHub',files:'Nextcloud',music:'Jobbi Music',photos:'Immich',tasks:'Vikunja',passwords:'Vaultwarden'};
+ const installed=new Set(managementCaps.account_apps);
+ for(const [id,flag] of Object.entries({music:'music_accounts',photos:'photo_accounts',tasks:'task_accounts',passwords:'vault_accounts'})){
+  if(managementCaps[flag])installed.add(id);
+ }
+ const host=$('multiTargets');host.replaceChildren();
+ for(const [id,title] of Object.entries(available)){
+  if(!installed.has(id))continue;
+  const row=document.createElement('div');row.dataset.app=id;
+  const label=document.createElement('label'),check=document.createElement('input');
+  check.type='checkbox';check.onchange=renderBulkAccounts;label.append(check,title);row.append(label);
+  if(id!=='passwords'){
+   const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement('input');
+   input.type='password';input.autocomplete='new-password';input.minLength=12;input.maxLength=128;
+   field.append(caption,input);row.append(field);
+  }
+  host.append(row);
+ }
+ $('multiAccounts').hidden=!host.children.length;
+ renderBulkAccounts();
+}
+function renderBulkAccounts(){
+ text('multiTitle','Provision accounts together','Crear cuentas en varias aplicaciones');
+ text('multiUsernameLabel','Username','Usuario');text('multiEmailLabel','User email','Correo del usuario');
+ text('multiNameLabel','Full name','Nombre completo');text('multiMusicLabel','Music administrator password','Contraseña del administrador de música');
+ text('multiAdminLabel','Immich administrator email','Correo del administrador de Immich');text('multiAuthLabel','Immich administrator password','Contraseña del administrador de Immich');
+ text('multiSubmit','Provision selected accounts','Crear las cuentas seleccionadas');
+ const chosen=[];
+ for(const row of $('multiTargets').children){
+  const check=row.querySelector('[type=checkbox]'),secret=row.querySelector('[type=password]');
+  if(check.checked)chosen.push(row.dataset.app);
+  if(secret){
+   secret.disabled=!check.checked||busy;secret.required=check.checked;secret.parentElement.hidden=!check.checked;
+   secret.previousElementSibling.textContent=tr('Initial password','Contraseña inicial')+' · '+check.parentElement.textContent;
+  }
+ }
+ for(const [field,ids] of Object.entries({multiUsername:['movies','files','music','tasks'],multiName:['photos'],multiEmail:['music','tasks','photos','passwords'],multiMusic:['music'],multiAdmin:['photos'],multiAuth:['photos']})){
+  const needed=chosen.some(id=>ids.includes(id)),input=$(field);
+  input.parentElement.hidden=!needed;input.disabled=!needed||busy;input.required=needed;
+ }
+ $('multiSubmit').disabled=!chosen.length||busy;
+}
+$('multiAccounts').onsubmit=e=>{
+ e.preventDefault();if(busy)return;
+ const form=$('multiAccounts'),username=$('multiUsername').value,email=$('multiEmail').value;
+ const targets=[...$('multiTargets').children].filter(row=>row.querySelector('input').checked);
+ const jobs=targets.map(row=>{
+  const app=row.dataset.app,q={app,action:app==='passwords'?'invite':'create',consent:true};
+  if(app!=='passwords')q.password=row.querySelector('[type=password]').value;
+  if(['music','files','movies','tasks'].includes(app))q.username=username;
+  if(['music','tasks','photos','passwords'].includes(app))q.email=email;
+  if(app==='music')q.admin_password=$('multiMusic').value;
+  if(app==='photos')Object.assign(q,{name:$('multiName').value,admin_email:$('multiAdmin').value,admin_password:$('multiAuth').value});
+  return q;
+ });
+ const passwords=jobs.filter(q=>q.password).map(q=>q.password);
+ if(new Set(passwords).size!==passwords.length){text('managementNotice','Use a different password for each application.','Usa una contraseña distinta para cada aplicación.');return;}
+ if(!jobs.length||!confirm(tr('Provision the selected accounts and send any selected vault invitation?','¿Crear las cuentas seleccionadas y enviar la invitación a la bóveda si está seleccionada?')))return;
+ const session=token;form.querySelectorAll('[type=password]').forEach(input=>input.value='');
+ const results=$('multiResults');results.replaceChildren();
+ action(async()=>{
+  for(const [index,q] of jobs.entries()){
+   if(!token||token!==session)return;
+   let success=false;
+   try{success=(await managementApi(q)).ok===true;}catch{}
+   if(!token||token!==session)return;
+   const row=targets[index],check=row.querySelector('[type=checkbox]'),li=document.createElement('li');
+   if(success)check.checked=false;
+   li.textContent=check.parentElement.textContent+' · '+(success?(q.action==='invite'?tr('Invited','Invitación enviada'):tr('Created','Creada')):tr('Check the account list before retrying','Consulta la lista antes de reintentar'));
+   results.append(li);
+  }
+ });
+};

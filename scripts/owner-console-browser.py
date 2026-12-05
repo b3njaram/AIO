@@ -38,7 +38,7 @@ def route(r):
             assert q=={'action':'approve','request':maintenance_fixture,'consent':True}
             payload={'state':'succeeded','reported':True}
     elif action=='management':
-        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'restartable':['backend']}
+        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
         elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
         elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
         elif q['action']=='support-bundle':payload={'schema':1,'kind':'jobbi-owner-support'}
@@ -46,6 +46,12 @@ def route(r):
             assert sorted(q['passwords'])==['files','movies']
             assert q['passwords']['files']!=q['passwords']['movies']
             payload={'results':{'files':'created','movies':'needs_review'}}
+        elif q.get('app')=='tasks' and q['action']=='create':
+            assert q=={'app':'tasks','action':'create','consent':True,'username':'fixture_bulk','email':'bulk@example.test','password':'fixture-tasks-secret'}
+            r.fulfill(status=503);return
+        elif q.get('app')=='passwords' and q['action']=='invite':
+            assert q=={'app':'passwords','action':'invite','consent':True,'email':'bulk@example.test'}
+            payload={'ok':True}
         elif q['action']=='logs':
             assert q['service']=='backend' and q['minutes'] in (30,60)
             count=sum(1 for c in calls if c.get('request',{}).get('action')=='logs')
@@ -146,6 +152,17 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept())
     page.locator('#accountAdd').click()
     expect(page.locator('#managementNotice')).to_contain_text('Check the account list before retrying')
+    multi=page.locator('#multiAccounts')
+    multi.get_by_label('Vikunja',exact=True).check()
+    multi.get_by_label('Vaultwarden',exact=True).check()
+    page.locator('#multiUsername').fill('fixture_bulk')
+    page.locator('#multiEmail').fill('bulk@example.test')
+    multi.get_by_label('Initial password · Vikunja').fill('fixture-tasks-secret')
+    page.once('dialog',lambda d:d.accept());page.locator('#multiSubmit').click()
+    expect(page.locator('#multiResults')).to_contain_text('Vaultwarden · Invited')
+    expect(page.locator('#multiResults')).to_contain_text('Vikunja · Check the account list')
+    expect(multi.get_by_label('Vaultwarden',exact=True)).not_to_be_checked()
+    expect(multi.get_by_label('Initial password · Vikunja')).to_have_value('')
     page.get_by_role('button',name='Recent events',exact=True).click()
     expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
     page.locator('#diagnosticsFilter').fill('no result')
