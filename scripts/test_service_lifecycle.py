@@ -1,4 +1,5 @@
 import unittest
+import tempfile
 from pathlib import Path
 from unittest.mock import patch
 import service_lifecycle as life
@@ -51,3 +52,20 @@ class ServiceLifecycleTests(unittest.TestCase):
                 life.handle(Path('/unused'), {'action': 'install-service', 'group': 'files',
                                               'consent': True, 'dns_password': ''})
             install.assert_not_called()
+
+    def test_private_pending_record_round_trip(self):
+        with tempfile.TemporaryDirectory() as path:
+            i = Path(path)
+            state = {'group': 'photos', 'phase': 'prepared', 'profiles': ['files'],
+                     'existing': {'dashboard': 'a' * 64}, 'pin': None}
+            life.save(i, life.PENDING, state)
+            self.assertEqual(life.pending(i), state)
+            self.assertEqual((i / life.PENDING).stat().st_mode & 0o777, 0o600)
+
+    def test_explicit_compose_profiles_keep_existing_groups(self):
+        with patch.object(life, 'env', return_value={'COMPOSE_PROFILES': 'files,monitor'}), \
+                patch.object(life, 'checked_call', return_value='{"services":{}}') as call:
+            life.definitions(Path('/unused'), 'photos')
+            call.assert_called_once_with(Path('/unused'), '--profile', 'files',
+                                         '--profile', 'monitor', '--profile', 'photos',
+                                         'config', '--format', 'json')
