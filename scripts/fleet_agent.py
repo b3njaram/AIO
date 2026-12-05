@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Opt-in outbound reporting to JobbiSoft. No remote shell or update execution."""
+"""Opt-in outbound reporting to JobbiSoft. Bounded owner-authorized maintenance."""
 import argparse,fcntl,getpass,http.client,importlib.util,json,os,re,secrets,socket,ssl,subprocess,sys
 from pathlib import Path
 from maintenance_alerts import atomic,private_read
@@ -85,7 +85,7 @@ def main():
         from fleet_maintenance import poll
         from owner_console import operate as owner_operation
         try:
-            poll(anchor,owner_operation)
+            poll(anchor,owner_operation,allow_mutation=os.environ.get('JOBBI_FLEET_ROUTINE')=='1')
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
             print('Fleet maintenance poll unavailable or busy',file=sys.stderr)
     print(result)

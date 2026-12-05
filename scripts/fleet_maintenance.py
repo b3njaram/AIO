@@ -4,7 +4,8 @@ from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic,private_read
 from owner_management import RESTARTABLE
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status','host-verify','host-prepare-rollback','service-events'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','package-update','backup','host-status','host-verify','host-prepare-rollback','service-events'}
+PACKAGE_TAG=re.compile(r'jobbi-home-v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
 def validate(q):
     if not isinstance(q,dict) or set(q)!={'id','operation','target','expires'} or not isinstance(q['id'],str) or not re.fullmatch('[a-f0-9]{32}',q['id']):raise ValueError('Invalid maintenance request')
@@ -12,6 +13,8 @@ def validate(q):
     if not isinstance(op,str) or not isinstance(target,str) or op not in OPERATIONS:raise ValueError('Unsupported request')
     if op in ('restart','service-events'):
         valid_target = target in RESTARTABLE
+    elif op=='package-update':
+        valid_target = bool(PACKAGE_TAG.fullmatch(target))
     elif op=='vendor-update':
         valid_target = target in GROUPS
     elif op in ('host-verify','host-prepare-rollback'):
@@ -67,6 +70,11 @@ def execute(i,q,operate):
         d=operate(i,{'action':'updates','request':{'action':'check'}})
         state=d.get('state')
         return 'Package update: '+(state if state in ('current','available','incompatible','services_unhealthy','no_release') else 'review')
+    if op=='package-update':
+        data=operate(i,{'action':'updates','request':{'action':'apply','tag':target,'consent':True}})
+        if data.get('state') not in ('current','complete') or data.get('tag') != target:
+            raise ValueError('Package update outcome requires review')
+        return 'Package '+target+': '+data['state']
     if op=='vendor-update':
         d=operate(i,{'action':'updates','request':{'action':'upstream','group':None if target=='all' else target,'consent':True}})
         state=d.get('state')
@@ -74,7 +82,9 @@ def execute(i,q,operate):
         return 'Vendor update: '+state
     if op=='backup':
         d=operate(i,{'action':'recovery','request':{'operation':'backup','consent':True}})
-        return 'Backup operation returned; review local verification'
+        if d.get('job',{}).get('state') != 'complete':
+            raise ValueError('Backup outcome requires local verification')
+        return 'Independent backup complete'
     if op=='host-status':
         d=operate(i,{'action':'host_update_status'})
         return 'Host update state: '+(d.get('phase') if d.get('phase') in ('idle','staged','switching','installed','rolling_back','rolled_back','not_installed') else 'review')
@@ -145,46 +155,55 @@ def standing_grant(instance):
 
 
 def valid_scope(operations):
-    return (isinstance(operations,list) and 0 < len(operations) <= len(STANDING)
-            and all(isinstance(op,str) and op in STANDING for op in operations)
-            and len(set(operations)) == len(operations))
+    if not isinstance(operations,list) or not 0 < len(operations) <= 32 or not all(isinstance(op,str) for op in operations):
+        return False
+    for rule in operations:
+        kind, _, target = rule.partition(':')
+        if rule in STANDING or rule=='backup':
+            continue
+        if kind=='restart' and target in RESTARTABLE:
+            continue
+        if kind=='package-update' and PACKAGE_TAG.fullmatch(target):
+            continue
+        return False
+    return len(set(operations)) == len(operations)
 
 
-def poll(instance, operate):
+def covered(grant, approved, allow_mutation):
+    op=approved['operation']
+    if op in STANDING:
+        return op in grant['operations']
+    if not allow_mutation:
+        return False
+    rule = op if op=='backup' else op+':'+approved['target']
+    return rule in grant['operations']
+
+
+def poll(instance, operate, *, allow_mutation=False):
     fleet_agent.identity(instance)
     with (instance/'.fleet-maintenance.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        grant = standing_grant(instance)
-        if grant:
-            approved = request(instance)
-            if approved and approved['operation'] in grant['operations']:
-                return finish(instance, approved, 'standing', operate)
-    return None
+        with (instance/'.fleet-grant.lock').open('a') as grant_lock:
+            fcntl.flock(grant_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            grant = standing_grant(instance)
+            approved = request(instance) if grant else None
+            if not approved or not covered(grant,approved,allow_mutation):
+                return None
+            path, record = claim(instance,approved,'standing')
+        return complete(instance, approved, path, record, operate)
 
 
 def handle(i,q,operate):
     fleet_agent.identity(i)
+    if not isinstance(q,dict):raise ValueError('Invalid request')
     if q=={'action':'list'}:
         return {'request':request(i)}
+    if q.get('action') in ('grant-status','revoke-grant','enable-grant'):
+        with (i/'.fleet-grant.lock').open('a') as lock:
+            fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            return change_grant(i,q)
     with (i/'.fleet-maintenance.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if q=={'action':'grant-status'}:
-            record = standing_grant(i)
-            return {'operations':record['operations'],'expires':record['expires']} if record else {'operations':[]}
-        if q=={'action':'revoke-grant','consent':True}:
-            (i/GRANT).unlink(missing_ok=True)
-            sync_directory(i)
-            return {'operations':[]}
-        if set(q)=={'action','operations','consent'} and q['action']=='enable-grant' and q['consent'] is True:
-            scope=q['operations']
-            identity=enrolled_identity(i)
-            if not identity or not valid_scope(scope):
-                raise ValueError('Select authorized routine operations on an enrolled appliance')
-            now=dt.datetime.now(dt.timezone.utc)
-            record={'identity':identity,'operations':sorted(scope),'expires':(now+dt.timedelta(days=30)).isoformat()}
-            atomic(i/GRANT,record)
-            sync_directory(i)
-            return {'operations':record['operations'],'expires':record['expires']}
         if set(q)!={'action','request','consent'} or q['action'] not in ('approve','reject') or q['consent'] is not True:
             raise ValueError('Explicit local approval required')
         approved=validate(q['request'])
@@ -193,21 +212,53 @@ def handle(i,q,operate):
         return finish(i, approved, q['action'], operate)
 
 
-def finish(i, approved, decision, operate):
+def change_grant(i,q):
+    if q=={'action':'grant-status'}:
+        record=standing_grant(i)
+        return {'operations':record['operations'],'expires':record['expires']} if record else {'operations':[]}
+    if q=={'action':'revoke-grant','consent':True}:
+        (i/GRANT).unlink(missing_ok=True)
+        sync_directory(i)
+        return {'operations':[]}
+    if set(q)=={'action','operations','consent'} and q['action']=='enable-grant' and q['consent'] is True:
+        scope=q['operations']
+        identity=enrolled_identity(i)
+        if not identity or not valid_scope(scope):
+            raise ValueError('Select authorized routine operations on an enrolled appliance')
+        now=dt.datetime.now(dt.timezone.utc)
+        record={'identity':identity,'operations':sorted(scope),'expires':(now+dt.timedelta(days=30)).isoformat()}
+        atomic(i/GRANT,record)
+        sync_directory(i)
+        return {'operations':record['operations'],'expires':record['expires']}
+    raise ValueError('Invalid grant request')
+
+
+def claim(i,approved,decision):
     body={k:approved[k] for k in ('id','operation','target')}
     path, record=reserve_receipt(i, approved, decision)
     if decision=='reject':
         contact(i,{'action':'reject',**body})
         atomic(path, {**record, 'state':'rejected'})
         sync_directory(path.parent)
+    else:
+        claimed=contact(i,{'action':'claim',**body})
+        if claimed!={'request':approved}:
+            raise ValueError('Claim mismatch')
+    return path, record
+
+
+def finish(i, approved, decision, operate):
+    path, record = claim(i,approved,decision)
+    if decision=='reject':
         return {'state':'rejected'}
-    claimed=contact(i,{'action':'claim',**body})
-    if claimed!={'request':approved}:
-        raise ValueError('Claim mismatch')
+    return complete(i,approved,path,record,operate)
+
+
+def complete(i, approved, path, record, operate):
     result={'state':'failed','summary':'Operation requires local review'}
     try:
         summary=execute(i,approved,operate)
-        if decision=='standing':
+        if record['decision']=='standing':
             summary='Standing approval: '+summary
         result={'state':'succeeded','summary':summary}
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):

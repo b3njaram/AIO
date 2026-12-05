@@ -12,10 +12,11 @@ const fleetOperationLabels={
  'host-verify':['Verify installed host revision','Verificar revisión instalada'],
  'host-prepare-rollback':['Prepare host rollback','Preparar reversión del equipo'],
  restart:['Restart service','Reiniciar servicio'],
+ 'package-update':['Install approved package','Instalar paquete aprobado'],
  'vendor-update':['Install vendor update','Instalar actualización del proveedor'],
  backup:['Create backup','Crear respaldo']
 };
-const standingFleetOperations=['diagnostics','service-events','check-updates','host-status','host-verify'];
+const standingFleetOperations=['backup','diagnostics','service-events','check-updates','host-status','host-verify'];
 function render(){renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',managementPage?'Server management':updatesPage?'Application updates':'Owner tools',managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('codeLabel','Owner management code','Código de administración');text('login','Unlock','Desbloquear');text('logout','Lock owner tools','Bloquear herramientas');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;}
 async function api(data){const r=await fetch('/api/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Jobbi-Owner':'1'},body:JSON.stringify(data),cache:'no-store'});if(!r.ok)throw Error('request');return r.json();}
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
@@ -320,6 +321,9 @@ $('photoAccounts').onsubmit=e=>{e.preventDefault();photoAccountAction(true)};
 var fleetMaintenanceRequest=null;
 function fleetLabel(id){return tr(...(fleetOperationLabels[id]||[id,id]));}
 function drawStandingChoices(){
+ $('fleetRestartTargets').value=fleetStanding.operations.filter(x=>x.startsWith('restart:')).map(x=>x.slice(8)).join(', ');
+ $('fleetPackageTarget').value=fleetStanding.operations.find(x=>x.startsWith('package-update:'))?.slice(15)||'';
+
  const container=$('fleetStandingChoices');
  container.replaceChildren(...standingFleetOperations.map(id=>{
   const label=document.createElement('label');label.className='checkline';
@@ -337,7 +341,9 @@ function renderFleetMaintenance(){
  const q=fleetMaintenanceRequest;
  if(!$('fleetStandingChoices').childElementCount)drawStandingChoices();
  text('fleetStandingTitle','Standing maintenance permission','Permiso permanente de mantenimiento');
- text('fleetStandingHelp','Authorize selected read-only checks for 30 days. Restarts, installs, backups and rollback still require individual approval.','Autoriza las consultas seleccionadas por 30 días. Los reinicios, instalaciones, respaldos y reversiones requieren aprobación individual.');
+ text('fleetStandingHelp','Authorize selected operations for 30 days. Backups, restarts and approved package updates may interrupt service.','Autoriza las operaciones seleccionadas por 30 días. Los respaldos, reinicios y actualizaciones aprobadas pueden interrumpir el servicio.');
+ text('fleetRestartLabel','Restart services (comma-separated IDs)','Servicios que se pueden reiniciar (identificadores separados por coma)');
+ text('fleetPackageLabel','Approved stable release tag','Etiqueta de versión estable aprobada');
  text('fleetStandingSave','Authorize for 30 days','Autorizar por 30 días');
  text('fleetStandingRevoke','Revoke permission','Revocar permiso');
  for(const label of $('fleetStandingChoices').querySelectorAll('[data-operation]'))label.textContent=fleetLabel(label.dataset.operation);
@@ -358,7 +364,10 @@ async function fleetMaintenanceCheck(){
 $('fleetMaintenanceRefresh').onclick=()=>action(async()=>{await fleetGrant({action:'grant-status'});await fleetMaintenanceCheck()});
 $('fleetStandingSave').onclick=()=>{
  const operations=Array.from($('fleetStandingChoices').querySelectorAll('input:checked'),input=>input.value);
- if(operations.length&&confirm(tr('Authorize these Fleet checks for 30 days?','¿Autorizar estas consultas de Fleet por 30 días?')))
+ for(const service of $('fleetRestartTargets').value.split(',').map(x=>x.trim()).filter(Boolean)) operations.push('restart:'+service);
+ const release=$('fleetPackageTarget').value.trim();
+ if(release)operations.push('package-update:'+release);
+ if(operations.length&&confirm(tr('Authorize these Fleet operations for 30 days?','¿Autorizar estas operaciones de Fleet por 30 días?')))
   action(()=>fleetGrant({action:'enable-grant',operations,consent:true}));
 };
 $('fleetStandingRevoke').onclick=()=>action(()=>fleetGrant({action:'revoke-grant',consent:true}));

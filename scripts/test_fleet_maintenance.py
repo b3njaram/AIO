@@ -100,3 +100,17 @@ class Tests(unittest.TestCase):
                 m.handle(root,{'action':'revoke-grant','consent':True},operation)
                 self.assertIsNone(m.poll(root,operation))
                 operation.assert_called_once_with(root,{'action':'host_update_status'})
+
+    def test_mutation_grants_exact_scope_and_legacy_runner_gate(self):
+        grant={'operations':['backup','restart:backend','package-update:jobbi-home-v1.0.0']}
+        self.assertTrue(m.valid_scope(grant['operations']))
+        for op,target in (('backup',''),('restart','backend'),('package-update','jobbi-home-v1.0.0')):
+            request={'operation':op,'target':target}
+            self.assertTrue(m.covered(grant,request,True))
+            self.assertFalse(m.covered(grant,request,False))
+        for op,target in (('restart','frontend'),('package-update','jobbi-home-v1.0.1'),('vendor-update','all')):
+            self.assertFalse(m.covered(grant,{'operation':op,'target':target},True))
+        run=Mock(return_value={'state':'complete','tag':'jobbi-home-v1.0.0'})
+        result=m.execute(Path('/fixture'),{'operation':'package-update','target':'jobbi-home-v1.0.0'},run)
+        self.assertIn('complete',result)
+        run.assert_called_once_with(Path('/fixture'),{'action':'updates','request':{'action':'apply','tag':'jobbi-home-v1.0.0','consent':True}})
