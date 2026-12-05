@@ -288,7 +288,21 @@ jobs:
       - run: |
           command -v dig || (bash scripts/ci-ubuntu-packages.sh dnsutils)
           mkdir -p /tmp/jobbi-infra /tmp/jobbi-infra-backups
-          python scripts/install.py --name source --data-root /tmp/jobbi-infra --base-port 19000 --apps passwords,monitor
+          python scripts/install.py --name source --data-root /tmp/jobbi-infra --base-port 19000 --apps passwords
+          PYTHONPATH=scripts python - <<'PY'
+          from pathlib import Path
+          from owner_management import handle
+          from production_cutover import snapshot
+          i=Path('/tmp/jobbi-infra/source')
+          before={r['service']:r['id'] for r in snapshot(i)}
+          result=handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
+          assert result['state']=='installed'
+          assert not (i/'.service-install-pending.json').exists()
+          after={r['service']:r['id'] for r in snapshot(i)}
+          assert set(after)==set(before)|{'uptime-kuma'}
+          assert all(after[k]==v for k,v in before.items())
+          print('PASS graphical lifecycle installation and unchanged existing container identities')
+          PY
           python -c 'import sys;from pathlib import Path;print(next(x.split("=",1)[1] for x in Path(sys.argv[1]).read_text().splitlines() if x.startswith("DNS_PASSWORD=")))' /tmp/jobbi-infra/source/.env | python scripts/pilot-dns.py /tmp/jobbi-infra/source --native --local-port 19011 --apply --password-stdin
           test ! -e /tmp/jobbi-infra/source/.pilot-dns-native-pending
           python scripts/security-audit.py /tmp/jobbi-infra/source
