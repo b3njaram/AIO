@@ -1,0 +1,50 @@
+name: Build application update release draft
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Stable jobbi-home-vMAJOR.MINOR.PATCH release tag'
+        required: true
+        type: string
+      compatible_commits:
+        description: 'Reviewed installed base commit SHA(s), comma separated; blank means this exact checkout only'
+        required: false
+        type: string
+      approve_distribution:
+        description: 'Approve pushing built images and creating a DRAFT release'
+        required: true
+        type: boolean
+        default: false
+permissions:
+  contents: write
+  packages: write
+jobs:
+  release-draft:
+    if: inputs.approve_distribution
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    env:
+      COMPOSE_PARALLEL_LIMIT: '1'
+      COMPOSE_BAKE: 'false'
+      RELEASE_TAG: ${{ inputs.tag }}
+      COMPATIBLE_COMMITS: ${{ inputs.compatible_commits }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Validate release identity and generate reviewed compatibility contracts
+        run: |
+          python3 scripts/generate-release-compatibility.py --tag "$RELEASE_TAG" --commits "${COMPATIBLE_COMMITS:-$GITHUB_SHA}" --output "$RUNNER_TEMP/jobbi-compatibility.json"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then echo 'Release already exists; refuse overwrite'; exit 1; fi
+      - name: Authenticate to GitHub Container Registry
+        run: printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+      - name: Build and publish immutable application images
+        run: python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$RUNNER_TEMP/jobbi-compatibility.json" --output jobbi-update.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jobbi-update-manifest
+          path: jobbi-update.json
+      - name: Create unpublished release draft
+        run: |
+          gh release create "$RELEASE_TAG" jobbi-update.json --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes 'Application image update. Review exact compatibility, public image access, functional tests, vulnerability scans, licensing and physical qualification before publishing this draft.'

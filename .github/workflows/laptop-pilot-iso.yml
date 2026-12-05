@@ -1,0 +1,108 @@
+name: JobbiSoft Home connected installer image
+on:
+  push:
+    branches: [release/jobbi-home-1.0-rc, pilot/home-workspace-redesign, pilot/host-updates, pilot/management-qualification, pilot/fleet-remote-maintenance]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  regression:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/unit-regression.yml
+  browser:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/browser.yml
+  customer:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/pilot.yml
+    with:
+      full_stack: true
+  ssh-support:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    uses: ./.github/workflows/ssh-support-integration.yml
+  iso:
+    needs: [regression, browser, customer, ssh-support]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - name: Validate installer scripts before downloading Ubuntu
+        run: |
+          bash -n scripts/laptop-boot-repair.sh
+          bash -n scripts/laptop-installed-disk-vm.sh
+          python3 -m unittest discover -s scripts -p test_laptop_iso.py
+      - name: Build reusable connected installer
+        run: |
+          curl --fail --location --retry 3 --max-time 900 https://releases.ubuntu.com/24.04/ubuntu-24.04.5-live-server-amd64.iso -o /tmp/ubuntu.iso
+          python3 scripts/make-laptop-iso.py --release-candidate --ubuntu-iso /tmp/ubuntu.iso --iso-sha256 97f3d7ffb032c3eb3b23d2c8be9cc76e60c2c1f2c0146ba5ba9fe01cafae0fd8 --out /tmp/jobbi-rc
+          git rev-parse HEAD > /tmp/jobbi-rc/REVISION
+          cp docs/{RELEASE-1.0-RC,HARDWARE-QUALIFICATION,OFFLINE-RECOVERY,SECURITY-REMEDIATION,COMMERCIAL-RELEASE-REVIEW,CUSTOMER-SERVICES-PILOT,HOST-UPDATES,SSH-SUPPORT,FLEET-MAINTENANCE}.md /tmp/jobbi-rc/
+          cd /tmp/jobbi-rc
+          sha256sum -c SHA256SUMS
+          cat SHA256SUMS
+          xorriso -osirrox on -indev JobbiSoft-Home-1.0-RC.iso -extract /autoinstall.yaml /tmp/extracted.yaml
+          cmp autoinstall.yaml /tmp/extracted.yaml
+          xorriso -indev JobbiSoft-Home-1.0-RC.iso -report_el_torito plain > boot.txt 2>&1
+          grep -E 'El Torito boot img.*BIOS' boot.txt
+          grep -E 'El Torito boot img.*UEFI' boot.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-checksums-${{ github.sha }}
+          path: |
+            /tmp/jobbi-rc/SHA256SUMS
+            /tmp/jobbi-rc/REVISION
+      - name: Boot the downloadable ISO under BIOS and UEFI
+        run: bash scripts/laptop-iso-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-firmware
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: firmware-boot-${{ github.sha }}
+          path: /tmp/jobbi-firmware/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc/
+          compression-level: 0
+          retention-days: 2
+  installed-disk:
+    needs: iso
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        firmware: [BIOS, UEFI]
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/ci-ubuntu-packages.sh xorriso qemu-system-x86 ovmf
+      - uses: actions/download-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc
+      - name: Verify exact candidate checksum
+        run: cd /tmp/jobbi-rc && sha256sum -c SHA256SUMS
+      - name: Install and boot SATA disk without installation media
+        run: bash scripts/laptop-installed-disk-vm.sh /tmp/jobbi-rc/JobbiSoft-Home-1.0-RC.iso /tmp/jobbi-disk-boot ${{ matrix.firmware }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: installed-disk-boot-${{ matrix.firmware }}-${{ github.sha }}
+          path: /tmp/jobbi-disk-boot/*.log
+  publish:
+    needs: [iso, installed-disk]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: UNVERIFIED-installer-${{ github.sha }}
+          path: /tmp/jobbi-rc
+      - run: cd /tmp/jobbi-rc && sha256sum -c SHA256SUMS
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JobbiSoft-Home-1.0-RC-${{ github.sha }}
+          path: /tmp/jobbi-rc/
+          compression-level: 0
+          retention-days: 14

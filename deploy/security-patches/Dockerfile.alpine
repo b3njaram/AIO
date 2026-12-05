@@ -1,0 +1,21 @@
+# syntax=docker/dockerfile:1
+ARG BASE_IMAGE
+FROM ${BASE_IMAGE}
+USER root
+ARG PACKAGE_FLOORS
+RUN --mount=type=bind,source=alpine-patch.sh,target=/tmp/jobbi-patch.sh,ro \
+    /bin/sh /tmp/jobbi-patch.sh "$PACKAGE_FLOORS"
+
+# Explicit, service-specific readiness probes. The chosen mode is frozen in
+# the deployment recipe; no external URLs or arbitrary commands are accepted.
+ARG HEALTH_MODE
+ENV JOBBI_HEALTH_MODE=$HEALTH_MODE
+RUN case "$JOBBI_HEALTH_MODE" in \
+      navidrome|prowlarr) command -v wget >/dev/null ;; \
+      *) exit 1 ;; \
+    esac
+HEALTHCHECK --interval=30s --timeout=8s --start-period=120s --retries=5 CMD case "$JOBBI_HEALTH_MODE" in navidrome) wget -q -T 5 -O /dev/null http://127.0.0.1:4533/ ;; prowlarr) wget -q -T 5 -O /dev/null http://127.0.0.1:9696/ping ;; torrserver) wget -q -T 5 -O /dev/null http://127.0.0.1:8090/ ;; pihole) wget -q -T 5 -O /dev/null http://127.0.0.1/admin/ ;; vaultwarden) wget -q -T 5 -O /dev/null http://127.0.0.1/alive ;; valkey) test "$(valkey-cli -h 127.0.0.1 ping)" = PONG ;; *) exit 1 ;; esac
+
+# Both applications have upstream-supported non-root operation; the customer
+# Compose config selects the owning appliance UID/GID for the bind mounts.
+USER 1000:1000

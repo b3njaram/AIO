@@ -1,0 +1,610 @@
+var logRows=[], logGeneration=0, logLoading=false, logResult=null;
+'use strict';
+const $=id=>document.getElementById(id);let token='',es=false,busy=false;const updatesPage=location.pathname==='/updates'||location.hash==='#updates';document.body.classList.toggle('updates-workspace',updatesPage);const managementPage=location.pathname==='/management';document.body.classList.toggle('management-workspace',managementPage);let fleetState='disabled';
+const tr=(a,b)=>es?b:a;
+const text=(id,a,b)=>$(id).textContent=tr(a,b);
+var fleetStanding={operations:[]};
+const fleetOperationLabels={
+ diagnostics:['System diagnostics','Diagnóstico del sistema'],
+ 'service-events':['Service event counts','Conteo de eventos del servicio'],
+ 'check-updates':['Check for updates','Buscar actualizaciones'],
+ 'host-status':['Host update status','Estado de actualización del equipo'],
+ 'host-activate':['Restart into pending host revision','Reiniciar en revisión pendiente'],
+ 'host-verify':['Verify installed host revision','Verificar revisión instalada'],
+ 'host-prepare-rollback':['Prepare host rollback','Preparar reversión del equipo'],
+ restart:['Restart service','Reiniciar servicio'],
+ 'package-update':['Install approved package','Instalar paquete aprobado'],
+ 'vendor-update':['Install vendor update','Instalar actualización del proveedor'],
+ backup:['Create backup','Crear respaldo']
+};
+const standingFleetOperations=['backup','diagnostics','service-events','check-updates','host-status','host-verify'];
+function render(){renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',managementPage?'Server management':updatesPage?'Application updates':'Owner tools',managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('codeLabel','Owner management code','Código de administración');text('login','Unlock','Desbloquear');text('logout','Lock owner tools','Bloquear herramientas');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;}
+async function api(data){const r=await fetch('/api/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Jobbi-Owner':'1'},body:JSON.stringify(data),cache:'no-store'});if(!r.ok)throw Error('request');return r.json();}
+async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
+$('lang').onclick=()=>{es=!es;render()};
+$('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
+$('logout').onclick=()=>{token='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
+$('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
+
+async function indexerApi(request){return api({action:'indexers',request})}
+let indexerFields=[],indexerTemplates=[];
+function privacyLabel(k){return ({public:tr('Public','Público'),private:tr('Private','Privado'),semiprivate:tr('Semi-private','Semiprivado'),unknown:tr('Unknown','Desconocido')})[k]||tr('Unknown','Desconocido')}
+function filterIndexers(){const select=$('indexerTemplate'),filter=$('indexerPrivacy').value;select.replaceChildren();const p=document.createElement('option');p.value='';p.textContent=tr('Choose provider','Selecciona proveedor');select.append(p);for(const row of indexerTemplates.filter(x=>filter==='all'||x.privacy===filter)){const o=document.createElement('option');o.value=row.id;o.textContent=row.name+' · '+row.protocol+' · '+privacyLabel(row.privacy);select.append(o)}$('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';$('indexerConsent').checked=filter==='public';}
+$('indexerPrivacy').onchange=()=>{filterIndexers();renderIndexers()};
+function renderIndexers(){
+ 
+ text('indexerTitle','Prowlarr indexers','Indexadores de Prowlarr');
+ text('indexerHelp','Add only providers you are authorized to use. Credentials stay on this appliance.','Agrega solo proveedores autorizados. Las credenciales permanecen en este equipo.');
+ text('indexerLoad','Load / refresh indexers','Cargar / actualizar indexadores');
+ text('indexerPrivacyLabel','Access type','Tipo de acceso');for(const o of $('indexerPrivacy').options)o.textContent=o.value==='all'?tr('All','Todos'):privacyLabel(o.value);text('indexerTemplateLabel','Provider','Proveedor');text('indexerNameLabel','Name (required)','Nombre (obligatorio)');
+ text('indexerConsentText','I am authorized to use this provider.','Tengo autorización para utilizar este proveedor.');
+ text('indexerAdd','Test and add indexer','Probar y agregar indexador');text('indexerBulk','Test and add eligible public providers','Probar y agregar proveedores públicos compatibles');text('indexerCancel','Stop after current provider','Detener después del proveedor actual');$('advancedIndexerFields').querySelector('summary').textContent=tr('Advanced provider settings','Ajustes avanzados del proveedor');$('indexerBulk').hidden=$('indexerPrivacy').value!=='public';$('indexerBulk').disabled=busy;
+ for(const id of ['indexerLoad','indexerPrivacy','indexerTemplate','indexerName','indexerConsent','indexerAdd'])$(id).disabled=busy;
+ for(const el of $('indexerFields').querySelectorAll('input,select'))el.disabled=busy;
+}
+async function loadIndexers(){
+ const result=await indexerApi({action:'list'});indexerTemplates=result.templates;
+ $('indexerInstalled').replaceChildren();$('indexerInstalled').append(document.createTextNode(tr('Installed: ','Instalados: ')+result.installed.length));for(const x of result.installed){const row=document.createElement('div');row.textContent=x.name+' · '+(x.enabled?tr('Enabled','Activo'):tr('Disabled','Desactivado'))+' ';if(Number.isInteger(x.id)){const b=document.createElement('button');b.type='button';b.textContent=tr('Test','Probar');b.onclick=async()=>{if(busy)return;busy=true;render();try{const s=await indexerApi({action:'test-installed',indexer_id:x.id});text('indexerStatus',s.tested?x.name+': test passed':x.name+': test failed',s.tested?x.name+': prueba aprobada':x.name+': prueba fallida')}catch{text('indexerStatus','Test unavailable.','Prueba no disponible.')}finally{busy=false;render()}};row.append(b)}$('indexerInstalled').append(row)}
+ filterIndexers();$('indexerForm').hidden=false;
+}
+$('indexerLoad').onclick=async()=>{if(busy)return;busy=true;render();try{await loadIndexers();$('indexerStatus').textContent=''}catch{text('indexerStatus','Prowlarr not ready. Check local movie setup.','Prowlarr no está listo. Revisa la configuración de películas.')}finally{busy=false;render()}};
+$('indexerTemplate').onchange=async()=>{
+ const id=$('indexerTemplate').value;$('indexerFields').replaceChildren();indexerFields=[];$('indexerName').value='';if(!id||busy)return;
+ busy=true;render();try{
+ const result=await indexerApi({action:'fields',id});indexerFields=result.fields;$('indexerName').value=indexerTemplates.find(x=>x.id===id)?.name||'';
+ for(const field of indexerFields){const label=document.createElement('label');const caption=document.createElement('span');caption.className='field-caption';caption.textContent=field.label+(field.required===true&&!field.has_default?' *':'');label.append(caption);const el=document.createElement(field.type==='select'?'select':'input');
+ if(field.type==='select'){const empty=document.createElement('option');empty.value='';empty.textContent=tr('Default','Predeterminado');el.append(empty);field.choices.forEach((choice,n)=>{const o=document.createElement('option');o.value=String(n);o.textContent=choice.label;el.append(o)})}
+ else{el.type=({password:'password',number:'number',checkbox:'checkbox',url:'url'})[field.type]||'text';el.maxLength=1024;el.autocomplete='off'}
+ el.required=field.required===true&&!field.has_default&&field.type!=='checkbox';el.dataset.field=field.name;if(field.type==='checkbox'){el.indeterminate=true;el.addEventListener('change',()=>{el.dataset.changed='1';el.indeterminate=false})}label.append(el);if(field.help){const info=document.createElement('button');info.type='button';info.className='field-info';info.textContent='ⓘ';info.setAttribute('aria-label',field.help);info.title=field.help;info.onclick=()=>info.classList.toggle('show-help');const help=document.createElement('span');help.className='field-tooltip';help.textContent=field.help;caption.append(info,help)}$('indexerFields').append(label)}$('advancedIndexerFields').open=indexerFields.some(f=>f.required===true&&!f.has_default);
+ }catch{text('indexerStatus','Could not load provider fields.','No se pudo cargar el proveedor.')}finally{busy=false;render()}
+};
+$('indexerForm').onsubmit=async e=>{
+ e.preventDefault();if(busy)return;const values={};for(const el of $('indexerFields').querySelectorAll('[data-field]')){const f=indexerFields.find(x=>x.name===el.dataset.field);if(f.type==='checkbox'){if(el.dataset.changed==='1')values[f.name]=el.checked}else if(el.value!==''){values[f.name]=f.type==='number'?Number(el.value):f.type==='select'?f.choices[Number(el.value)].value:el.value}if(el.type==='password')el.value=''}
+ busy=true;render();try{text('indexerStatus','Testing provider…','Probando proveedor…');const result=await indexerApi({action:'add',id:$('indexerTemplate').value,name:$('indexerName').value,values,consent:$('indexerConsent').checked});if(result.created){await loadIndexers();text('indexerStatus',result.name+': test passed and installation confirmed.',result.name+': prueba aprobada e instalación confirmada.')}else if(result.state==='test_failed'){$('indexerStatus').textContent=tr('Provider test failed: ','Prueba fallida: ')+(result.reason||tr('No response or invalid settings.','Sin respuesta o ajustes inválidos.'))}else{text('indexerStatus','Test passed but creation not confirmed. Refresh before retrying.','Prueba aprobada pero creación no confirmada. Actualiza antes de reintentar.')}}catch{text('indexerStatus','Indexer not confirmed. Refresh before retrying; verify credentials and provider access.','Indexador no confirmado. Actualiza antes de reintentar; verifica las credenciales.')}finally{for(const key of Object.keys(values))delete values[key];busy=false;$('indexerConsent').checked=false;render()}
+};
+
+let recoveryReady=false,cutoverPending=false,cutoverRunning=false,managedDriveState=null;
+function renderDrive(){text('driveTitle','Connect a backup drive','Conecta un disco de respaldo');text('driveHelp','Plug in a separate ext4 or XFS drive. Approve it once for automatic mounting. Existing files are not erased. Safely eject before unplugging.','Conecta un disco independiente ext4 o XFS. Apruébalo una vez para el montaje automático. No se borran los archivos. Expulsa antes de desconectar.');text('driveLabel','Detected eligible drives','Discos compatibles detectados');text('driveApprove','Use this drive','Usar este disco');text('driveEject','Safe eject','Expulsar con seguridad');const s=managedDriveState;const labels={mounted:tr('Approved drive mounted and ready','Disco aprobado, montado y listo'),disconnected:tr('Approved drive disconnected. Reconnect it to mount automatically.','Disco aprobado desconectado. Reconéctalo para montarlo automáticamente.'),not_selected:tr('Choose a detected drive. Blank or unsupported drives are not offered.','Elige un disco detectado. No se muestran discos vacíos o incompatibles.'),review:tr('Drive needs review. Do not unplug during backup.','El disco requiere revisión. No lo desconectes durante un respaldo.'),unavailable:tr('Automatic mount service unavailable on this installation.','Servicio de montaje automático no disponible en esta instalación.')};$('driveStatus').textContent=s?labels[s.state]||labels.review:'';$('driveApprove').disabled=busy||cutoverPending||!s?.available||!$('detectedDrive').value||!!(s.selected&&s.selected!==$('detectedDrive').value);$('driveEject').hidden=!s?.selected;$('driveEject').disabled=busy||cutoverPending||!s?.available;}
+function renderRecovery(){renderDrive();
+ text('replacementTitle','Replacement hardware','Equipo de reemplazo');
+ text('replacementHelp','Verify the backup on the original appliance and save its name and SHA-256 separately. On the replacement, connect the approved backup drive and enter those saved values. The restored copy stays stopped for private network configuration and cutover.','Verifica el respaldo en el equipo original y guarda por separado su nombre y SHA-256. En el reemplazo, conecta el disco aprobado e ingresa los valores guardados. La copia permanece detenida hasta configurar la red privada y completar la migración.');
+ text('replacementNameLabel','Original backup name','Nombre del respaldo original');text('replacementHashLabel','Original manifest SHA-256','SHA-256 del manifiesto original');
+ text('replacementStage','Restore stopped copy','Restaurar copia detenida');$('replacementStage').disabled=busy||!recoveryReady||cutoverPending;
+ text('recoveryTitle','Backup and recovery','Respaldo y recuperación');text('recoveryHelp','Select an independently mounted private disk. Backups contain passwords and personal files; use an encrypted disk. Backup briefly stops your apps. Restores are separate and left stopped.','Selecciona un disco privado independiente y montado. Los respaldos contienen contraseñas y archivos; usa un disco cifrado. El respaldo detiene las apps temporalmente. Las copias restauradas permanecen detenidas.');text('mountLabel','Backup disk','Disco de respaldo');text('mountRefresh','Refresh disks','Actualizar discos');text('mountSelect','Use selected disk','Usar disco seleccionado');text('backupNow','Back up now','Respaldar ahora');text('archiveLabel','Completed backup','Respaldo completado');text('verifyBackup','Verify backup','Verificar respaldo');text('restoreBackup','Restore separate copy','Restaurar copia separada');text('cutoverTitle','Restore to production','Restaurar a producción');text('cutoverHelp','Switch to a verified restored copy at the same private URLs. The original is retained. Changes made after the backup will not be in the restored copy.','Activa una copia verificada con las mismas URLs privadas. Se conserva el servidor original. Los cambios posteriores al respaldo no estarán en la copia.');text('candidateLabel','Restored copy','Copia restaurada');text('promoteCopy','Activate restored copy','Activar copia restaurada');text('rollbackCopy','Roll back to previous server','Volver al servidor anterior');for(const id of ['mountRefresh','mountSelect','backupNow','verifyBackup','restoreBackup'])$(id).disabled=busy||cutoverPending||(['backupNow','verifyBackup','restoreBackup'].includes(id)&&!recoveryReady);$('mountRefresh').disabled=busy;$('promoteCopy').disabled=busy||cutoverPending||cutoverRunning||!$('candidateSelect').value;$('rollbackCopy').disabled=busy||cutoverRunning}
+async function recoveryApi(request){return api({action:'recovery',request})}
+function options(id,rows,field,label){const select=$(id),old=select.value;select.replaceChildren();for(const row of rows){const opt=document.createElement('option');opt.value=row[field];opt.textContent=label(row);select.append(opt)}if([...select.options].some(x=>x.value===old))select.value=old}
+function showRecovery(s){managedDriveState=s.drive_management||null;options('detectedDrive',managedDriveState?.drives||[],'id',x=>x.label+' · '+(x.size/1e9).toFixed(1)+' GB · '+x.filesystem+' · '+x.uuid_suffix);if(managedDriveState?.selected&&[...$('detectedDrive').options].some(x=>x.value===managedDriveState.selected))$('detectedDrive').value=managedDriveState.selected;recoveryReady=s.configured;cutoverPending=!!(s.cutover&&!['active','rolled-back'].includes(s.cutover.state));cutoverRunning=!!s.operation_running&&cutoverPending;options('candidateSelect',s.candidates||[],'name',x=>x.name+' · '+x.archive);$('rollbackCopy').hidden=!s.cutover||s.cutover.state==='rolled-back';$('productionStatus').textContent=tr('Production: ','Producción: ')+(cutoverPending?tr('Handoff requires completion or rollback','Cambio pendiente de completar o revertir'):s.production)+(s.cutover?' · '+s.cutover.state:'');options('backupMount',s.mounts,'id',x=>x.label+' · '+(x.free/1e9).toFixed(1)+' GB');options('archive',s.backups,'name',x=>x.name+' · '+(x.bytes/1e9).toFixed(1)+' GB');$('recoveryStatus').textContent=(s.configured?tr('Backup disk ready.','Disco listo.'):tr('No approved mounted backup disk.','Sin disco de respaldo aprobado.'))+(s.job?.state?' · '+s.job.kind+': '+s.job.state:'');renderRecovery();renderUpdates()}
+async function recoveryStatus(){showRecovery(await recoveryApi({operation:'status'}))}
+$('detectedDrive').onchange=renderDrive;
+$('driveApprove').onclick=()=>{if(!confirm(tr('Approve and mount this existing filesystem as the backup destination? No files will be erased.','¿Aprobar y montar este sistema de archivos como destino de respaldo? No se borrarán archivos.')))return;action(async()=>{await recoveryApi({operation:'approve-drive',id:$('detectedDrive').value,consent:true});await recoveryStatus()})};
+$('driveEject').onclick=()=>{if(!confirm(tr('Safely unmount this drive and forget its approval? You can approve it again later.','¿Desmontar este disco y olvidar la aprobación? Puedes aprobarlo de nuevo después.')))return;action(async()=>{await recoveryApi({operation:'eject-drive',consent:true});await recoveryStatus();text('driveStatus','Safely unmounted. You may unplug it.','Desmontado de forma segura. Puedes desconectarlo.')})};
+$('mountRefresh').onclick=()=>action(recoveryStatus);
+$('mountSelect').onclick=()=>action(async()=>showRecovery(await recoveryApi({operation:'select',mount:$('backupMount').value})));
+$('backupNow').onclick=()=>{if(!confirm(tr('Back up all data and exact images? Apps will stop temporarily.','¿Respaldar todos los datos e imágenes? Las apps se detendrán temporalmente.')))return;action(async()=>{text('recoveryStatus','Backup running; keep this page open.','Respaldo en curso; mantén abierta esta página.');showRecovery(await recoveryApi({operation:'backup',consent:true}))})};
+$('verifyBackup').onclick=()=>action(async()=>{const s=await recoveryApi({operation:'verify',backup:$('archive').value});text('recoveryStatus','Checksums verified: '+s.name+' · SHA-256 '+s.manifest,'Sumas verificadas: '+s.name+' · SHA-256 '+s.manifest)});
+$('restoreBackup').onclick=()=>{if(!confirm(tr('Restore to a new stopped instance without overwriting the current server?','¿Restaurar a una instancia nueva detenida sin sobrescribir el servidor?')))return;action(async()=>{text('recoveryStatus','Restoring separate copy…','Restaurando copia separada…');showRecovery(await recoveryApi({operation:'restore',backup:$('archive').value,consent:true}))})};
+
+async function runCutover(request){const poll=setInterval(()=>recoveryStatus().catch(()=>{}),2500);try{await recoveryApi(request);await recoveryStatus()}catch(e){try{await recoveryStatus()}catch{}throw e}finally{clearInterval(poll)}}
+$('candidateSelect').onchange=renderRecovery;
+$('promoteCopy').onclick=()=>{if(!confirm(tr('Activate the selected restore point? Apps will temporarily stop. Changes after the backup will not appear in production. The original is retained.','¿Activar el punto de restauración? Las apps se detendrán temporalmente. Los cambios posteriores al respaldo no aparecerán en producción. Se conserva el original.')))return;action(()=>runCutover({operation:'promote',candidate:$('candidateSelect').value,consent:true}))};
+$('rollbackCopy').onclick=()=>{if(!confirm(tr('Return to the previous server? Confirm that no new customer writes will be lost or that you have reconciled them. Both data sets will be retained.','¿Volver al servidor anterior? Confirma que no se perderán cambios nuevos o que ya los has reconciliado. Se conservan ambos conjuntos de datos.')))return;action(()=>runCutover({operation:'rollback',consent:true}))};
+let updatePlan=null,updateJob=null,appUpdateGroups=[];
+const updateApi=request=>api({action:'updates',request});
+function renderUpdates(){
+ text('updateTitle','Application updates','Actualizaciones de aplicaciones');
+ text('updateHelp','Update from JobbiSoft packages or directly from upstream vendors without waiting for a JobbiSoft release. Direct vendor updates replace local image patches and may require migrations. An independent backup and rollback copy are required.','Actualiza con paquetes JobbiSoft o directamente de los proveedores sin esperar una versión JobbiSoft. Las actualizaciones directas reemplazan parches locales y pueden requerir migraciones. Se requiere respaldo independiente y copia de recuperación.');
+ text('refresh','Check for updates','Buscar actualizaciones');text('installUpdate','Update all JobbiSoft packages','Actualizar todos los paquetes JobbiSoft');text('upstreamAll','Update all upstream apps','Actualizar todas las apps de proveedores');$('upstreamAll').disabled=busy||!!updateJob?.running||!!updateJob?.pending||cutoverPending||!recoveryReady||!appUpdateGroups.some(a=>a.vendor_services?.length);text('resumeUpdate','Recover interrupted update','Recuperar actualización interrumpida');
+ const p=updatePlan,s=updateJob;
+ if(p){const labels={available:tr('Update available','Actualización disponible'),current:tr('Up to date','Al día'),no_release:tr('No update published yet','Aún no hay actualización publicada'),incompatible:tr('Release requires a reviewed migration','La versión requiere una migración validada'),services_unhealthy:tr('Restore service health before updating','Restablece los servicios antes de actualizar')};$('releaseInfo').textContent=tr('Installed: ','Instalado: ')+p.installed+' · '+(labels[p.state]||p.state)+(p.available?' · '+p.available:'')+(p.state==='available'?' · '+p.services.length+tr(' services',' servicios'):'')}
+ const stages={idle:'',current:tr('Already up to date','Ya actualizado'),downloading:tr('Downloading approved images','Descargando imágenes aprobadas'),backing_up:tr('Creating fresh verified backup','Creando respaldo verificado'),restoring:tr('Restoring isolated staging instance','Restaurando instancia de prueba'),installing:tr('Installing new application images','Instalando imágenes nuevas'),activating:tr('Testing and activating new production version','Probando y activando la versión nueva'),complete:tr('Update complete','Actualización completada'),rolled_back:tr('Previous production restored','Producción anterior restaurada'),failed:tr('Update failed before activation','La actualización falló antes de activar'),review:tr('Interrupted update requires recovery or rollback','La actualización interrumpida requiere recuperación o reversión')};
+ $('updateProgress').textContent=(s?stages[s.state]||s.state:'')+(s?.detail?' · '+s.detail:'')+(s?.tag?' · '+s.tag:'')+(p?.state==='available'&&!recoveryReady?' · '+tr('Connect an approved backup disk first.','Conecta primero un disco de respaldo aprobado.'):'');
+ $('refresh').disabled=busy||!!s?.running||!!s?.pending||cutoverPending;
+ $('installUpdate').disabled=busy||!!s?.running||!!s?.pending||cutoverPending||!recoveryReady||p?.state!=='available';
+ $('resumeUpdate').hidden=!s?.pending||cutoverPending;$('resumeUpdate').disabled=busy||!!s?.running;
+ renderAppUpdates();
+}
+async function updateStatus(){updateJob=await updateApi({action:'status'});renderUpdates()}
+async function checkUpdates(){try{await refreshHostUpdate()}catch{}try{updatePlan=await updateApi({action:'check'})}catch{updatePlan=null;text('releaseInfo','JobbiSoft package feed unavailable; vendor checks can still run.','Fuente de paquetes JobbiSoft no disponible; aún se pueden consultar proveedores.')}try{appUpdateGroups=(await updateApi({action:'groups'})).groups||[]}catch{appUpdateGroups=[];text('updateProgress','App version check unavailable.','Consulta de versiones no disponible.')}renderUpdates()}
+$('refresh').onclick=()=>action(async()=>{await updateStatus();await checkUpdates()});
+$('installUpdate').onclick=()=>{if(!updatePlan||!confirm(tr('Install '+updatePlan.available+'? JobbiSoft will download the new images, take a fresh backup and briefly stop services during the update. The original is retained.','¿Instalar '+updatePlan.available+'? JobbiSoft descargará imágenes nuevas, creará un respaldo y detendrá temporalmente los servicios. Se conserva la instancia original.')))return;action(async()=>{const tag=updatePlan.available;const timer=setInterval(()=>updateStatus().catch(()=>{}),2000);try{await updateApi({action:'apply',tag,consent:true});updatePlan=null;await recoveryStatus();await checkUpdates()}finally{clearInterval(timer);await updateStatus().catch(()=>{});await recoveryStatus().catch(()=>{})}})};
+$('resumeUpdate').onclick=()=>{if(!confirm(tr('Recover the interrupted update and restart the retained original if activation did not complete?','¿Recuperar la actualización interrumpida y reiniciar el original si no se completó la activación?')))return;action(async()=>{await updateApi({action:'resume',consent:true});await updateStatus();await recoveryStatus()})};
+render();
+
+function renderFleet(){text('fleetTitle','JobbiSoft Fleet','JobbiSoft Fleet');text('fleetHelp','Connect this appliance with a one-time invitation. Only health and service status are shared.','Conecta este equipo con una invitación de un solo uso. Solo se comparte el estado del sistema.');text('fleetCodeLabel','One-time enrollment invitation','Invitación de inscripción de un solo uso');text('fleetConsentText','Authorize health reporting','Autorizar informes del sistema');text('fleetEnable','Connect appliance','Conectar equipo');text('fleetDisable','Disconnect','Desconectar');$('fleetState').textContent=tr(fleetState==='enabled'?'Connected':fleetState==='pending'?'Enrollment pending':fleetState==='review'?'Review configuration':'Not connected',fleetState==='enabled'?'Conectado':fleetState==='pending'?'Inscripción pendiente':fleetState==='review'?'Revisar configuración':'No conectado');$('fleetForm').hidden=fleetState==='enabled';$('fleetDisable').hidden=fleetState==='disabled';$('fleetEnable').disabled=busy;$('fleetDisable').disabled=busy;}
+$('fleetForm').onsubmit=e=>{e.preventDefault();const code=$('fleetCode').value.trim();$('fleetCode').value='';action(async()=>{const result=await api({action:'fleet',request:{action:'enable',code,consent:$('fleetConsent').checked}});fleetState=result.state;text('fleetNotice','Enrollment confirmed.','Inscripción confirmada.');});};
+$('fleetDisable').onclick=()=>{if(!confirm(tr('Disconnect health reporting?','¿Desconectar informes?')))return;action(async()=>{const result=await api({action:'fleet',request:{action:'disable'}});fleetState='disabled';text('fleetNotice',result.state==='disabled_local_only'?'Local reporting stopped; ask support to revoke the remote credential.':'Reporting disabled.',result.state==='disabled_local_only'?'Informes locales detenidos; solicita la revocación remota.':'Informes desactivados.');});};
+
+// The user explicitly confirms the public-provider batch. Each provider is tested
+// separately; credential-required providers are skipped, and no failed test is installed.
+let indexerBulkStop=false;
+$('indexerCancel').onclick=()=>{indexerBulkStop=true;$('indexerCancel').disabled=true;};
+$('indexerBulk').onclick=async()=>{
+ if(busy||$('indexerPrivacy').value!=='public')return;
+ if(!confirm(tr('Test public providers that you are authorized to use? Providers needing accounts or custom settings will be skipped.','¿Probar los proveedores públicos que tienes autorización para usar? Se omitirán los que requieran cuentas o ajustes personalizados.')))return;
+ const ask=q=>indexerApi(q);const results=$('indexerResults');results.replaceChildren();
+ busy=true;indexerBulkStop=false;$('indexerCancel').hidden=false;$('indexerCancel').disabled=false;render();
+ let added=0,skipped=0,failed=0;
+ const line=(name,message)=>{const e=document.createElement('p');e.textContent=name+' · '+message;results.append(e)};
+ try{
+  const initial=await ask({action:'list'});
+  const installed=new Set(initial.installed.map(x=>x.name.toLowerCase()));
+  const eligible=initial.templates.filter(x=>x.privacy==='public');
+  for(const [n,row] of eligible.entries()){
+   if(indexerBulkStop)break;
+   $('indexerStatus').textContent=(n+1)+' / '+eligible.length+' · '+row.name;
+   if(installed.has(row.name.toLowerCase())){skipped++;line(row.name,tr('Already installed','Ya instalado'));continue;}
+   try{
+    const data=await ask({action:'fields',id:row.id});
+    if(data.fields.some(x=>x.type==='password'||(x.required===true&&!x.has_default))){skipped++;line(row.name,tr('Needs manual configuration','Requiere configuración manual'));continue;}
+    const outcome=await ask({action:'add',id:row.id,name:row.name,values:{},consent:true});
+    if(outcome.created){added++;installed.add(row.name.toLowerCase());line(row.name,tr('Added','Agregado'));}
+    else{failed++;line(row.name,outcome.reason||tr('Not confirmed; check native Prowlarr','No confirmado; revisa Prowlarr'));}
+   }catch{failed++;line(row.name,tr('Request failed; check Prowlarr','Solicitud fallida; revisa Prowlarr'));}
+  }
+  await loadIndexers();$('indexerPrivacy').value='public';filterIndexers();
+  $('indexerStatus').textContent=tr('Added: ','Agregados: ')+added+tr(' · Skipped: ',' · Omitidos: ')+skipped+tr(' · Failed: ',' · Fallidos: ')+failed;
+ }catch{$('indexerStatus').textContent=tr('Could not complete batch. Refresh installed providers.','No se pudo completar el lote. Actualiza los proveedores instalados.');}
+ finally{busy=false;$('indexerCancel').hidden=true;render();}
+};
+
+function renderAppUpdates(){const host=$('appUpdateCards');host.replaceChildren();for(const app of appUpdateGroups){const card=document.createElement('article');card.className='app-update-card';const h=document.createElement('h3');h.textContent=app.name;const p=document.createElement('p');p.textContent=tr('Appliance release: ','Versión del equipo: ')+app.installed;const upstream=document.createElement('p');upstream.textContent=tr('App version: ','Versión de app: ')+(app.upstream_installed||tr('Not reported','No informada'))+(app.upstream_latest?' · '+tr('Latest upstream: ','Última versión original: ')+app.upstream_latest:'');const state=document.createElement('p');state.textContent=app.state==='available'?tr('Update available: ','Actualización disponible: ')+app.available:app.state==='current'?tr('Up to date','Al día'):app.state==='no_release'?tr('No update published yet','Aún no hay actualización publicada'):tr('Update unavailable','Actualización no disponible');const b=document.createElement('button');b.type='button';b.textContent=tr('Update application','Actualizar aplicación');b.disabled=busy||!!updateJob?.running||!!updateJob?.pending||cutoverPending||!recoveryReady||app.state!=='available';b.onclick=()=>{if(!confirm(tr('Update '+app.name+'? A fresh backup and short service interruption are required.','¿Actualizar '+app.name+'? Se requiere respaldo y una interrupción breve.')))return;action(async()=>{const timer=setInterval(()=>updateStatus().catch(()=>{}),2000);try{await updateApi({action:'apply',tag:app.available,group:app.id,consent:true});await recoveryStatus();await checkUpdates()}finally{clearInterval(timer);await updateStatus().catch(()=>{});await recoveryStatus().catch(()=>{})}})};card.append(h,p,upstream,state);if(app.upstream_newer){const note=document.createElement('p');note.textContent=tr('New upstream version available.','Nueva versión original disponible.');card.append(note)}card.append(b);if(app.vendor_services?.length){const direct=document.createElement('button');direct.type='button';direct.textContent=app.id==='music'||app.id==='movies'?tr('Update vendor components','Actualizar componentes de proveedores'):tr('Update from upstream','Actualizar desde proveedor');direct.disabled=busy||!!updateJob?.running||!!updateJob?.pending||cutoverPending||!recoveryReady;direct.onclick=()=>runUpstream(app.id,app.name);const vendorStatus=document.createElement('p');vendorStatus.textContent=app.vendor_state==='current'?tr('Vendor images up to date','Imágenes del proveedor al día'):app.vendor_state==='available'?tr('Vendor images available','Imágenes del proveedor disponibles'):tr('Registry check unavailable; retry when online','Consulta del registro no disponible; vuelve a intentar');card.append(vendorStatus,direct);if(Object.keys(app.vendor_images||{}).length){const note=document.createElement('p');note.textContent=tr('Direct vendor image installed','Imagen directa del proveedor instalada');card.append(note)}}host.append(card)}}
+
+function runUpstream(group,name){if(!confirm(tr('Update '+name+' directly from its vendors? This replaces local image patches, can involve schema migrations, and briefly stops the appliance. A backup and retained rollback copy will be created. Custom JobbiSoft apps and databases are not replaced.','¿Actualizar '+name+' directamente desde proveedores? Esto reemplaza parches locales, puede requerir migraciones e interrumpe brevemente el equipo. Se crea respaldo y copia de recuperación. No se reemplazan las apps propias de JobbiSoft ni las bases de datos.')))return;action(async()=>{const timer=setInterval(()=>updateStatus().catch(()=>{}),2000);try{await updateApi({action:'upstream',group,consent:true});await recoveryStatus();await checkUpdates()}finally{clearInterval(timer);await updateStatus().catch(()=>{});await recoveryStatus().catch(()=>{})}})}
+$('upstreamAll').onclick=()=>runUpstream(null,tr('all upstream apps','todas las apps de proveedores'));
+
+var sshSupportState={state:'unknown'};
+function renderSshSupport(){const s=sshSupportState||{state:'unknown'};if(!$('sshStanding')){const button=document.createElement('button');button.type='button';button.id='sshStanding';$('sshStart').after(button);button.onclick=()=>action(async()=>{if(!confirm(tr('Grant JobbiSoft standing full administrator access, including all customer data and root commands, until you revoke it? Connections may occur without further approval.','¿Autorizar acceso administrativo completo permanente, incluidos datos y comandos root, hasta revocarlo? Las conexiones no requieren otra aprobación.')))return;sshSupportState=await api({action:'ssh_support',request:{action:'standing-enable',consent:true}});renderSshSupport()});}text('sshStanding','Grant standing admin access','Autorizar acceso administrativo permanente');$('sshStanding').disabled=busy||s.state!=='ready'||fleetState!=='enabled';text('sshTitle','SSH support','Soporte SSH');text('sshHelp','Temporary diagnostics or standing full administrator access through the configured relay. Off by default; standing access can be revoked here.','Diagnósticos temporales o acceso administrativo permanente mediante el relé. Desactivado por defecto; se puede revocar aquí.');text('sshMinutesLabel','Duration (minutes)','Duración (minutos)');text('sshConsentText','I authorize this temporary SSH session.','Autorizo esta sesión SSH temporal.');text('sshStart','Start support session','Iniciar sesión');text('sshStop','End support session','Finalizar sesión');text('sshRefresh','Refresh status','Actualizar estado');$('sshState').textContent=s.state==='standing'?tr('Standing full administrator access authorized. Worker: ','Acceso administrativo permanente autorizado. Proceso: ')+(s.running?tr('running (reachability unverified)','activo (conectividad sin verificar)'):tr('offline','desconectado')):s.state==='active'?tr('SSH worker started; reachability unverified. Ends: ','Proceso SSH iniciado; conectividad sin verificar. Finaliza: ')+(s.expires||tr('Unknown','Desconocido')):s.state==='ready'?tr('Relay configured: ','Relé configurado: ')+s.relay:s.state==='not_configured'?tr('Relay provisioning required.','Se requiere configurar el relé.'):tr('Status unavailable','Estado no disponible');$('sshStart').disabled=busy||s.state!=='ready'||fleetState!=='enabled'||!$('sshConsent').checked;$('sshStop').disabled=busy||!['active','standing'].includes(s.state);if(s.state==='standing')text('sshStop','Revoke standing admin access','Revocar acceso administrativo permanente');$('sshRefresh').disabled=busy;}
+async function refreshSshSupport(){sshSupportState=await api({action:'ssh_support',request:{action:'status'}});renderSshSupport()}
+$('sshConsent').onchange=renderSshSupport;$('sshRefresh').onclick=()=>action(refreshSshSupport);$('sshStart').onclick=()=>action(async()=>{if(!$('sshConsent').checked)return;sshSupportState=await api({action:'ssh_support',request:{action:'start',minutes:Number($('sshMinutes').value),consent:true}});$('sshConsent').checked=false;renderSshSupport()});$('sshStop').onclick=()=>action(async()=>{sshSupportState=await api({action:'ssh_support',request:{action:'stop'}});renderSshSupport()});
+
+var hostUpdateState=null;
+function renderHostUpdate(){const s=hostUpdateState||{};text('hostUpdateTitle','JobbiSoft host software','Software del equipo JobbiSoft');text('hostUpdateHelp','A signed package must be delivered to this appliance. Staging verifies its signature and compatibility. Restarting switches the host software and interrupts service.','Se requiere un paquete firmado en el equipo. Al prepararlo se verifican su firma y compatibilidad. El reinicio cambia el software e interrumpe el servicio.');text('hostUpdateRefresh','Refresh host version','Actualizar versión del equipo');$('hostUpdateInfo').textContent=s.installed?tr('Installed: ','Instalado: ')+s.installed.slice(0,12)+' · '+(s.phase==='staged'||s.phase==='rolling_back'?tr('Restart required','Reinicio requerido'):s.trust_configured?tr('Signed updates configured','Actualizaciones firmadas configuradas'):tr('Signing key not configured','Clave de firma sin configurar')):tr('Host updater not installed or status unavailable','Actualizador no instalado o estado no disponible');$('hostUpdateRefresh').disabled=busy;
+ text('hostStage','Stage signed package','Preparar paquete firmado');
+ text('hostRollback','Prepare rollback','Preparar reversión');
+ text('hostReboot','Restart appliance','Reiniciar equipo');
+ $('hostStage').hidden=!(s.trust_configured && s.package_available && ['idle','installed','rolled_back'].includes(s.phase));
+ $('hostRollback').hidden=s.phase!=='installed';
+ $('hostReboot').hidden=!['staged','rolling_back'].includes(s.phase);
+ text('hostVerify','Verify after reboot','Verificar después del reinicio');
+ $('hostVerify').hidden=!['installed','rolled_back'].includes(s.phase);
+ for(const id of ['hostStage','hostRollback','hostReboot','hostVerify']) $(id).disabled=busy;
+}
+async function refreshHostUpdate(){$('hostVerification').textContent='';hostUpdateState=await api({action:'host_update_status'});renderHostUpdate()}
+for(const [id,command] of [['hostStage','stage'],['hostRollback','rollback'],['hostReboot','reboot']]){
+ $(id).onclick=()=>action(async()=>{
+  if(!hostUpdateState || !confirm($(id).textContent+'?'))return;
+  const {sequence,installed}=hostUpdateState;
+  await api({action:'host_update',request:{command,sequence,installed,consent:true}});
+  if(command==='reboot')text('status','Restart requested. Reconnect after startup.','Reinicio solicitado. Vuelve a conectarte al iniciar.');
+  else await refreshHostUpdate();
+ });
+}
+$('hostVerify').onclick=()=>action(async()=>{
+ $('hostVerification').textContent='';
+ const result=await api({action:'host_update_verify'});
+ const summary=result.revision_matches && result.inventory_complete?tr('Revision and inventory verified','Revisión e inventario verificados'):tr('Revision or inventory needs review','Revisar revisión o inventario');
+ $('hostVerification').textContent=summary+' · '+result.services.healthy+tr(' healthy',' saludables')+' · '+result.services.failed+tr(' failed',' con fallo')+' · '+result.services.unverified+tr(' unverified',' sin verificar')+' · '+result.at;
+});
+$('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
+
+var managementCaps={account_apps:[],restartable:[]};
+const managementApi=q=>api({action:'management',request:q});
+function renderManagement(){
+ renderLogsLabels();renderBulkAccounts();
+ text('appPowerTitle','Installed applications','Aplicaciones instaladas');text('appStart','Start application','Iniciar aplicación');text('appStop','Stop application','Detener aplicación');
+ $('appPowerGroup').setAttribute('aria-label',tr('Application','Aplicación'));$('appStart').disabled=busy;$('appStop').disabled=busy;
+ for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
+ for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
+ text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
+ text('vaultList','List vault accounts','Ver cuentas de la bóveda');text('vaultEmailLabel','Invitation email','Correo de invitación');text('vaultSend','Invite','Invitar');
+ for(const [id,en,sp] of [['musicAuthLabel','Music owner password for this operation','Contraseña del propietario de música para esta operación'],['musicList','List accounts','Ver cuentas'],['musicNameLabel','Username','Usuario'],['musicEmailLabel','Email','Correo'],['musicPasswordLabel','New or reset password','Contraseña nueva o de restablecimiento'],['musicAdd','Create music account','Crear cuenta de música']])text(id,en,sp);
+ $('managementPanel').hidden=!managementPage;
+ for(const [id,en,sp] of [['managementView','Management','Administración'],['managementTitle','Server management','Administración del servidor'],['diagnosticsTitle','Diagnostics','Diagnóstico'],['diagnosticsRefresh','Refresh diagnostics','Actualizar diagnóstico'],['diagnosticsDownload','Download support bundle','Descargar diagnóstico de soporte'],['diagnosticsWindowLabel','Event window','Intervalo de eventos'],['diagnosticsFilterLabel','Filter events','Filtrar eventos'],['diagnosticsLiveLabel','Refresh selected events automatically','Actualizar eventos seleccionados automáticamente'],['usersTitle','User management','Usuarios'],['usersHelp','Manage accounts for the supported applications installed on this appliance.','Administra las cuentas de las aplicaciones compatibles instaladas en este equipo.'],['accountAppLabel','Application','Aplicación'],['accountList','List accounts','Ver cuentas'],['accountUserLabel','Username','Usuario'],['accountPasswordLabel','Password','Contraseña'],['accountAdd','Create standard account','Crear cuenta estándar'],['accountAlsoLabel','Also create in the other supported application','Crear también en la otra aplicación compatible'],['accountOtherLabel','Password for the other application','Contraseña para la otra aplicación']])text(id,en,sp);
+ for(const id of ['diagnosticsRefresh','diagnosticsDownload','accountList','accountAdd'])$(id).disabled=busy;
+}
+$('diagnosticsDownload').onclick=()=>action(async()=>{
+ const bundle=await managementApi({action:'support-bundle'});
+ const url=URL.createObjectURL(new Blob([JSON.stringify(bundle,null,2)],{type:'application/json'}));
+ const link=document.createElement('a');link.href=url;link.download='jobbi-support.json';
+ link.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
+});
+function managementButton(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>action(fn);return b}
+function renderAccountTargets(){
+ const other=managementCaps.account_apps.length===2;
+ $('accountAlso').hidden=!other;
+ $('accountOtherField').hidden=!other||!$('accountIncludeOther').checked;
+ $('accountOtherPassword').required=!$('accountOtherField').hidden;
+}
+$('accountIncludeOther').onchange=renderAccountTargets;
+async function loadManagement(){
+ managementCaps=await managementApi({action:'capabilities'});
+ buildBulkAccounts();
+ const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ const groups=(managementCaps.installed_apps||[]).filter(id=>Object.hasOwn(appNames,id));
+ $('appPowerGroup').replaceChildren(...groups.map(id=>new Option(appNames[id],id)));$('appPower').hidden=!groups.length;
+ $('appPowerState').textContent='';
+ $('musicAccounts').hidden=!managementCaps.music_accounts;
+ $('vaultAccounts').hidden=!managementCaps.vault_accounts;
+ $('taskAccounts').hidden=!managementCaps.task_accounts;
+ $('photoAccounts').hidden=!managementCaps.photo_accounts;
+ $('accountApp').replaceChildren(...managementCaps.account_apps.map(id=>new Option(id==='movies'?'StreamHub':'Nextcloud',id)));
+ renderAccountTargets();
+ $('accountCreate').hidden=!managementCaps.account_apps.length;$('accountList').hidden=!managementCaps.account_apps.length;
+ await refreshDiagnostics();if(managementCaps.account_apps.length)await refreshAccounts();
+}
+let diagnosticTimeline=[], diagnosticService='';
+async function loadDiagnosticTimeline(service){
+ const response=await managementApi({action:'timeline',service,minutes:Number($('diagnosticsWindow').value)});
+ diagnosticService=service;
+ diagnosticTimeline=response.events;
+ $('diagnosticsTimelineTitle').textContent=service+' · '+response.events.length+' '+tr('events','eventos');
+ renderDiagnosticTimeline();
+}
+if(managementPage)setInterval(()=>{
+ if(token&&diagnosticService&&$('diagnosticsLive').checked)action(()=>loadDiagnosticTimeline(diagnosticService));
+},15000);
+function renderDiagnosticTimeline(){
+ const query=$('diagnosticsFilter').value.trim().toLowerCase();
+ const labels={error:tr('Error','Error'),warning:tr('Warning','Advertencia'),timeout:tr('Timeout','Tiempo de espera')};
+ const rows=diagnosticTimeline.map(event=>event.at+' · '+labels[event.type]);
+ $('diagnosticsTimeline').replaceChildren(...rows.filter(line=>line.toLowerCase().includes(query)).map(line=>{
+  const item=document.createElement('li');item.textContent=line;return item;
+ }));
+}
+$('diagnosticsFilter').oninput=renderDiagnosticTimeline;
+async function refreshDiagnostics(){
+ const d=await managementApi({action:'status'});
+ $('diagnosticsSummary').textContent=tr('Data free: ','Datos libres: ')+d.data_free_percent+'% · '+tr('RAM available: ','RAM disponible: ')+(d.ram_gib.MemAvailable??'—')+' GiB · '+(d.alerts||[]).join('; ');
+ populateLogSources(d.services);
+ const host=$('diagnosticsRows');host.replaceChildren();
+ for(const s of d.services){
+  const row=document.createElement('div');row.className='management-row';const label=document.createElement('strong');label.textContent=s.Service;const info=document.createElement('span');info.textContent=s.State+' · '+(s.Health||'—');row.append(label,info);
+  row.append(managementButton(tr('Recent events','Eventos recientes'),()=>loadDiagnosticTimeline(s.Service)));
+  const open=document.createElement('button');open.type='button';open.textContent=tr('View logs','Ver registros');open.onclick=()=>{$('logsSource').value=s.Service;resetLogSelection();$('logsTitle').scrollIntoView({block:'start'});refreshLiveLogs()};row.append(open);
+  if(managementCaps.restartable.includes(s.Service))row.append(managementButton(tr('Restart','Reiniciar'),async()=>{if(!confirm(tr('Restart this service?','¿Reiniciar este servicio?')))return;await managementApi({action:'restart',service:s.Service,consent:true});await refreshDiagnostics()}));
+  host.append(row);
+ }
+}
+async function refreshAccounts(){
+ const app=$('accountApp').value;if(!app)return;
+ const d=await managementApi({action:'list',app});const host=$('accountRows');host.replaceChildren();
+ for(const u of d.users){const row=document.createElement('div');row.className='management-row';const name=document.createElement('strong');name.textContent=u.username;row.append(name);
+ if(app==='movies'){const info=document.createElement('span');info.textContent=u.isAdmin?tr('Administrator','Administrador'):u.disabled?tr('Disabled','Deshabilitado'):tr('Enabled','Habilitado');row.append(info);
+ if(!u.isAdmin){row.append(managementButton(u.disabled?tr('Enable','Habilitar'):tr('Disable','Deshabilitar'),async()=>{if(!confirm(tr('Change account access?','¿Cambiar acceso de cuenta?')))return;await managementApi({app,action:u.disabled?'enable':'disable',id:u.id,consent:true});await refreshAccounts()}));row.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{const pw=$('accountPassword').value;$('accountPassword').value='';if(pw.length<12||!confirm(tr('Reset this user password?','¿Restablecer contraseña?')))return;await managementApi({app,action:'reset-password',id:u.id,password:pw,consent:true});await refreshAccounts()}));}}
+ if(app==='files')row.append(managementButton(tr('Account controls','Controles de cuenta'),async()=>{
+  const info=await managementApi({app,action:'inspect',username:u.username});
+  const controls=document.createElement('div');
+  if(!info.managed){
+   controls.textContent=tr('Manage this account in Nextcloud.','Administra esta cuenta en Nextcloud.');
+  }else{
+   const change=info.disabled?'enable':'disable';
+   const access=info.disabled?tr('Enable','Habilitar'):tr('Disable','Deshabilitar');
+   controls.append(managementButton(access,async()=>{
+    if(!confirm(tr('Change account access?','¿Cambiar acceso de cuenta?')))return;
+    await managementApi({app,action:change,username:u.username,consent:true});await refreshAccounts();
+   }));
+   controls.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{
+    const password=$('accountPassword').value;$('accountPassword').value='';
+    if(password.length<12||!confirm(tr('Reset this user password?','¿Restablecer contraseña?')))return;
+    await managementApi({app,action:'reset-password',username:u.username,password,consent:true});await refreshAccounts();
+   }));
+  }
+  row.lastElementChild.replaceWith(controls);
+ }));
+ host.append(row);}
+}
+$('diagnosticsRefresh').onclick=()=>action(refreshDiagnostics);$('accountList').onclick=()=>action(refreshAccounts);$('accountApp').onchange=()=>action(refreshAccounts);
+$('accountCreate').onsubmit=e=>{
+ e.preventDefault();
+ const app=$('accountApp').value, username=$('accountUsername').value;
+ const passwords={[app]:$('accountPassword').value};
+ const other=managementCaps.account_apps.find(id=>id!==app);
+ if(other&&$('accountIncludeOther').checked)passwords[other]=$('accountOtherPassword').value;
+ $('accountPassword').value='';
+ $('accountOtherPassword').value='';
+ if(!confirm(tr('Create these standard accounts?','¿Crear estas cuentas estándar?')))return;
+ action(async()=>{
+  const response=await managementApi({action:'create-accounts',username,passwords,consent:true});
+  $('managementNotice').textContent=Object.entries(response.results).map(([id,result])=>
+   (id==='movies'?'StreamHub':'Nextcloud')+' · '+(result==='created'?tr('Created','Creada'):tr('Check the account list before retrying','Consulta la lista antes de reintentar'))
+  ).join(' / ');
+  await refreshAccounts();
+ });
+};
+
+function photoAccountAction(create){
+ const admin_email=$('photoAdmin').value,admin_password=$('photoAuth').value;
+ if(!admin_email||!admin_password||busy)return;
+ const q={app:'photos',action:create?'create':'list',admin_email,admin_password};
+ if(create){
+  if(!confirm(tr('Create an ordinary Immich account?','¿Crear una cuenta normal de Immich?')))return;
+  Object.assign(q,{name:$('photoName').value,email:$('photoEmail').value,password:$('photoPassword').value,consent:true});
+ }
+ $('photoAuth').value='';$('photoPassword').value='';$('photoUsers').replaceChildren();
+ action(async()=>{
+  const result=await managementApi(q);
+  if(create){$('photoAccounts').reset();text('managementNotice','Photo account created. A password change is required.','Cuenta de fotos creada. Se requiere cambiar la contraseña.');}
+  else for(const user of result.users){const row=document.createElement('li');row.textContent=user.username+' · '+user.email;$('photoUsers').append(row);}
+ });
+}
+$('photoList').onclick=()=>photoAccountAction(false);
+$('photoAccounts').onsubmit=e=>{e.preventDefault();photoAccountAction(true)};
+
+var fleetMaintenanceRequest=null;
+function fleetLabel(id){return tr(...(fleetOperationLabels[id]||[id,id]));}
+function drawStandingChoices(){
+ $('fleetRestartTargets').value=fleetStanding.operations.filter(x=>x.startsWith('restart:')).map(x=>x.slice(8)).join(', ');
+ $('fleetPackageTarget').value=fleetStanding.operations.find(x=>x.startsWith('package-update:'))?.slice(15)||'';
+
+ const container=$('fleetStandingChoices');
+ container.replaceChildren(...standingFleetOperations.map(id=>{
+  const label=document.createElement('label');label.className='checkline';
+  const check=document.createElement('input');check.type='checkbox';check.value=id;check.checked=fleetStanding.operations.includes(id);
+  const caption=document.createElement('span');caption.dataset.operation=id;
+  label.append(check,caption);return label;
+ }));
+}
+async function fleetGrant(request){
+ fleetStanding=await api({action:'fleet_maintenance',request});
+ drawStandingChoices();renderFleetMaintenance();
+}
+
+function renderFleetMaintenance(){
+ const q=fleetMaintenanceRequest;
+ if(!$('fleetStandingChoices').childElementCount)drawStandingChoices();
+ text('fleetStandingTitle','Standing maintenance permission','Permiso permanente de mantenimiento');
+ text('fleetStandingHelp','Authorize selected operations for 30 days. Backups, restarts and approved package updates may interrupt service.','Autoriza las operaciones seleccionadas por 30 días. Los respaldos, reinicios y actualizaciones aprobadas pueden interrumpir el servicio.');
+ text('fleetRestartLabel','Restart services (comma-separated IDs)','Servicios que se pueden reiniciar (identificadores separados por coma)');
+ text('fleetPackageLabel','Approved stable release tag','Etiqueta de versión estable aprobada');
+ text('fleetStandingSave','Authorize for 30 days','Autorizar por 30 días');
+ text('fleetStandingRevoke','Revoke permission','Revocar permiso');
+ for(const label of $('fleetStandingChoices').querySelectorAll('[data-operation]'))label.textContent=fleetLabel(label.dataset.operation);
+ $('fleetStandingSave').disabled=busy||fleetState!=='enabled';
+ $('fleetStandingRevoke').disabled=busy;
+ $('fleetStandingState').textContent=fleetStanding.expires?tr('Authorized until ','Autorizado hasta ')+new Date(fleetStanding.expires).toLocaleString(es?'es':'en'):tr('No standing permission','Sin permiso permanente');
+ for(const [id,en,sp] of [['fleetMaintenanceTitle','Fleet maintenance requests','Solicitudes de mantenimiento de Fleet'],['fleetMaintenanceHelp','Review each technician request before it runs. Updates and backups can interrupt service.','Revisa cada solicitud antes de ejecutarla. Las actualizaciones y copias pueden interrumpir el servicio.'],['fleetMaintenanceRefresh','Check requests','Consultar solicitudes'],['fleetMaintenanceApprove','Approve exact request','Aprobar solicitud exacta'],['fleetMaintenanceReject','Reject request','Rechazar solicitud']])text(id,en,sp);
+ $('fleetMaintenanceRequest').textContent=q?fleetLabel(q.operation)+' · '+q.target+' · '+tr('Expires: ','Vence: ')+q.expires:'';
+ $('fleetMaintenanceRefresh').disabled=busy||fleetState!=='enabled';
+ $('fleetMaintenanceApprove').disabled=busy||!q||fleetState!=='enabled';
+ $('fleetMaintenanceReject').disabled=busy||!q||fleetState!=='enabled';
+}
+async function fleetMaintenanceCheck(){
+ fleetMaintenanceRequest=(await api({action:'fleet_maintenance',request:{action:'list'}})).request;
+ text('fleetMaintenanceStatus',fleetMaintenanceRequest?'Awaiting your decision.':'No pending requests.',fleetMaintenanceRequest?'Esperando tu decisión.':'No hay solicitudes pendientes.');
+ renderFleetMaintenance();
+}
+$('fleetMaintenanceRefresh').onclick=()=>action(async()=>{await fleetGrant({action:'grant-status'});await fleetMaintenanceCheck()});
+$('fleetStandingSave').onclick=()=>{
+ const operations=Array.from($('fleetStandingChoices').querySelectorAll('input:checked'),input=>input.value);
+ for(const service of $('fleetRestartTargets').value.split(',').map(x=>x.trim()).filter(Boolean)) operations.push('restart:'+service);
+ const release=$('fleetPackageTarget').value.trim();
+ if(release)operations.push('package-update:'+release);
+ if(operations.length&&confirm(tr('Authorize these Fleet operations for 30 days?','¿Autorizar estas operaciones de Fleet por 30 días?')))
+  action(()=>fleetGrant({action:'enable-grant',operations,consent:true}));
+};
+$('fleetStandingRevoke').onclick=()=>action(()=>fleetGrant({action:'revoke-grant',consent:true}));
+for(const [id,verb] of [['fleetMaintenanceApprove','approve'],['fleetMaintenanceReject','reject']])$(id).onclick=()=>{const q=fleetMaintenanceRequest;if(!q||!confirm(tr('Confirm '+verb+' '+q.operation+' '+q.target+'?','¿Confirmar '+verb+' '+q.operation+' '+q.target+'?')))return;action(async()=>{fleetMaintenanceRequest=null;renderFleetMaintenance();const result=await api({action:'fleet_maintenance',request:{action:verb,request:q,consent:true}});$('fleetMaintenanceStatus').textContent=result.state+(result.reported===false?' · '+tr('Fleet report unavailable','Informe a Fleet no disponible'):'');})};
+
+function renderSshProvision(){
+ for(const [id,en,sp] of [['sshProvisionTitle','Configure remote support','Configurar soporte remoto'],['sshProvisionHelp','Generate the public request and send it to your technician. Verify the returned assignment through a trusted channel.','Genera la solicitud pública y envíala al técnico. Verifica la asignación recibida por un canal de confianza.'],['sshPrepare','Generate public request','Generar solicitud pública'],['sshAssignmentLabel','Verified public assignment from technician','Asignación pública verificada del técnico'],['sshApply','Apply verified assignment','Aplicar asignación verificada']])text(id,en,sp);
+ const allowed=fleetState==='enabled'&&sshSupportState?.state==='not_configured';
+ $('sshProvision').hidden=!allowed;
+ $('sshPrepare').disabled=busy||!allowed;$('sshApply').disabled=busy||!allowed;
+}
+$('sshPrepare').onclick=()=>action(async()=>{if(!confirm(tr('Generate a dedicated SSH identity for support?','¿Generar una identidad SSH dedicada para soporte?')))return;const d=await api({action:'ssh_support',request:{action:'prepare',consent:true}});$('sshPublic').value=JSON.stringify(d,null,2)});
+$('sshApply').onclick=()=>action(async()=>{const assignment=JSON.parse($('sshAssignment').value);if(!confirm(tr('I verified this relay assignment and technician key through a trusted channel.','Verifiqué esta asignación y la clave del técnico por un canal de confianza.')))return;sshSupportState=await api({action:'ssh_support',request:{action:'apply',assignment,consent:true}});$('sshAssignment').value='';$('sshPublic').value='';renderSshSupport()});
+
+async function taskRequest(request){
+ const result=await managementApi({...request,app:'tasks'});
+ if(request.action!=='list'){
+  text('managementNotice','Vikunja accepted the request.','Vikunja aceptó la solicitud.');
+  return taskRequest({action:'list'});
+ }
+ const rows=$('taskRows');rows.replaceChildren();
+ for(const user of result.users){
+  const row=document.createElement('div');row.className='management-row';
+  const label=document.createElement('strong');label.textContent=user.username+' · '+user.email+' · '+user.status;row.append(label);
+  if(user.managed)for(const [cmd,title] of [['enable',tr('Enable','Habilitar')],['disable',tr('Disable','Deshabilitar')],['reset-password',tr('Reset with password field','Restablecer con campo contraseña')],['request-removal',tr('Request removal by email','Solicitar eliminación por correo')]]){
+   row.append(managementButton(title,async()=>{
+    if(!confirm(title+' · '+user.username+'?'))return;
+    const q={action:cmd,id:user.id,username:user.username,consent:true};
+    if(cmd==='reset-password'){q.password=$('taskSecret').value;$('taskSecret').value='';}
+    await taskRequest(q);
+   }));
+  }
+  rows.append(row);
+ }
+}
+$('taskList').onclick=()=>action(()=>taskRequest({action:'list'}));
+$('taskCreate').onsubmit=e=>{
+ e.preventDefault();if(!confirm(tr('Create a local Vikunja account?','¿Crear una cuenta local de Vikunja?')))return;
+ const request={action:'create',username:$('taskName').value,email:$('taskEmail').value,password:$('taskSecret').value,consent:true};
+ $('taskSecret').value='';action(()=>taskRequest(request));
+};
+
+async function listVaultUsers(){
+ const result=await managementApi({app:'passwords',action:'list'});const rows=$('vaultRows');rows.replaceChildren();
+ for(const user of result.users){const row=document.createElement('div');row.className='management-row';
+  const name=document.createElement('strong');name.textContent=user.email;row.append(name);
+  const label=user.enabled?tr('Disable','Deshabilitar'):tr('Enable','Habilitar');
+  row.append(managementButton(label,async()=>{
+   if(!confirm(label+' · '+user.email+'?'))return;
+   await managementApi({app:'passwords',action:user.enabled?'disable':'enable',id:user.id,email:user.email,consent:true});await listVaultUsers();
+  }));rows.append(row);
+ }
+}
+$('vaultList').onclick=()=>action(listVaultUsers);
+$('vaultInvite').onsubmit=e=>{e.preventDefault();const email=$('vaultEmail').value;
+ if(!confirm(tr('Invite ','¿Invitar a ')+email+'?'))return;
+ action(async()=>{await managementApi({app:'passwords',action:'invite',email,consent:true});$('vaultInvite').reset();await listVaultUsers();});
+};
+
+async function musicRequest(request){
+ if(!$('musicAuth').reportValidity())return;
+ const admin_password=$('musicAuth').value;$('musicAuth').value='';
+ const response=await managementApi({...request,app:'music',admin_password});
+ const rows=$('musicRows');rows.replaceChildren();
+ if(request.action!=='list'){text('managementNotice','Music account updated.','Cuenta de música actualizada.');return;}
+ for(const user of response.users){
+  const row=document.createElement('div');row.className='management-row';const name=document.createElement('strong');name.textContent=user.username;row.append(name);
+  if(user.managed){
+   row.append(managementButton(tr('Reset with password field','Restablecer con campo contraseña'),async()=>{
+    if(!confirm(tr('Reset password for ','¿Restablecer la contraseña de ')+user.username+'?'))return;
+    const password=$('musicSecret').value;$('musicSecret').value='';
+    await musicRequest({action:'reset-password',username:user.username,id:user.id,password,consent:true});
+   }));
+   row.append(managementButton(tr('Remove account','Eliminar cuenta'),async()=>{
+    if(prompt(tr('Removal can delete personal playlists. Type the username to confirm: ','La eliminación puede borrar listas personales. Escribe el usuario para confirmar: ')+user.username)!==user.username)return;
+    await musicRequest({action:'remove',username:user.username,id:user.id,consent:true});
+   }));
+  }
+  rows.append(row);
+ }
+}
+$('musicList').onclick=()=>action(()=>musicRequest({action:'list'}));
+$('musicCreate').onsubmit=e=>{e.preventDefault();
+ if(!$('musicAuth').reportValidity()||!confirm(tr('Create a standard music account?','¿Crear una cuenta normal de música?')))return;
+ const request={action:'create',username:$('musicName').value,email:$('musicEmail').value,password:$('musicSecret').value,consent:true};
+ $('musicSecret').value='';action(()=>musicRequest(request));
+};
+
+function renderLogsLabels(){
+ for(const [id,en,sp] of [['logsTitle','Live logs','Registros en vivo'],['logsHelp','Private owner-only view. Recent retained log messages, with best-effort secret redaction. Logs may still contain personal information. No automatic upload or export. Host logs depend on existing journal permissions.','Vista privada del propietario. Mensajes recientes disponibles, con ocultación de secretos cuando se detectan. Pueden contener información personal. Sin carga ni exportación automática. Los registros del sistema dependen de permisos existentes.'],['logsSourceLabel','Service or host unit','Servicio o unidad del sistema'],['logsWindowLabel','Time window','Intervalo'],['logsLimitLabel','Recent lines','Líneas recientes'],['logsLevelLabel','Severity','Gravedad'],['logsSearchLabel','Search messages','Buscar mensajes'],['logsRefresh','Refresh logs','Actualizar registros'],['logsLiveLabel','Live refresh (3 seconds)','Actualización en vivo (3 segundos)'],['logsFollowLabel','Follow newest','Seguir los más recientes']])text(id,en,sp);
+ const labels={all:tr('All','Todos'),error:'Error',warning:tr('Warning','Advertencia'),info:'Info',debug:tr('Debug','Depuración'),other:tr('Other','Otros')};
+ for(const opt of $('logsLevel').options)opt.textContent=labels[opt.value];
+ renderLogRows();
+}
+function clearLiveLogs(){
+ logGeneration++;logRows=[];logResult=null;$('logsLive').checked=false;$('logsSearch').value='';$('logsStatus').textContent='';$('logsCount').textContent='';$('logsRows').replaceChildren();$('logsSource').replaceChildren();
+}
+function populateLogSources(services){
+ const select=$('logsSource'),old=select.value;
+ const names=[...new Set(services.map(s=>s.Service).filter(s=>typeof s==='string'))].sort();
+ select.replaceChildren(...names.map(name=>new Option(name,name)),...Object.entries({'host-docker':'Docker host','host-owner':'JobbiSoft owner console','host-setup':'JobbiSoft setup','host-tailscale':'Tailscale host'}).map(([id,label])=>new Option(label,id)));
+ if([...select.options].some(o=>o.value===old))select.value=old;
+ else {resetLogSelection();}
+}
+function resetLogSelection(){logGeneration++;logRows=[];logResult=null;$('logsStatus').textContent='';renderLogRows()}
+function renderLogRows(){
+ const host=$('logsRows'),query=$('logsSearch').value.trim().toLowerCase(),level=$('logsLevel').value,viewport=$('logsViewport'),scroll=viewport.scrollTop;
+ const filtered=logRows.filter(row=>(level==='all'||row.level===level)&&(!query||(row.at+' '+row.level+' '+row.message).toLowerCase().includes(query)));
+ host.replaceChildren(...filtered.map(row=>{const li=document.createElement('li'),meta=document.createElement('span'),msg=document.createElement('span');meta.className='log-meta';meta.textContent=row.at+' · '+row.level;msg.className='log-message';msg.textContent=row.message;li.dataset.level=row.level;li.append(meta,msg);return li}));
+ if(logResult)$('logsCount').textContent=filtered.length+' / '+logRows.length+' '+tr('messages in retained sample','mensajes en muestra disponible')+(logResult.truncated?' · '+tr('Byte limit reached; older output omitted','Límite alcanzado; salida anterior omitida'):'')+(logRows.length>=logResult.limit?' · '+tr('Line limit reached','Límite de líneas alcanzado'):'');
+ else $('logsCount').textContent='';
+ viewport.scrollTop=$('logsFollow').checked?viewport.scrollHeight:scroll;
+}
+async function refreshLiveLogs(){
+ if(!managementPage||!token||!$('logsSource').value||logLoading||busy||document.hidden)return;
+ const generation=logGeneration,session=token;
+ logLoading=true;
+ try{
+  const result=await managementApi({action:'logs',service:$('logsSource').value,minutes:Number($('logsWindow').value),limit:Number($('logsLimit').value)});
+  if(generation!==logGeneration||session!==token)return;
+  logRows=result.entries;logResult=result;renderLogRows();
+  $('logsStatus').textContent=tr('Last refreshed: ','Última actualización: ')+new Date(result.at).toLocaleTimeString();
+ }catch{
+  if(generation===logGeneration&&session===token)$('logsStatus').textContent=tr('Logs unavailable or maintenance busy. Showing last successful sample, if any.','Registros no disponibles o mantenimiento ocupado. Se muestra la última muestra disponible.');
+ }finally{logLoading=false;if(generation!==logGeneration&&session===token&&$('logsLive').checked)refreshLiveLogs()}
+}
+for(const id of ['logsSource','logsWindow','logsLimit'])$(id).onchange=()=>{resetLogSelection();refreshLiveLogs()};
+$('logsSearch').oninput=renderLogRows;$('logsLevel').onchange=renderLogRows;$('logsFollow').onchange=renderLogRows;
+$('logsRefresh').onclick=refreshLiveLogs;$('logsLive').onchange=()=>{if($('logsLive').checked)refreshLiveLogs()};
+if(managementPage)setInterval(()=>{if($('logsLive').checked)refreshLiveLogs()},3000);
+
+function buildBulkAccounts(){
+ const available={movies:'StreamHub',files:'Nextcloud',music:'Jobbi Music',photos:'Immich',tasks:'Vikunja',passwords:'Vaultwarden'};
+ const installed=new Set(managementCaps.account_apps);
+ for(const [id,flag] of Object.entries({music:'music_accounts',photos:'photo_accounts',tasks:'task_accounts',passwords:'vault_accounts'})){
+  if(managementCaps[flag])installed.add(id);
+ }
+ const host=$('multiTargets');host.replaceChildren();
+ for(const [id,title] of Object.entries(available)){
+  if(!installed.has(id))continue;
+  const row=document.createElement('div');row.dataset.app=id;
+  const label=document.createElement('label'),check=document.createElement('input');
+  check.type='checkbox';check.onchange=renderBulkAccounts;label.append(check,title);row.append(label);
+  if(id!=='passwords'){
+   const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement('input');
+   input.type='password';input.autocomplete='new-password';input.minLength=12;input.maxLength=128;
+   field.append(caption,input);row.append(field);
+  }
+  host.append(row);
+ }
+ $('multiAccounts').hidden=!host.children.length;
+ renderBulkAccounts();
+}
+function renderBulkAccounts(){
+ text('multiTitle','Provision accounts together','Crear cuentas en varias aplicaciones');
+ text('multiUsernameLabel','Username','Usuario');text('multiEmailLabel','User email','Correo del usuario');
+ text('multiNameLabel','Full name','Nombre completo');text('multiMusicLabel','Music administrator password','Contraseña del administrador de música');
+ text('multiAdminLabel','Immich administrator email','Correo del administrador de Immich');text('multiAuthLabel','Immich administrator password','Contraseña del administrador de Immich');
+ text('multiSubmit','Provision selected accounts','Crear las cuentas seleccionadas');
+ const chosen=[];
+ for(const row of $('multiTargets').children){
+  const check=row.querySelector('[type=checkbox]'),secret=row.querySelector('[type=password]');
+  if(check.checked)chosen.push(row.dataset.app);
+  if(secret){
+   secret.disabled=!check.checked||busy;secret.required=check.checked;secret.parentElement.hidden=!check.checked;
+   secret.previousElementSibling.textContent=tr('Initial password','Contraseña inicial')+' · '+check.parentElement.textContent;
+  }
+ }
+ for(const [field,ids] of Object.entries({multiUsername:['movies','files','music','tasks'],multiName:['photos'],multiEmail:['music','tasks','photos','passwords'],multiMusic:['music'],multiAdmin:['photos'],multiAuth:['photos']})){
+  const needed=chosen.some(id=>ids.includes(id)),input=$(field);
+  input.parentElement.hidden=!needed;input.disabled=!needed||busy;input.required=needed;
+ }
+ $('multiSubmit').disabled=!chosen.length||busy;
+}
+$('multiAccounts').onsubmit=e=>{
+ e.preventDefault();if(busy)return;
+ const form=$('multiAccounts'),username=$('multiUsername').value,email=$('multiEmail').value;
+ const targets=[...$('multiTargets').children].filter(row=>row.querySelector('input').checked);
+ const jobs=targets.map(row=>{
+  const app=row.dataset.app,q={app,action:app==='passwords'?'invite':'create',consent:true};
+  if(app!=='passwords')q.password=row.querySelector('[type=password]').value;
+  if(['music','files','movies','tasks'].includes(app))q.username=username;
+  if(['music','tasks','photos','passwords'].includes(app))q.email=email;
+  if(app==='music')q.admin_password=$('multiMusic').value;
+  if(app==='photos')Object.assign(q,{name:$('multiName').value,admin_email:$('multiAdmin').value,admin_password:$('multiAuth').value});
+  return q;
+ });
+ const passwords=jobs.filter(q=>q.password).map(q=>q.password);
+ if(new Set(passwords).size!==passwords.length){text('managementNotice','Use a different password for each application.','Usa una contraseña distinta para cada aplicación.');return;}
+ if(!jobs.length||!confirm(tr('Provision the selected accounts and send any selected vault invitation?','¿Crear las cuentas seleccionadas y enviar la invitación a la bóveda si está seleccionada?')))return;
+ const session=token;form.querySelectorAll('[type=password]').forEach(input=>input.value='');
+ const results=$('multiResults');results.replaceChildren();
+ action(async()=>{
+  for(const [index,q] of jobs.entries()){
+   if(!token||token!==session)return;
+   let success=false;
+   try{success=(await managementApi(q)).ok===true;}catch{}
+   if(!token||token!==session)return;
+   const row=targets[index],check=row.querySelector('[type=checkbox]'),li=document.createElement('li');
+   if(success)check.checked=false;
+   li.textContent=check.parentElement.textContent+' · '+(success?(q.action==='invite'?tr('Invited','Invitación enviada'):tr('Created','Creada')):tr('Check the account list before retrying','Consulta la lista antes de reintentar'));
+   results.append(li);
+  }
+ });
+};
+
+function changeAppPower(start){
+ const selector=$('appPowerGroup'),group=selector.value,label=selector.selectedOptions[0]?.textContent;
+ if(!group||!confirm((start?tr('Start ','¿Iniciar '):tr('Stop ','¿Detener '))+label+'?'))return;
+ action(async()=>{
+  $('appPowerState').textContent='';
+  const state=await managementApi({action:start?'start-application':'stop-application',group,consent:true});
+  if(state.running!==start)throw Error('state');
+  $('appPowerState').textContent=label+' · '+(start?tr('Containers running','Contenedores en ejecución'):tr('Containers stopped','Contenedores detenidos'));
+  await refreshDiagnostics();
+ });
+}
+$('appStart').onclick=()=>changeAppPower(true);
+$('appStop').onclick=()=>changeAppPower(false);
+
+$('replacementForm').onsubmit=e=>{
+ e.preventDefault();if(!confirm(tr('Restore this backup to a separate stopped project on the replacement appliance?','¿Restaurar este respaldo en un proyecto separado y detenido en el equipo de reemplazo?')))return;
+ action(async()=>{
+  const result=await recoveryApi({operation:'stage-replacement',backup:$('replacementName').value,manifest:$('replacementHash').value,consent:true});
+  text('recoveryStatus','Restored and stopped: '+result.candidate,'Restaurada y detenida: '+result.candidate);
+ });
+};

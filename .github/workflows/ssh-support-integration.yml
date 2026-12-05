@@ -1,0 +1,16 @@
+name: Dedicated SSH support listener qualification
+on:
+  push:
+    branches: [pilot/fleet-remote-maintenance, release/jobbi-home-1.0-rc]
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+jobs:
+  listener:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y openssh-server
+      - run: sudo env GITHUB_ACTIONS=true JOBBI_SSH_DISPOSABLE=yes python3 scripts/test_ssh_listener_disposable.py -v

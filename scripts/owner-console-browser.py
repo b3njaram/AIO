@@ -1,0 +1,193 @@
+"""Browser fixture for direct update navigation, consent and feed independence."""
+import json
+from pathlib import Path
+from playwright.sync_api import sync_playwright,expect
+ROOT=Path(__file__).resolve().parent
+token='a'*43
+calls=[]
+maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
+ssh_setup_fixture={'schema':1,'agent':'a'*32,'relay_client_key':'fixture-client-public','appliance_host_key':'fixture-host-public'}
+ssh_ready=True
+host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
+group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
+def route(r):
+    global ssh_ready
+    path=r.request.url.split('jobbi-fixture.test',1)[1]
+    assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
+    if path in assets:
+        name,mime=assets[path];r.fulfill(status=200,content_type=mime,body=(ROOT/name).read_text());return
+    if path!='/api/action':r.fulfill(status=404);return
+    assert r.request.headers['authorization']=='Bearer '+token
+    data=r.request.post_data_json;calls.append(data)
+    action=data['action'];q=data.get('request',{})
+    if action=='status':payload={'tmdb':True,'soulseek':True,'prowlarr':True,'fleet_agent':'disabled'}
+    elif action=='recovery':payload={'configured':True,'mounts':[],'backups':[],'production':'fixture','candidates':[]}
+    elif action=='updates':
+        if q['action']=='check':r.fulfill(status=503);return
+        if q['action']=='groups':payload={'groups':[group]}
+        elif q['action']=='status':payload={'state':'idle','running':False,'pending':False}
+        elif q['action']=='upstream':payload={'state':'complete'}
+        else:raise AssertionError(q)
+    elif action=='fleet':payload={'state':'enabled'}
+    elif action=='fleet_maintenance':
+        if q=={'action':'list'}:payload={'request':maintenance_fixture}
+        elif q['action'] in ('grant-status','revoke-grant'):payload={'operations':[]}
+        elif q=={'action':'enable-grant','operations':['diagnostics'],'consent':True}:
+            payload={'operations':['diagnostics'],'expires':'2030-01-01T00:00:00Z'}
+        else:
+            assert q=={'action':'approve','request':maintenance_fixture,'consent':True}
+            payload={'state':'succeeded','reported':True}
+    elif action=='management':
+        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
+        elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
+        elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
+        elif q['action']=='support-bundle':payload={'schema':1,'kind':'jobbi-owner-support'}
+        elif q['action']=='create-accounts':
+            assert sorted(q['passwords'])==['files','movies']
+            assert q['passwords']['files']!=q['passwords']['movies']
+            payload={'results':{'files':'created','movies':'needs_review'}}
+        elif q.get('app')=='tasks' and q['action']=='create':
+            assert q=={'app':'tasks','action':'create','consent':True,'username':'fixture_bulk','email':'bulk@example.test','password':'fixture-tasks-secret'}
+            r.fulfill(status=503);return
+        elif q.get('app')=='passwords' and q['action']=='invite':
+            assert q=={'app':'passwords','action':'invite','consent':True,'email':'bulk@example.test'}
+            payload={'ok':True}
+        elif q['action']=='logs':
+            assert q['service']=='backend' and q['minutes'] in (30,60)
+            count=sum(1 for c in calls if c.get('request',{}).get('action')=='logs')
+            payload={'entries':[{'at':'2026-12-03T18:00:00Z','level':'warning','message':'Fixture database reconnect <script>literal</script>'},{'at':'2026-12-03T18:00:01Z','level':'info','message':'Live fixture '+str(count)}],'truncated':False,'limit':q['limit'],'at':'2026-12-03T18:00:00Z'}
+        elif q['action']=='timeline':payload={'events':[{'at':'2026-12-03T18:00:00Z','type':'warning'}]}
+        elif q['action']=='restart':payload={'running':True,'health':'healthy'}
+        else:raise AssertionError(q)
+    elif action=='host_update_status':payload=host
+    elif action=='host_update_verify':payload={'at':'fixture','revision_matches':True,'inventory_complete':True,'services':{'healthy':3,'failed':0,'unverified':1}}
+    elif action=='host_update':
+        assert q=={'command':q['command'],'sequence':host['sequence'],'installed':host['installed'],'consent':True}
+        if q['command']=='stage':host.update(phase='staged',sequence=1)
+        elif q['command']=='rollback':host.update(phase='rolling_back')
+        elif q['command']=='reboot':host.update(phase='installed',installed='d'*40)
+        else:raise AssertionError(q)
+        payload={'accepted':True}
+    elif action=='ssh_support':
+        if q['action']=='status':payload={'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
+        elif q['action']=='prepare':
+            assert q=={'action':'prepare','consent':True};payload=ssh_setup_fixture
+        elif q['action']=='apply':
+            assert q=={'action':'apply','assignment':{'fixture':True},'consent':True};ssh_ready=True;payload={'state':'ready','relay':'relay.example.com'}
+        elif q['action']=='start':
+            assert q=={'action':'start','minutes':30,'consent':True}
+            payload={'state':'active','relay':'relay.example.com','expires':'fixture expiry'}
+        elif q['action']=='stop':payload={'state':'ready','relay':'relay.example.com'}
+        else:raise AssertionError(q)
+    else:raise AssertionError(action)
+    r.fulfill(status=200,content_type='application/json',body=json.dumps(payload))
+with sync_playwright() as pw:
+    browser=pw.chromium.launch()
+    page=browser.new_page(viewport={'width':1440,'height':900})
+    errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
+    page.route('http://jobbi-fixture.test/**',route)
+    page.goto('http://jobbi-fixture.test/updates')
+    page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
+    expect(page.locator('#hostUpdateInfo')).to_contain_text('cccccccccccc')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#hostStage').click()
+    assert not any(x['action']=='host_update' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#hostStage').click()
+    expect(page.locator('#hostReboot')).to_be_visible()
+    page.once('dialog',lambda d:d.accept());page.locator('#hostReboot').click()
+    page.locator('#hostUpdateRefresh').click();expect(page.locator('#hostVerify')).to_be_visible()
+    page.locator('#hostVerify').click();expect(page.locator('#hostVerification')).to_contain_text('1 unverified')
+    page.once('dialog',lambda d:d.accept());page.locator('#hostRollback').click()
+    expect(page.locator('#hostReboot')).to_be_visible()
+    expect(page.locator('#fleetCard')).to_be_hidden()
+    expect(page.locator('#upstreamAll')).to_be_enabled()
+    direct=page.get_by_role('button',name='Update from upstream')
+    expect(direct).to_be_enabled()
+    page.once('dialog',lambda d:d.dismiss());direct.click()
+    assert not any(x.get('request',{}).get('action')=='upstream' for x in calls)
+    page.once('dialog',lambda d:d.accept());direct.click()
+    expect(direct).to_be_enabled()
+    assert {'action':'updates','request':{'action':'upstream','group':'photos','consent':True}} in calls
+    ssh_ready=False
+    page.goto('http://jobbi-fixture.test/')
+    page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#fleetCard')).to_be_visible()
+    expect(page.locator('#updates')).to_be_hidden()
+    page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
+    expect(page.locator('#fleetState')).to_have_text('Connected')
+    page.locator('#fleetStandingChoices input[value="diagnostics"]').check()
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetStandingSave').click()
+    expect(page.locator('#fleetStandingState')).to_contain_text('Authorized until')
+    page.locator('#fleetStandingRevoke').click()
+    expect(page.locator('#fleetStandingState')).to_have_text('No standing permission')
+    page.locator('#fleetMaintenanceRefresh').click();expect(page.locator('#fleetMaintenanceRequest')).to_contain_text('Restart service')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#fleetMaintenanceApprove').click()
+    assert not any(x.get('action')=='fleet_maintenance' and x['request'].get('action')=='approve' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetMaintenanceApprove').click()
+    expect(page.locator('#fleetMaintenanceStatus')).to_contain_text('succeeded')
+    page.locator('#sshProvisionTitle').click()
+    page.once('dialog',lambda d:d.accept());page.locator('#sshPrepare').click()
+    expect(page.locator('#sshPublic')).to_have_value(json.dumps(ssh_setup_fixture,indent=2))
+    page.locator('#sshAssignment').fill('{"fixture":true}')
+    page.once('dialog',lambda d:d.dismiss());page.locator('#sshApply').click()
+    assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='apply' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#sshApply').click()
+    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    expect(page.locator('#sshStart')).to_be_disabled()
+    page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
+    page.locator('#sshStart').click();expect(page.locator('#sshState')).to_contain_text('reachability unverified')
+    expect(page.locator('#sshStop')).to_be_enabled();page.locator('#sshStop').click()
+    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    for width in (1440,768,390):
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+    page.goto('http://jobbi-fixture.test/management');page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
+    page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
+    expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls
+    page.locator('#accountUsername').fill('fixture_both')
+    page.locator('#accountPassword').fill('fixture-files-password')
+    page.locator('#accountIncludeOther').check()
+    page.locator('#accountOtherPassword').fill('fixture-movies-password')
+    page.once('dialog',lambda d:d.accept())
+    page.locator('#accountAdd').click()
+    expect(page.locator('#managementNotice')).to_contain_text('Check the account list before retrying')
+    multi=page.locator('#multiAccounts')
+    multi.get_by_label('Vikunja',exact=True).check()
+    multi.get_by_label('Vaultwarden',exact=True).check()
+    page.locator('#multiUsername').fill('fixture_bulk')
+    page.locator('#multiEmail').fill('bulk@example.test')
+    multi.get_by_label('Initial password · Vikunja').fill('fixture-tasks-secret')
+    page.once('dialog',lambda d:d.accept());page.locator('#multiSubmit').click()
+    expect(page.locator('#multiResults')).to_contain_text('Vaultwarden · Invited')
+    expect(page.locator('#multiResults')).to_contain_text('Vikunja · Check the account list')
+    expect(multi.get_by_label('Vaultwarden',exact=True)).not_to_be_checked()
+    expect(multi.get_by_label('Initial password · Vikunja')).to_have_value('')
+    page.get_by_role('button',name='Recent events',exact=True).click()
+    expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
+    page.locator('#diagnosticsFilter').fill('no result')
+    expect(page.locator('#diagnosticsTimeline li')).to_have_count(0)
+    page.get_by_role('button',name='View logs',exact=True).click()
+    expect(page.locator('#logsRows')).to_contain_text('Fixture database reconnect')
+    expect(page.locator('#logsRows script')).to_have_count(0)
+    page.locator('#logsSearch').fill('reconnect')
+    expect(page.locator('#logsRows li')).to_have_count(1)
+    page.locator('#logsLevel').select_option('error')
+    expect(page.locator('#logsRows li')).to_have_count(0)
+    page.locator('#logsLevel').select_option('all')
+    page.locator('#logsSearch').fill('')
+    page.locator('#logsWindow').select_option('60')
+    expect(page.locator('#logsRows')).to_contain_text('Fixture database reconnect')
+    before=sum(1 for c in calls if c.get('request',{}).get('action')=='logs')
+    page.locator('#logsLive').check()
+    expect(page.locator('#logsRows')).to_contain_text('Live fixture '+str(before+2),timeout=12000)
+    page.locator('#logsLive').uncheck()
+    with page.expect_download() as bundle:
+        page.locator('#diagnosticsDownload').click()
+    assert json.loads(bundle.value.path().read_text())['kind']=='jobbi-owner-support'
+    page.locator('#logout').click()
+    expect(page.locator('#logsRows li')).to_have_count(0)
+    expect(page.locator('#logsLive')).not_to_be_checked()
+    assert not errors,errors
+    browser.close()
+print('PASS: independent upstream UI, owner consent, dedicated updates route, Fleet enrollment and responsive layout (mock external operations)')
