@@ -58,3 +58,17 @@ class Tests(unittest.TestCase):
         operation.assert_called_once_with(root,{'action':'host_update_verify','expected':revision})
         checks['revision_matches']=False
         with self.assertRaises(ValueError):m.execute(root,{'operation':'host-verify','target':revision},operation)
+
+    def test_rollback_preparation_pins_revision_and_never_reboots(self):
+        revision='d'*40
+        state={'phase':'installed','installed':revision,'sequence':4}
+        request={'operation':'host-prepare-rollback','target':revision}
+        operation=Mock(side_effect=[state,{'accepted':True}])
+        root=Path('/fixture')
+        self.assertIn('Owner restart required',m.execute(root,request,operation))
+        self.assertEqual(operation.call_count,2)
+        self.assertEqual(operation.call_args.args[1]['request'],
+                         {'command':'rollback','sequence':4,'installed':revision,'consent':True})
+        operation=Mock(return_value={**state,'installed':'e'*40})
+        with self.assertRaises(ValueError):m.execute(root,request,operation)
+        operation.assert_called_once()

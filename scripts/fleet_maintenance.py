@@ -4,7 +4,7 @@ from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic,private_read
 from owner_management import RESTARTABLE
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status','host-verify','service-events'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status','host-verify','host-prepare-rollback','service-events'}
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
 def validate(q):
     if not isinstance(q,dict) or set(q)!={'id','operation','target','expires'} or not isinstance(q['id'],str) or not re.fullmatch('[a-f0-9]{32}',q['id']):raise ValueError('Invalid maintenance request')
@@ -14,7 +14,7 @@ def validate(q):
         valid_target = target in RESTARTABLE
     elif op=='vendor-update':
         valid_target = target in GROUPS
-    elif op=='host-verify':
+    elif op in ('host-verify','host-prepare-rollback'):
         valid_target = bool(re.fullmatch('[0-9a-f]{40}',target))
     else:
         valid_target = target==''
@@ -42,6 +42,15 @@ def execute(i,q,operate):
         counts=data['counts']
         return ('Recent service log sample: '+str(data['sample_lines'])+' lines, '+str(counts['error'])+
                 ' errors, '+str(counts['warning'])+' warnings, '+str(counts['timeout'])+' timeouts')
+    if op=='host-prepare-rollback':
+        state=operate(i,{'action':'host_update_status'})
+        if state.get('phase') != 'installed' or state.get('installed') != target or type(state.get('sequence')) is not int:
+            raise ValueError('Installed host revision has changed')
+        result=operate(i,{'action':'host_update','request':{'command':'rollback','sequence':state['sequence'],
+                       'installed':target,'consent':True}})
+        if result.get('accepted') is not True:
+            raise ValueError('Rollback preparation requires review')
+        return 'Rollback prepared for '+target+'. Owner restart required.'
     if op=='host-verify':
         # The helper checks that the pinned revision and observed status agree.
         data=operate(i,{'action':'host_update_verify','expected':target})
