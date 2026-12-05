@@ -135,6 +135,13 @@ def request(anchor,data):
             return status(anchor)
         b=destination(i)
         if b is None:raise ValueError('Select the same mounted backup disk')
+        if op=='stage-replacement' and set(data)=={'operation','backup','manifest','consent'} and data['consent'] is True:
+            from replacement_recovery import stage
+            with lock_record(i/'.backup.lock') as lock:
+                fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+                if any(os.path.lexists(i/n) for n in ('.backup-running-services','.upgrade-hold.json','.production-hold.json','.app-update-intent.json')):
+                    raise ValueError('Maintenance in progress')
+                return stage(i,b,data['backup'],data['manifest'])
         if op=='backup' and set(data)=={'operation','consent'} and data['consent'] is True:
             if shutil.disk_usage(b).free<10*1024**3:raise ValueError('Insufficient backup space')
             if not i.is_absolute() or i.resolve()!=i or not b.is_absolute() or b.resolve()!=b:raise ValueError('Invalid backup path')
@@ -143,11 +150,14 @@ def request(anchor,data):
             if name not in {x['name'] for x in catalog(i,b)}:raise ValueError('Select an exact completed backup')
             path=b/name
             drives.check(path)
+            from replacement_recovery import manifest_digest
+            fingerprint=manifest_digest(path)
             files=verified_archives(path);e,_,_=metadata(files['instance.tar.gz'])
+            if manifest_digest(path)!=fingerprint:raise ValueError('Backup manifest changed during verification')
             if e['COMPOSE_PROJECT_NAME']!=project(i) or e['INSTANCE_DIR']!=str(i):raise ValueError('Backup belongs to another appliance instance')
             if op=='verify':
                 drives.check(path)
-                return {'verified':True,'name':name}
+                return {'verified':True,'name':name,'manifest':fingerprint}
             # Fresh name, fixed loopback range. Never restore over a running instance.
             candidate='recovered-'+name.rsplit('-',1)[-1].lower()
             if not re.fullmatch(r'recovered-\d{8}t\d{6}z',candidate) or path.resolve()!=path:raise ValueError('Invalid restore path')
