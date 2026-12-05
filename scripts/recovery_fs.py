@@ -42,7 +42,7 @@ RECORD_NAMES=(
     'soulseek.json','index.js','invidious.js','jobbi-local-transfers.mjs',
     '.pilot-options.json','.pilot-tailnet-approval.json','.nextcloud-origin.json',
     'monitoring.json','backup-drive.json','approved.json','jobbi-backup-drive.service',
-    'env.before','dashboard.before','pilot-network.json',
+    'env.before','dashboard.before','pilot-network.json','.service-install-pending.json',
 )
 def record_name(path):
     for approved in RECORD_NAMES:

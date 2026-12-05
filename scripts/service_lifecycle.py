@@ -10,15 +10,17 @@ import re
 import socket
 import subprocess
 import tempfile
+import sys
+import time
+import urllib.request
 from pathlib import Path
 
 from account_progress import read as account_status
 from active_instance import env
 from install import APPS, reserve
-from customer_patches import VERSION, apply
+from customer_patches import VERSION
 from private_origins import atomic_write
 from recovery_fs import read_record
-from provisioning_retry import run_network
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = '.service-install-pending.json'
@@ -126,7 +128,8 @@ def catalog(i):
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown),
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
-                          'configurable': k != 'dns'}
+                          'configurable': k != 'dns',
+                          'dns_password_needed': k == 'dns' and k not in installed}
                          for k in GROUPS]}
 
 
@@ -143,7 +146,8 @@ def execute(i, *args, timeout=3600):
 
 
 def definitions(i, group=None):
-    args = ('--profile', group) if group else ()
+    args = tuple(v for name in sorted(profiles(env(i)) | {group})
+                 for v in ('--profile', name)) if group else ()
     return json.loads(checked_call(i, *args, 'config', '--format', 'json'))['services']
 
 
@@ -152,11 +156,10 @@ def rows(i):
     return {row['service']: row for row in snapshot(i)}
 
 
-def verify_others(i, state, allow_dashboard=False):
+def verify_others(i, state):
     current = rows(i)
     for name, ident in state['existing'].items():
-        if name not in current or (current[name]['id'] != ident and
-                                    not (allow_dashboard and name == 'dashboard')):
+        if name not in current or current[name]['id'] != ident:
             raise ValueError('Existing container identity changed; review locally')
     if not set(current) <= set(state['existing']) | GROUPS[state['group']]:
         raise ValueError('Unexpected container appeared; review locally')
@@ -229,6 +232,8 @@ def prepare_source(i, group, pin):
         return
     repo = SOURCE[group]
     dest = i / 'sources' / repo
+    if dest.is_symlink():
+        raise ValueError('Source symlink requires review')
     if dest.exists():
         # Only a fully prepared directory is ever renamed into this location.
         head = subprocess.check_output(
@@ -241,36 +246,59 @@ def prepare_source(i, group, pin):
         (staging / 'sources').mkdir(mode=0o755)
         target = staging / 'sources' / repo
         subprocess.run(['git', 'init', str(target)], check=True,
-                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30)
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, umask=0o022)
         subprocess.run(['git', '-C', str(target), 'remote', 'add', 'origin',
                         'https://github.com/b3njaram/' + repo + '.git'],
-                       check=True, timeout=30)
-        run_network(['git', '-C', str(target), 'fetch', '--depth=1', 'origin', pin],
-                    phase='service source fetch')
+                       check=True, timeout=30, umask=0o022)
+        subprocess.run(['git', '-C', str(target), 'fetch', '--depth=1', 'origin', pin],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=600, umask=0o022)
         subprocess.run(['git', '-C', str(target), 'checkout', '--detach', pin],
-                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=60)
-        apply(staging, repo)
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=60, umask=0o022)
+        subprocess.run([sys.executable, '-c',
+                        'import sys; from pathlib import Path; from customer_patches import apply; apply(Path(sys.argv[1]), sys.argv[2])',
+                        str(staging), repo], cwd=ROOT / 'scripts', check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=120, umask=0o022)
         if dest.exists() or dest.is_symlink():
             raise ValueError('Source appeared during preparation')
         target.rename(dest)
 
 
+def launcher_ready(i, cfg):
+    port = int(env(i)['DASH_PORT'])
+    expected = [a['id'] for a in cfg['apps']]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(20):
+        try:
+            with opener.open('http://127.0.0.1:' + str(port) + '/api/config', timeout=3) as response:
+                actual = json.loads(response.read(131073))
+                if [a['id'] for a in actual['apps']] == expected:
+                    return
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        time.sleep(2)
+    raise ValueError('Launcher did not publish the expected service catalog')
+
+
 def publish(i, cfg):
     previous = record(i, 'dashboard.json')
-    if previous == cfg:
-        # A prior interruption may have left the old bind-mounted inode.
-        execute(i, 'up', '-d', '--force-recreate', '--no-deps', '--no-build',
-                '--pull', 'never', 'dashboard', timeout=120)
-        return
-    save(i, 'dashboard.json', cfg, 0o644)
+    before = rows(i)['dashboard']['id']
+    if previous != cfg:
+        save(i, 'dashboard.json', cfg, 0o644)
     try:
-        execute(i, 'up', '-d', '--force-recreate', '--no-deps', '--no-build',
-                '--pull', 'never', 'dashboard', timeout=120)
-    except (OSError, subprocess.SubprocessError):
-        save(i, 'dashboard.json', previous, 0o644)
-        # The data and original config remain; explicitly report failure.
+        # Restart the same launcher container, remounting the atomic config
+        # file. Do not substitute a newly built or retagged launcher image.
+        execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
+        launcher_ready(i, cfg)
+        if rows(i)['dashboard']['id'] != before:
+            raise ValueError('Launcher container identity changed')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if previous != cfg:
+            save(i, 'dashboard.json', previous, 0o644)
+            execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
         raise
-
 
 def install(i, group, e, cfg, release, state, dns_password):
     if state is None:
@@ -295,7 +323,7 @@ def install(i, group, e, cfg, release, state, dns_password):
     selected = set(state['profiles']) | {group}
     if profiles(e) not in (set(state['profiles']), selected):
         raise ValueError('Profile configuration changed during installation')
-    current = verify_others(i, state, allow_dashboard=state['phase'] == 'started')
+    current = verify_others(i, state)
     prepare_source(i, group, state['pin'])
     if group in SOURCE:
         pins = release['source_pins']
@@ -330,13 +358,13 @@ def install(i, group, e, cfg, release, state, dns_password):
         execute(i, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never', *members)
         state['phase'] = 'started'
         save(i, PENDING, state)
-    after = verify_others(i, state, allow_dashboard=True)
+    after = verify_others(i, state)
     if not all(n in after and after[n]['running'] for n in members):
         raise ValueError('Application containers not running; resume after review')
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
     publish(i, proposed)
-    verify_others(i, state, allow_dashboard=True)
+    verify_others(i, state)
     (i / PENDING).unlink()
     return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns'}
 
