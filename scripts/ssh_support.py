@@ -48,6 +48,9 @@ def stop_unit():
     if unit_active():raise ValueError('Support session did not stop')
 def state(i):
     c=configured(i)
+    from standing_support import enabled, running
+    if enabled():
+        return {'state':'standing','relay':c['relay'] if c else None,'running':running()}
     if unit_active():
         try:s=private_read(i/STATE,os.getuid());expires=s['expires']
         except (OSError,ValueError,KeyError,TypeError):expires=None
@@ -100,7 +103,18 @@ def operate(i,q):
             if c or unit_active():raise ValueError('Support already configured')
             return prepare_assignment(i)
         if isinstance(q,dict) and set(q)=={'action','assignment','consent'} and q['action']=='apply' and q['consent'] is True:return apply_assignment(i,q['assignment'])
+        if q=={'action':'standing-enable','consent':True} and q['consent'] is True:
+            from backup_drive_client import call
+            if not c or unit_active():raise ValueError('Provision relay and end temporary session first')
+            if c.get('transport')!='cloudflare':raise ValueError('Standing support requires Cloudflare relay')
+            call({'operation':'ssh-standing-enable','consent':True})
+            return state(i)
         if q=={'action':'stop'}:
+            from standing_support import enabled
+            if enabled():
+                from backup_drive_client import call
+                call({'operation':'ssh-standing-disable','consent':True})
+                return state(i)
             stop_unit()
             (i/STATE).unlink(missing_ok=True)
             audit(i,'stopped')
@@ -108,6 +122,8 @@ def operate(i,q):
             except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):pass
             return state(i)
         if not isinstance(q,dict) or set(q)!={'action','minutes','consent'} or q['action']!='start' or q['consent'] is not True or type(q['minutes']) is not int or not 5<=q['minutes']<=MAX_MINUTES:raise ValueError('Explicit temporary support approval required')
+        from standing_support import enabled
+        if enabled():raise ValueError('Revoke standing access before temporary support')
         if not c:raise ValueError('Relay is not provisioned')
         if unit_active():raise ValueError('Support session already active')
         a=fleet_agent.read(i)
