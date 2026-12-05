@@ -128,3 +128,14 @@ class Tests(unittest.TestCase):
             operate=Mock(return_value=status)
             with self.assertRaises(ValueError):m.execute(i,{**request,'target':'d'*40},operate)
             operate.assert_called_once()
+
+    def test_revocation_during_poll_prevents_claim(self):
+        root=Path('/fixture')
+        with patch.object(m.fleet_agent,'identity'),tempfile.TemporaryDirectory() as tmp:
+            with patch.object(m,'standing_grant',side_effect=[{'operations':['diagnostics']},None]),patch.object(m,'request',return_value=self.fixture()),patch.object(m,'claim') as claim:
+                self.assertIsNone(m.poll(Path(tmp),Mock()))
+                claim.assert_not_called()
+        for phase,key in [('staged','target'),('rolling_back','previous')]:
+            report={'phase':phase,key:'c'*40}
+            self.assertEqual(m.execute(root,{'operation':'host-status','target':''},Mock(return_value=report)),
+                             'Host update state: '+phase+' '+'c'*40)

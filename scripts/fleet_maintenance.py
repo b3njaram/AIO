@@ -100,7 +100,14 @@ def execute(i,q,operate):
         return 'Independent backup complete'
     if op=='host-status':
         d=operate(i,{'action':'host_update_status'})
-        return 'Host update state: '+(d.get('phase') if d.get('phase') in ('idle','staged','switching','installed','rolling_back','rolled_back','not_installed') else 'review')
+        phase=d.get('phase')
+        if phase not in ('idle','staged','switching','installed','rolling_back','rolled_back','not_installed'):
+            return 'Host update state: review'
+        key={'staged':'target','rolling_back':'previous','installed':'installed','rolled_back':'installed'}.get(phase)
+        revision=d.get(key)
+        if key and isinstance(revision,str) and re.fullmatch('[a-f0-9]{40}',revision):
+            return 'Host update state: '+phase+' '+revision
+        return 'Host update state: '+phase
     raise ValueError('Unsupported operation')
 def journal(i):
     # Old appliances retain their bounded JSON ledger as read-only replay evidence.
@@ -196,11 +203,15 @@ def poll(instance, operate, *, allow_mutation=False):
     fleet_agent.identity(instance)
     with (instance/'.fleet-maintenance.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        if not standing_grant(instance):
+            return None
+        approved = request(instance)
+        if not approved:
+            return None
         with (instance/'.fleet-grant.lock').open('a') as grant_lock:
             fcntl.flock(grant_lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
             grant = standing_grant(instance)
-            approved = request(instance) if grant else None
-            if not approved or not covered(grant,approved,allow_mutation):
+            if not grant or not covered(grant,approved,allow_mutation):
                 return None
             path, record = claim(instance,approved,'standing')
         return complete(instance, approved, path, record, operate)
