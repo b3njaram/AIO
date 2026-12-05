@@ -365,6 +365,8 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor)
+    if os.path.lexists(i/'.service-install-pending.json'):
+        raise ValueError('Resume interrupted service installation first')
     if upstream:
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}

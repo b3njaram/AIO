@@ -119,7 +119,9 @@ def monitor(instance,env,fixture,recover):
     base='http://127.0.0.1:'+env['MONITOR_PORT']
     if not recover:
         wait(lambda:request(base+'/')[0]==200,'Kuma UI')
-        account_setup.create(instance,'monitor','pilot','pilot@example.invalid',fixture['password'])
+        from owner_management import handle
+        assert handle(instance,{'action':'configure-service','group':'monitor','consent':True,
+                                'username':'pilot','email':'pilot@example.invalid','password':fixture['password']})['state']=='configured'
     client=socketio.Client(reconnection=False)
     def connect():
         try:client.connect(base,transports=['websocket']);return True
@@ -204,6 +206,19 @@ def main():
     print('PASS actual installed dashboard Docker log retrieval (bounded, private)')
     vault(instance,env,fixture,recover)
     monitor(instance,env,fixture,recover)
+    if not recover:
+        from owner_management import handle
+        from production_cutover import snapshot
+        before={r['service']:r['id'] for r in snapshot(instance)}
+        assert handle(instance,{'action':'retire-service','group':'monitor','consent':True})['state']=='retired'
+        retired={r['service']:r for r in snapshot(instance)}
+        assert not retired['uptime-kuma']['running']
+        assert all(retired[k]['id']==v for k,v in before.items())
+        assert handle(instance,{'action':'restore-service','group':'monitor','consent':True})['state']=='restored'
+        after={r['service']:r for r in snapshot(instance)}
+        assert after['uptime-kuma']['running'] and all(after[k]['id']==v for k,v in before.items())
+        monitor(instance,env,fixture,True)
+        print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')
     dns(instance,env,recover)
     if not recover:
         with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as out:json.dump(fixture,out)

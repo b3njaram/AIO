@@ -1,0 +1,445 @@
+"""Owner-only lifecycle for frozen, local native application profiles.
+
+Removal here is reversible retirement, not data deletion. Keep the stopped
+containers and profile so the exact-image/volume backup inventory stays valid.
+"""
+import ast
+import importlib.util
+import json
+import re
+import socket
+import subprocess
+import tempfile
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+from account_progress import read as account_status
+from active_instance import env
+from install import APPS, reserve
+from customer_patches import VERSION
+from private_origins import atomic_write
+from recovery_fs import read_record
+
+ROOT = Path(__file__).resolve().parents[1]
+PENDING = '.service-install-pending.json'
+GROUPS = {
+    'music': {'navidrome', 'jobbi-music', 'jobbi-social-db', 'jobbi-storage-agent'},
+    'movies': {'backend', 'frontend', 'prowlarr', 'torrserver'},
+    'photos': {'immich-server', 'immich-machine-learning', 'immich-db', 'immich-redis'},
+    'files': {'nextcloud', 'nextcloud-db'},
+    'passwords': {'vaultwarden'},
+    'tasks': {'vikunja', 'vikunja-db'},
+    'dns': {'pihole'},
+    'monitor': {'uptime-kuma'},
+}
+SOURCE = {'music': 'navidrome', 'movies': 'movies'}
+PHASES = ('prepared', 'created', 'initialized', 'started')
+
+
+def record(i, name):
+    return json.loads(read_record(i / name, private=name != 'dashboard.json'))
+
+
+def pending(i):
+    try:
+        state = record(i, PENDING)
+    except FileNotFoundError:
+        return None
+    if (not isinstance(state, dict) or set(state) !=
+            {'group', 'phase', 'profiles', 'existing', 'pin'} or
+            state['group'] not in GROUPS or state['phase'] not in PHASES):
+        raise ValueError('Invalid service transaction; review locally')
+    if (not isinstance(state['profiles'], list) or
+            not set(state['profiles']) <= GROUPS.keys() or state['group'] in state['profiles'] or
+            not isinstance(state['existing'], dict) or
+            not all(isinstance(k, str) and isinstance(v, str) and
+                    re.fullmatch('[a-f0-9]{64}', v) for k, v in state['existing'].items()) or
+            (state['group'] in SOURCE and not re.fullmatch('[a-f0-9]{40}', state['pin'] or '')) or
+            (state['group'] not in SOURCE and state['pin'] is not None)):
+        raise ValueError('Invalid service transaction; review locally')
+    return state
+
+
+def save(i, name, obj, mode=0o600):
+    atomic_write(i / name, (json.dumps(obj, indent=2) + '\n').encode(), mode)
+
+
+def profiles(e):
+    result = set(filter(None, e['COMPOSE_PROFILES'].split(',')))
+    if not result <= GROUPS.keys():
+        raise ValueError('Unsupported frozen service profiles')
+    return result
+
+
+def ids(group):
+    return {group, 'navidrome'} if group == 'music' else {group}
+
+
+def entries(group, e):
+    result = []
+    for app in sorted(ids(group)):
+        name, en, es, port, probe = APPS[app]
+        row = {'id': app, 'name': name, 'en': en, 'es': es,
+               'port': int(e[port]), 'probe': probe}
+        if app == 'dns':
+            row['path'] = '/admin/'
+        if app == 'passwords':
+            row.update(note='Configure HTTPS and invite owner before use.',
+                       noteEs='Configura HTTPS e invita al propietario antes de usar.')
+        result.append(row)
+    return result
+
+
+def blocked(i, e, cfg, release):
+    if e['BIND_IP'] != '127.0.0.1':
+        return 'private-binding'
+    if (any((i / name).exists() or (i / name).is_symlink() for name in
+            ('.private-origins', '.private-serve.json', '.pilot-lan-client.json',
+             '.nextcloud-origin.json', 'deployment/recovery-images.json',
+             'deployment/pilot-media.json', 'deployment/pilot-network.json',
+             '.optional-recovery.json', '.cutover-candidate.json')) or
+            any(a.get('url') for a in cfg['apps']) or cfg.get('prowlarr_url')):
+        return 'reviewed-network-or-recovery-required'
+    if (set(release) != {'aio_commit', 'customer_patch_version', 'source_pins'} or
+            release['customer_patch_version'] != VERSION or
+            not re.fullmatch('[a-f0-9]{40}', release['aio_commit'])):
+        return 'reviewed-release-required'
+    if e.get('MUSIC_HTTPS') != 'false' or e.get('MOVIE_HTTPS') != 'false':
+        return 'reviewed-network-or-recovery-required'
+    return None
+
+
+def context(i):
+    e = env(i)
+    cfg = record(i, 'dashboard.json')
+    release = record(i, 'release.json')
+    return e, cfg, release, blocked(i, e, cfg, release)
+
+
+def catalog(i):
+    e, cfg, release, reason = context(i)
+    state = pending(i)
+    installed = profiles(e)
+    shown = {a['id'] for a in cfg['apps']}
+    accounts = account_status(i)
+    return {'blocked': reason, 'pending': state['group'] if state else None,
+            'services': [{'id': k, 'installed': k in installed,
+                          'listed': bool(ids(k) & shown),
+                          'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
+                          'configurable': k != 'dns',
+                          'dns_password_needed': k == 'dns' and k not in installed}
+                         for k in GROUPS]}
+
+
+def checked_call(i, *args, timeout=120):
+    return subprocess.check_output(
+        ['bash', str(ROOT / 'scripts/ctl.sh'), str(i), *args],
+        text=True, stderr=subprocess.DEVNULL, timeout=timeout)
+
+
+def execute(i, *args, timeout=3600):
+    subprocess.run(['bash', str(ROOT / 'scripts/ctl.sh'), str(i), *args],
+                   stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                   check=True, timeout=timeout)
+
+
+def definitions(i, group=None):
+    args = tuple(v for name in sorted(profiles(env(i)) | {group})
+                 for v in ('--profile', name)) if group else ()
+    return json.loads(checked_call(i, *args, 'config', '--format', 'json'))['services']
+
+
+def rows(i):
+    from production_cutover import snapshot
+    return {row['service']: row for row in snapshot(i)}
+
+
+def verify_others(i, state):
+    current = rows(i)
+    for name, ident in state['existing'].items():
+        if name not in current or current[name]['id'] != ident:
+            raise ValueError('Existing container identity changed; review locally')
+    if not set(current) <= set(state['existing']) | GROUPS[state['group']]:
+        raise ValueError('Unexpected container appeared; review locally')
+    return current
+
+
+def exact_pin(release, group):
+    repo = SOURCE.get(group)
+    if not repo:
+        return None
+    # Read the actual original installer literal, never execute historical code.
+    original = subprocess.check_output(
+        ['git', '-C', str(ROOT), 'show', release['aio_commit'] + ':scripts/install.py'],
+        text=True, stderr=subprocess.DEVNULL, timeout=20)
+    for node in ast.parse(original).body:
+        if isinstance(node, ast.Assign) and any(
+                isinstance(t, ast.Name) and t.id == 'PINS' for t in node.targets):
+            pin = ast.literal_eval(node.value)[repo]
+            if isinstance(pin, str) and re.fullmatch('[a-f0-9]{40}', pin):
+                return pin
+    raise ValueError('Original source pin unavailable')
+
+
+def preflight(i, group, e, cfg, release):
+    installed = profiles(e)
+    if group in installed or ids(group) & {a['id'] for a in cfg['apps']}:
+        raise ValueError('Application already installed')
+    current = rows(i)
+    existing = definitions(i)
+    proposed = definitions(i, group)
+    members = GROUPS[group]
+    if set(current) != set(existing) or set(proposed) - set(existing) != members:
+        raise ValueError('Frozen service inventory differs; review locally')
+    if any(set(proposed[n].get('depends_on', {})) - members for n in members):
+        raise ValueError('New service depends on another application')
+    if not current['dashboard']['running']:
+        raise ValueError('Existing dashboard must be running')
+    if group in SOURCE and ((i / 'sources' / SOURCE[group]).exists() or (i / 'sources' / SOURCE[group]).is_symlink()):
+        raise ValueError('Existing source retained; review locally')
+    # The original installer reserves these exact local application ports.
+    for app in ids(group):
+        reserve('127.0.0.1', int(e[APPS[app][3]]))
+    if group == 'movies':
+        reserve('127.0.0.1', int(e['PROWLARR_PORT']))
+    if group == 'dns':
+        reserve('127.0.0.1', 1053)
+        reserve('127.0.0.1', 1053, socket.SOCK_DGRAM)
+    # Refuse reusing pre-existing named volumes or bind data on a new install.
+    volumes = set(subprocess.check_output(
+        ['docker', 'volume', 'ls', '-q', '--filter',
+         'label=com.docker.compose.project=' + e['COMPOSE_PROJECT_NAME']],
+        text=True, timeout=30).splitlines())
+    for name in members:
+        for mount in proposed[name].get('volumes', []):
+            if mount.get('type') == 'volume':
+                if e['COMPOSE_PROJECT_NAME'] + '_' + mount['source'] in volumes:
+                    raise ValueError('Existing application volume retained; review locally')
+            elif mount.get('type') == 'bind':
+                path = Path(mount['source'])
+                if path.is_relative_to(i / 'data') and path != i / 'data':
+                    if path.is_symlink() or (path.exists() and
+                            (not path.is_dir() or any(path.iterdir()))):
+                        raise ValueError('Existing application data retained; review locally')
+    return {'group': group, 'phase': 'prepared', 'profiles': sorted(installed),
+            'existing': {k: v['id'] for k, v in current.items()}, 'pin': exact_pin(release, group)}
+
+
+def prepare_source(i, group, pin):
+    if group not in SOURCE:
+        return
+    repo = SOURCE[group]
+    dest = i / 'sources' / repo
+    if dest.is_symlink():
+        raise ValueError('Source symlink requires review')
+    if dest.exists():
+        # Only a fully prepared directory is ever renamed into this location.
+        head = subprocess.check_output(
+            ['git', '-C', str(dest), 'rev-parse', 'HEAD'], text=True, timeout=15).strip()
+        if dest.is_symlink() or head != pin:
+            raise ValueError('Source revision differs; review locally')
+        return
+    with tempfile.TemporaryDirectory(prefix='.service-source-', dir=i / 'sources') as path:
+        staging = Path(path)
+        (staging / 'sources').mkdir(mode=0o755)
+        target = staging / 'sources' / repo
+        subprocess.run(['git', 'init', str(target)], check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, umask=0o022)
+        subprocess.run(['git', '-C', str(target), 'remote', 'add', 'origin',
+                        'https://github.com/b3njaram/' + repo + '.git'],
+                       check=True, timeout=30, umask=0o022)
+        subprocess.run(['git', '-C', str(target), 'fetch', '--depth=1', 'origin', pin],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=600, umask=0o022)
+        subprocess.run(['git', '-C', str(target), 'checkout', '--detach', pin],
+                       check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=60, umask=0o022)
+        subprocess.run([sys.executable, '-c',
+                        'import sys; from pathlib import Path; from customer_patches import apply; apply(Path(sys.argv[1]), sys.argv[2])',
+                        str(staging), repo], cwd=ROOT / 'scripts', check=True,
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                       timeout=120, umask=0o022)
+        if dest.exists() or dest.is_symlink():
+            raise ValueError('Source appeared during preparation')
+        target.rename(dest)
+
+
+def launcher_ready(i, cfg):
+    port = int(env(i)['DASH_PORT'])
+    expected = [a['id'] for a in cfg['apps']]
+    opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    for _ in range(20):
+        try:
+            with opener.open('http://127.0.0.1:' + str(port) + '/api/config', timeout=3) as response:
+                actual = json.loads(response.read(131073))
+                if [a['id'] for a in actual['apps']] == expected:
+                    return
+        except (OSError, ValueError, KeyError, TypeError):
+            pass
+        time.sleep(2)
+    raise ValueError('Launcher did not publish the expected service catalog')
+
+
+def publish(i, cfg):
+    previous = record(i, 'dashboard.json')
+    before = rows(i)['dashboard']['id']
+    if previous != cfg:
+        save(i, 'dashboard.json', cfg, 0o644)
+    try:
+        # Restart the same launcher container, remounting the atomic config
+        # file. Do not substitute a newly built or retagged launcher image.
+        execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
+        launcher_ready(i, cfg)
+        if rows(i)['dashboard']['id'] != before:
+            raise ValueError('Launcher container identity changed')
+    except (OSError, ValueError, subprocess.SubprocessError):
+        if previous != cfg:
+            save(i, 'dashboard.json', previous, 0o644)
+            execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
+        raise
+
+def install(i, group, e, cfg, release, state, dns_password):
+    if state is None:
+        if group == 'dns' and not re.fullmatch(r'[A-Za-z0-9_.!@%+\-]{12,128}', dns_password):
+            raise ValueError('Choose a separate DNS admin password')
+        if group != 'dns' and dns_password:
+            raise ValueError('Unexpected DNS password')
+        state = preflight(i, group, e, cfg, release)
+        if group == 'dns':
+            # Keep the original secret if interruption occurs before profile selection.
+            # DNS password is written only as part of the explicit new configuration.
+            e = {**e, 'DNS_PASSWORD': dns_password, 'DNS_LISTEN_PORT': '1053'}
+        save(i, PENDING, state)
+    elif state['group'] != group:
+        raise ValueError('Resume the existing installation first')
+    elif group == 'dns' and 'dns' not in profiles(e):
+        if not re.fullmatch(r'[A-Za-z0-9_.!@%+\-]{12,128}', dns_password):
+            raise ValueError('Re-enter the new DNS admin password to resume')
+        e = {**e, 'DNS_PASSWORD': dns_password, 'DNS_LISTEN_PORT': '1053'}
+    elif dns_password:
+        raise ValueError('Do not change an existing DNS password during resume')
+    selected = set(state['profiles']) | {group}
+    if profiles(e) not in (set(state['profiles']), selected):
+        raise ValueError('Profile configuration changed during installation')
+    current = verify_others(i, state)
+    prepare_source(i, group, state['pin'])
+    if group in SOURCE:
+        pins = release['source_pins']
+        repo = SOURCE[group]
+        if repo in pins and pins[repo] != state['pin']:
+            raise ValueError('Existing source pin differs')
+        save(i, 'release.json', {**release, 'source_pins': {**pins, repo: state['pin']}})
+    e = {**e, 'COMPOSE_PROFILES': ','.join(sorted(selected))}
+    atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
+    members = sorted(GROUPS[group])
+    if set(definitions(i)) != set(state['existing']) | set(members):
+        raise ValueError('Installed profile differs from planned service set')
+    if state['phase'] == 'prepared':
+        if any(current[n]['running'] for n in members if n in current):
+            raise ValueError('Unexpected running service before storage initialization')
+        if not set(members) <= current.keys():
+            execute(i, 'create', '--build', '--no-recreate', *members)
+        if not set(members) <= verify_others(i, state).keys():
+            raise ValueError('Incomplete container creation')
+        state['phase'] = 'created'
+        save(i, PENDING, state)
+    if state['phase'] == 'created':
+        if group == 'tasks':
+            from task_storage import initialize
+            initialize(i)
+        if group == 'music':
+            from music_stats_storage import initialize
+            initialize(i)
+        state['phase'] = 'initialized'
+        save(i, PENDING, state)
+    if state['phase'] == 'initialized':
+        execute(i, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never', *members)
+        state['phase'] = 'started'
+        save(i, PENDING, state)
+    after = verify_others(i, state)
+    if not all(n in after and after[n]['running'] for n in members):
+        raise ValueError('Application containers not running; resume after review')
+    proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
+                + entries(group, e)}
+    publish(i, proposed)
+    verify_others(i, state)
+    (i / PENDING).unlink()
+    return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns'}
+
+
+def visibility(i, group, e, cfg, show):
+    current = rows(i)
+    members = GROUPS[group]
+    if not members <= current.keys():
+        raise ValueError('Missing existing containers; review locally')
+    from owner_management import application_power
+    if show:
+        application_power(i, {'action': 'start-application', 'group': group, 'consent': True})
+    else:
+        application_power(i, {'action': 'stop-application', 'group': group, 'consent': True})
+    # The storage statistics agent is part of music even though the historical
+    # app update group assigns it to home. Keep its existing container.
+    if group == 'music':
+        execute(i, 'start' if show else 'stop', 'jobbi-storage-agent', timeout=90)
+    after = rows(i)
+    if any(after[n]['id'] != current[n]['id'] or after[n]['running'] != show for n in members):
+        raise ValueError('Application state differs; review locally')
+    apps = [a for a in cfg['apps'] if a['id'] not in ids(group)]
+    publish(i, {**cfg, 'apps': apps + (entries(group, e) if show else [])})
+    return {'state': 'restored' if show else 'retired', 'group': group}
+
+
+def configure(i, group, request):
+    from owner_management import username, password
+    from account_email import valid
+    email = request['email']
+    if not valid(email) or group == 'dns':
+        raise ValueError('Choose an eligible owner account and email')
+    if account_status(i).get(group):
+        raise ValueError('Owner setup already recorded; use native account management')
+    spec = importlib.util.spec_from_file_location('service_setup_accounts', ROOT / 'scripts/setup-accounts.py')
+    setup = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(setup)
+    if group == 'passwords':
+        if request['username'] or request['password']:
+            raise ValueError('Vaultwarden requires only an invitation email')
+        setup.invite_vault(i, email)
+        return {'state': 'invited', 'group': group}
+    setup.create(i, group, username(request['username']), email, password(request['password']))
+    return {'state': 'configured', 'group': group}
+
+
+def handle(i, request):
+    if request == {'action': 'service-catalog'}:
+        return catalog(i)
+    action = request.get('action')
+    group = request.get('group')
+    fields = {'action', 'group', 'consent'}
+    if action in ('install-service', 'resume-service-install'):
+        fields.add('dns_password')
+    if action == 'configure-service':
+        fields.update(('username', 'email', 'password'))
+    if (action not in ('install-service', 'resume-service-install', 'retire-service',
+                      'restore-service', 'configure-service') or not isinstance(group, str) or
+            group not in GROUPS or set(request) != fields or request['consent'] is not True):
+        raise ValueError('Select a fixed service and explicitly approve the operation')
+    e, cfg, release, reason = context(i)
+    if reason:
+        raise ValueError('Reviewed network/release transition required')
+    state = pending(i)
+    if action in ('install-service', 'resume-service-install'):
+        if (action == 'install-service') != (state is None):
+            raise ValueError('Select the pending transaction to resume')
+        secret = request['dns_password']
+        if not isinstance(secret, str) or len(secret) > 128:
+            raise ValueError('Invalid DNS password')
+        return install(i, group, e, cfg, release, state, secret)
+    if state or group not in profiles(e):
+        raise ValueError('Complete installation before managing this service')
+    if action == 'configure-service':
+        if not all(isinstance(request[k], str) for k in ('username', 'email', 'password')):
+            raise ValueError('Invalid account inputs')
+        return configure(i, group, request)
+    return visibility(i, group, e, cfg, action == 'restore-service')

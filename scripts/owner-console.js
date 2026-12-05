@@ -23,7 +23,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceConfigure').reset();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -191,7 +191,7 @@ $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
- renderLogsLabels();renderBulkAccounts();
+ renderLogsLabels();renderBulkAccounts();renderServiceLifecycle();
  text('appPowerTitle','Installed applications','Aplicaciones instaladas');text('appStart','Start application','Iniciar aplicación');text('appStop','Stop application','Detener aplicación');
  $('appPowerGroup').setAttribute('aria-label',tr('Application','Aplicación'));$('appStart').disabled=busy;$('appStop').disabled=busy;
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
@@ -608,3 +608,59 @@ $('replacementForm').onsubmit=e=>{
   text('recoveryStatus','Restored and stopped: '+result.candidate,'Restaurada y detenida: '+result.candidate);
  });
 };
+
+
+var serviceCatalog=null;
+function renderServiceLifecycle(){
+ for(const [id,en,sp] of [
+ ['serviceLifecycleTitle','Service catalog','Catálogo de servicios'],
+ ['serviceLifecycleHelp','Install frozen native services, set up new owner accounts, or retire a service without deleting its data. Existing private routes and restored releases require review.','Instala servicios nativos fijados, configura cuentas de propietario o retira un servicio sin eliminar sus datos. Las rutas privadas y versiones restauradas requieren revisión.'],
+ ['serviceCatalogRefresh','Refresh service catalog','Actualizar catálogo'],['serviceGroupLabel','Application','Aplicación'],
+ ['serviceDnsLabel','New Pi-hole admin password','Nueva contraseña de Pi-hole'],
+ ['serviceInstall','Install','Instalar'],['serviceResume','Resume installation','Reanudar instalación'],
+ ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
+ ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
+ ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
+ const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
+ const blocked=!!serviceCatalog?.blocked, pending=serviceCatalog?.pending;
+ $('serviceCatalogRefresh').disabled=busy;
+ $('serviceInstall').disabled=busy||blocked||!row||row.installed||!!pending;
+ $('serviceResume').disabled=busy||blocked||!row||pending!==row.id;
+ $('serviceRetire').disabled=busy||blocked||!row?.installed||!row.listed||!!pending;
+ $('serviceRestore').disabled=busy||blocked||!row?.installed||row.listed||!!pending;
+ $('serviceDnsRow').hidden=!row?.dns_password_needed;
+ $('serviceConfigure').hidden=blocked||!!pending||!row?.installed||!row.listed||!row.configurable||row.account!=='pending';
+ $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
+ $('serviceConfigureButton').disabled=busy;
+ $('serviceCatalogState').textContent=blocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+}
+async function refreshServiceCatalog(){
+ const old=$('serviceGroup').value;
+ serviceCatalog=await managementApi({action:'service-catalog'});
+ const names={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ $('serviceGroup').replaceChildren(...serviceCatalog.services.map(r=>new Option(names[r.id],r.id)));
+ if(serviceCatalog.pending)$('serviceGroup').value=serviceCatalog.pending;
+ else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
+ renderServiceLifecycle();
+}
+$('serviceGroup').onchange=()=>{$('serviceDns').value='';$('serviceConfigure').reset();renderServiceLifecycle()};
+$('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
+function lifecycleOperation(operation,extras={}){
+ const group=$('serviceGroup').value;
+ if(!group||!confirm(tr('Apply this service operation? Data is retained.','¿Aplicar esta operación? Los datos se conservan.')))return;
+ action(async()=>{
+  $('serviceLifecycleResult').textContent=tr('Operation in progress. Do not retry.','Operación en curso. No reintentes.');
+  try{
+   const result=await managementApi({action:operation,group,consent:true,...extras});
+   const states={installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):tr('Installed; DNS remains local.','Instalado; DNS permanece local.'),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
+   $('serviceLifecycleResult').textContent=states[result.state]||tr('Operation completed.','Operación completada.');
+  }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
+  finally{$('serviceDns').value='';$('serviceConfigure').reset();try{await refreshServiceCatalog()}catch{}}
+  try{await loadManagement()}catch{}
+ });
+}
+$('serviceInstall').onclick=()=>lifecycleOperation('install-service',{dns_password:$('serviceDns').value});
+$('serviceResume').onclick=()=>lifecycleOperation('resume-service-install',{dns_password:$('serviceDns').value});
+$('serviceRetire').onclick=()=>lifecycleOperation('retire-service');
+$('serviceRestore').onclick=()=>lifecycleOperation('restore-service');
+$('serviceConfigure').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-service',{username:$('serviceOwner').value,email:$('serviceEmail').value,password:$('servicePassword').value})};

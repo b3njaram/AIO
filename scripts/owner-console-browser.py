@@ -39,6 +39,10 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'services':[{'id':'photos','installed':False,'listed':False,'account':'pending','configurable':True,'dns_password_needed':False}]}
+        elif q['action']=='install-service':
+            assert q=={'action':'install-service','group':'photos','consent':True,'dns_password':''}
+            payload={'state':'installed','group':'photos','account_setup_required':True}
         elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
         elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
         elif q['action']=='support-bundle':payload={'schema':1,'kind':'jobbi-owner-support'}
@@ -145,6 +149,12 @@ with sync_playwright() as pw:
     expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
     page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls
+    page.locator('#serviceCatalogRefresh').click()
+    expect(page.locator('#serviceCatalogState')).to_have_text('Available to install')
+    expect(page.locator('#serviceRetire')).to_be_disabled()
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceInstall').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('Installed; finish account setup')
+    expect(page.locator('#diagnosticsRefresh')).to_be_enabled()
     page.locator('#accountUsername').fill('fixture_both')
     page.locator('#accountPassword').fill('fixture-files-password')
     page.locator('#accountIncludeOther').check()
