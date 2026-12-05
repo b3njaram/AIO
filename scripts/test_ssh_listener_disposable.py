@@ -34,6 +34,15 @@ class Tests(unittest.TestCase):
                     if args[-1]==standing.UNIT.name and args[0] in ('enable','disable'):
                         return subprocess.CompletedProcess(args,0)
                     return original_system(*args,**kwargs)
+                # Hosted disposable runners ship a root-owned 0644 sudoers
+                # fixture that visudo flags. Normalize ONLY that CI fixture;
+                # the production enable path continues to require visudo -c.
+                runner_policy=Path('/etc/sudoers.d/runner')
+                if runner_policy.exists():
+                    import stat
+                    st=runner_policy.lstat()
+                    self.assertTrue(stat.S_ISREG(st.st_mode) and st.st_uid==0 and not st.st_mode&0o022)
+                    runner_policy.chmod(0o440)
                 owner=pwd.getpwnam('runner')
                 with patch.object(standing,'validate_local',return_value=owner),patch.object(standing,'CHECKOUT',Path(__file__).resolve().parents[1]),patch.object(standing,'system',side_effect=system):
                     try:
