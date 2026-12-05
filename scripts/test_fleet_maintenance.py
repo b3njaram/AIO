@@ -44,3 +44,17 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(OSError):m.handle(root,{'action':'approve','request':lost,'consent':True},op)
                 with self.assertRaises(ValueError):m.handle(root,{'action':'approve','request':lost,'consent':True},op)
                 op.assert_not_called()
+
+    def test_fleet_service_events_and_exact_host_verification(self):
+        root=Path('/fixture')
+        revision='c'*40
+        events=Mock(return_value={'counts':{'error':1,'warning':2,'timeout':3},'sample_lines':10,'private':'must not be shared'})
+        summary=m.execute(root,{'operation':'service-events','target':'backend'},events)
+        self.assertNotIn('must not be shared',summary)
+        self.assertIn('10 lines, 1 errors, 2 warnings, 3 timeouts',summary)
+        checks={'revision_matches':True,'inventory_complete':True,'services':{'failed':0,'healthy':2,'unverified':1}}
+        operation=Mock(return_value=checks)
+        self.assertIn(revision,m.execute(root,{'operation':'host-verify','target':revision},operation))
+        operation.assert_called_once_with(root,{'action':'host_update_verify','expected':revision})
+        checks['revision_matches']=False
+        with self.assertRaises(ValueError):m.execute(root,{'operation':'host-verify','target':revision},operation)

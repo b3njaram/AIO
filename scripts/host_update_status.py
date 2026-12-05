@@ -18,7 +18,7 @@ def status():
     except (OSError,ValueError,TypeError):return {'phase':'not_installed','trust_configured':False}
 
 
-def verification(instance):
+def verification(instance, expected_revision=None):
     """Check the active management pin and the current production service probes."""
     from diagnostics import inspect
     import re
@@ -28,6 +28,8 @@ def verification(instance):
     if phase not in ('installed', 'rolled_back') or not isinstance(expected, str) or not re.fullmatch('[0-9a-f]{40}', expected):
         raise ValueError('A completed host activation is required')
     revision_ok = PIN.read_text().strip() == expected == release.get('installed')
+    if expected_revision is not None:
+        revision_ok = revision_ok and expected == expected_revision
     report = inspect(instance)
     counts = {'healthy': 0, 'failed': 0, 'unverified': 0}
     for service in report['services']:

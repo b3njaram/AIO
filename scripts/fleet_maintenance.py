@@ -4,13 +4,21 @@ from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic,private_read
 from owner_management import RESTARTABLE
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','backup','host-status','host-verify','service-events'}
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
 def validate(q):
     if not isinstance(q,dict) or set(q)!={'id','operation','target','expires'} or not isinstance(q['id'],str) or not re.fullmatch('[a-f0-9]{32}',q['id']):raise ValueError('Invalid maintenance request')
     op,target=q['operation'],q['target']
     if not isinstance(op,str) or not isinstance(target,str) or op not in OPERATIONS:raise ValueError('Unsupported request')
-    if op=='restart' and target not in RESTARTABLE or op=='vendor-update' and target not in GROUPS or op not in ('restart','vendor-update') and target!='':raise ValueError('Invalid target')
+    if op in ('restart','service-events'):
+        valid_target = target in RESTARTABLE
+    elif op=='vendor-update':
+        valid_target = target in GROUPS
+    elif op=='host-verify':
+        valid_target = bool(re.fullmatch('[0-9a-f]{40}',target))
+    else:
+        valid_target = target==''
+    if not valid_target:raise ValueError('Invalid target')
     if not isinstance(q['expires'],str) or len(q['expires'])>64:raise ValueError('Invalid expiration')
     expires=dt.datetime.fromisoformat(q['expires'])
     now=dt.datetime.now(dt.timezone.utc)
@@ -29,6 +37,19 @@ def execute(i,q,operate):
     if op=='diagnostics':
         d=operate(i,{'action':'management','request':{'action':'status'}})
         return 'Services: '+str(len(d['services']))+'; alerts: '+str(len(d['alerts']))
+    if op=='service-events':
+        data=operate(i,{'action':'management','request':{'action':'events','service':target}})
+        counts=data['counts']
+        return ('Recent service log sample: '+str(data['sample_lines'])+' lines, '+str(counts['error'])+
+                ' errors, '+str(counts['warning'])+' warnings, '+str(counts['timeout'])+' timeouts')
+    if op=='host-verify':
+        # The helper checks that the pinned revision and observed status agree.
+        data=operate(i,{'action':'host_update_verify','expected':target})
+        checks=data['services']
+        if not data['revision_matches'] or not data['inventory_complete'] or checks['failed'] or not checks['healthy']:
+            raise ValueError('Host verification needs review')
+        return ('Installed revision '+target+': '+str(checks['healthy'])+' healthy, '+
+                str(checks['unverified'])+' unverified')
     if op=='restart':
         d=operate(i,{'action':'management','request':{'action':'restart','service':target,'consent':True}})
         if not d['running'] or d['health']=='unhealthy':raise ValueError('Service did not recover')

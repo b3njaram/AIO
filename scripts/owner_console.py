@@ -130,9 +130,9 @@ def operate(i,data):
         if action=='status' and set(data)=={'action'}:return {'tmdb':False,'soulseek':False,'prowlarr':False,'cutover_pending':True}
         raise
     environment(i)
-    if action == 'host_update_verify' and set(data) == {'action'}:
+    if action == 'host_update_verify' and set(data) in ({'action'}, {'action','expected'}):
         from host_update_status import verification
-        return verification(i)
+        return verification(i, data.get('expected'))
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
     if action=='status' and set(data)=={'action'}:
         import fleet_agent
