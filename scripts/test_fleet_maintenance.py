@@ -72,3 +72,31 @@ class Tests(unittest.TestCase):
         operation=Mock(return_value={**state,'installed':'e'*40})
         with self.assertRaises(ValueError):m.execute(root,request,operation)
         operation.assert_called_once()
+
+    def test_standing_grant_is_scoped_revocable_and_requires_identical_enrollment(self):
+        import json
+        request = {'action':'enable-grant','operations':['host-status'],'consent':True}
+        q = {**self.fixture(),'operation':'host-status','target':''}
+        enrollment = {'id':'a'*32,'token':'c'*43,'state':'enabled'}
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            with patch.object(m.fleet_agent,'identity'), patch.object(m.fleet_agent,'read',return_value=enrollment),                     patch.object(m,'request',return_value=q) as pending,                     patch.object(m,'contact',side_effect=[{'request':q},{'ok':True}]) as contact:
+                operation=Mock(return_value={'phase':'installed'})
+                self.assertIsNone(m.poll(root,operation))
+                with self.assertRaises(ValueError):
+                    m.handle(root,{**request,'operations':['restart']},operation)
+                m.handle(root,request,operation)
+                enrollment['token']='d'*43
+                self.assertIsNone(m.poll(root,operation))
+                enrollment['token']='c'*43
+                pending.return_value=self.fixture()
+                self.assertIsNone(m.poll(root,operation))
+                contact.assert_not_called()
+                pending.return_value=q
+                self.assertEqual(m.poll(root,operation)['state'],'succeeded')
+                receipt=json.loads((root/'.fleet-maintenance-receipts'/q['id']).read_text())
+                self.assertEqual(receipt['decision'],'standing')
+                with self.assertRaises(ValueError):m.poll(root,operation)
+                m.handle(root,{'action':'revoke-grant','consent':True},operation)
+                self.assertIsNone(m.poll(root,operation))
+                operation.assert_called_once_with(root,{'action':'host_update_status'})

@@ -31,6 +31,9 @@ def route(r):
     elif action=='fleet':payload={'state':'enabled'}
     elif action=='fleet_maintenance':
         if q=={'action':'list'}:payload={'request':maintenance_fixture}
+        elif q['action'] in ('grant-status','revoke-grant'):payload={'operations':[]}
+        elif q=={'action':'enable-grant','operations':['diagnostics'],'consent':True}:
+            payload={'operations':['diagnostics'],'expires':'2030-01-01T00:00:00Z'}
         else:
             assert q=={'action':'approve','request':maintenance_fixture,'consent':True}
             payload={'state':'succeeded','reported':True}
@@ -106,7 +109,12 @@ with sync_playwright() as pw:
     expect(page.locator('#updates')).to_be_hidden()
     page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
     expect(page.locator('#fleetState')).to_have_text('Connected')
-    page.locator('#fleetMaintenanceRefresh').click();expect(page.locator('#fleetMaintenanceRequest')).to_contain_text('restart')
+    page.locator('#fleetStandingChoices input[value="diagnostics"]').check()
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetStandingSave').click()
+    expect(page.locator('#fleetStandingState')).to_contain_text('Authorized until')
+    page.locator('#fleetStandingRevoke').click()
+    expect(page.locator('#fleetStandingState')).to_have_text('No standing permission')
+    page.locator('#fleetMaintenanceRefresh').click();expect(page.locator('#fleetMaintenanceRequest')).to_contain_text('Restart service')
     page.once('dialog',lambda d:d.dismiss());page.locator('#fleetMaintenanceApprove').click()
     assert not any(x.get('action')=='fleet_maintenance' and x['request'].get('action')=='approve' for x in calls)
     page.once('dialog',lambda d:d.accept());page.locator('#fleetMaintenanceApprove').click()

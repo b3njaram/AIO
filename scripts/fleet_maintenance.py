@@ -1,5 +1,5 @@
 """Owner-approved, exact Fleet maintenance requests. No arbitrary code or shell."""
-import datetime as dt,fcntl,http.client,json,os,re,stat,subprocess
+import datetime as dt,fcntl,hashlib,http.client,json,os,re,stat,subprocess
 from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic,private_read
@@ -113,40 +113,110 @@ def reserve_receipt(instance, approved, decision):
         raise ValueError('Request already handled') from None
     record = {**approved, 'decision': decision, 'at': dt.datetime.now(dt.timezone.utc).isoformat()}
     with os.fdopen(fd, 'w') as stream:
-        json.dump({**record, 'state': 'claiming' if decision == 'approve' else 'rejecting'}, stream)
+        json.dump({**record, 'state': 'rejecting' if decision == 'reject' else 'claiming'}, stream)
         stream.flush()
         os.fsync(stream.fileno())
     sync_directory(directory)
     return path, record
 
 
+STANDING = frozenset({'diagnostics','service-events','check-updates','host-status','host-verify'})
+GRANT = '.fleet-maintenance-grant.json'
+
+
+def enrolled_identity(instance):
+    enrollment = fleet_agent.read(instance)
+    if enrollment and enrollment['state'] == 'enabled':
+        return hashlib.sha256((enrollment['id'] + ':' + enrollment['token']).encode()).hexdigest()
+    return None
+
+
+def standing_grant(instance):
+    try:
+        record = private_read(instance / GRANT, os.getuid())
+    except FileNotFoundError:
+        return None
+    if (not isinstance(record,dict) or set(record) != {'identity','expires','operations'}
+            or not isinstance(record['identity'],str) or record['identity'] != enrolled_identity(instance)
+            or not valid_scope(record['operations'])):
+        return None
+    expires = dt.datetime.fromisoformat(record['expires'])
+    return record if expires.tzinfo and expires > dt.datetime.now(dt.timezone.utc) else None
+
+
+def valid_scope(operations):
+    return (isinstance(operations,list) and 0 < len(operations) <= len(STANDING)
+            and all(isinstance(op,str) and op in STANDING for op in operations)
+            and len(set(operations)) == len(operations))
+
+
+def poll(instance, operate):
+    fleet_agent.identity(instance)
+    with (instance/'.fleet-maintenance.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        grant = standing_grant(instance)
+        if grant:
+            approved = request(instance)
+            if approved and approved['operation'] in grant['operations']:
+                return finish(instance, approved, 'standing', operate)
+    return None
+
+
 def handle(i,q,operate):
     fleet_agent.identity(i)
     if q=={'action':'list'}:
         return {'request':request(i)}
-    if not isinstance(q,dict) or set(q)!={'action','request','consent'} or q['action'] not in ('approve','reject') or q['consent'] is not True:raise ValueError('Explicit local approval required')
-    approved=validate(q['request'])
     with (i/'.fleet-maintenance.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if request(i)!=approved:raise ValueError('Request changed')
-        body={k:approved[k] for k in ('id','operation','target')}
-        path, record = reserve_receipt(i, approved, q['action'])
-        if q['action']=='reject':
-            contact(i,{'action':'reject',**body})
-            atomic(path, {**record, 'state':'rejected'})
-            sync_directory(path.parent)
-            return {'state':'rejected'}
-        ident=approved['id']
-        claimed=contact(i,{'action':'claim',**body})
-        if claimed!={'request':approved}:raise ValueError('Claim mismatch')
-        result={'state':'failed','summary':'Operation requires local review'}
-        try:
-            summary=execute(i,approved,operate)
-            result={'state':'succeeded','summary':summary}
-        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):pass
-        finally:
-            atomic(path, {**record, **result})
-            sync_directory(path.parent)
-        try:contact(i,{'action':'finish','id':ident,'result':result})
-        except (OSError,ValueError,http.client.HTTPException):return {**result,'reported':False}
-        return {**result,'reported':True}
+        if q=={'action':'grant-status'}:
+            record = standing_grant(i)
+            return {'operations':record['operations'],'expires':record['expires']} if record else {'operations':[]}
+        if q=={'action':'revoke-grant','consent':True}:
+            (i/GRANT).unlink(missing_ok=True)
+            sync_directory(i)
+            return {'operations':[]}
+        if set(q)=={'action','operations','consent'} and q['action']=='enable-grant' and q['consent'] is True:
+            scope=q['operations']
+            identity=enrolled_identity(i)
+            if not identity or not valid_scope(scope):
+                raise ValueError('Select authorized routine operations on an enrolled appliance')
+            now=dt.datetime.now(dt.timezone.utc)
+            record={'identity':identity,'operations':sorted(scope),'expires':(now+dt.timedelta(days=30)).isoformat()}
+            atomic(i/GRANT,record)
+            sync_directory(i)
+            return {'operations':record['operations'],'expires':record['expires']}
+        if set(q)!={'action','request','consent'} or q['action'] not in ('approve','reject') or q['consent'] is not True:
+            raise ValueError('Explicit local approval required')
+        approved=validate(q['request'])
+        if request(i)!=approved:
+            raise ValueError('Request changed')
+        return finish(i, approved, q['action'], operate)
+
+
+def finish(i, approved, decision, operate):
+    body={k:approved[k] for k in ('id','operation','target')}
+    path, record=reserve_receipt(i, approved, decision)
+    if decision=='reject':
+        contact(i,{'action':'reject',**body})
+        atomic(path, {**record, 'state':'rejected'})
+        sync_directory(path.parent)
+        return {'state':'rejected'}
+    claimed=contact(i,{'action':'claim',**body})
+    if claimed!={'request':approved}:
+        raise ValueError('Claim mismatch')
+    result={'state':'failed','summary':'Operation requires local review'}
+    try:
+        summary=execute(i,approved,operate)
+        if decision=='standing':
+            summary='Standing approval: '+summary
+        result={'state':'succeeded','summary':summary}
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
+        pass
+    finally:
+        atomic(path, {**record, **result})
+        sync_directory(path.parent)
+    try:
+        contact(i,{'action':'finish','id':approved['id'],'result':result})
+    except (OSError,ValueError,http.client.HTTPException):
+        return {**result,'reported':False}
+    return {**result,'reported':True}

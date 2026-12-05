@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Opt-in outbound reporting to JobbiSoft. No remote shell or update execution."""
-import argparse,fcntl,getpass,http.client,importlib.util,json,os,re,secrets,socket,ssl,sys
+import argparse,fcntl,getpass,http.client,importlib.util,json,os,re,secrets,socket,ssl,subprocess,sys
 from pathlib import Path
 from maintenance_alerts import atomic,private_read
 ROOT=Path(__file__).resolve().parent
@@ -80,7 +80,15 @@ def main():
     code=getpass.getpass("One-time Fleet invitation: ") if a.action=="enable" else None
     from active_instance import resolve
     anchor=a.instance.resolve()
-    print(operate(resolve(anchor),a.action,code,a.consent,credential_instance=anchor))
+    result=operate(resolve(anchor),a.action,code,a.consent,credential_instance=anchor)
+    if a.action == 'send' and result == 'reported':
+        from fleet_maintenance import poll
+        from owner_console import operate as owner_operation
+        try:
+            poll(anchor,owner_operation)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
+            print('Fleet maintenance poll unavailable or busy',file=sys.stderr)
+    print(result)
 if __name__=="__main__":
     try:main()
     except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):sys.exit("Fleet reporting unavailable. Check local snapshot, invitation, or HTTPS connection.")
