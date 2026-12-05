@@ -4,7 +4,7 @@ from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic,private_read
 from owner_management import RESTARTABLE
-OPERATIONS={'diagnostics','restart','check-updates','vendor-update','package-update','backup','host-status','host-verify','host-prepare-rollback','service-events'}
+OPERATIONS={'diagnostics','restart','check-updates','vendor-update','package-update','backup','host-status','host-verify','host-activate','host-prepare-rollback','service-events'}
 PACKAGE_TAG=re.compile(r'jobbi-home-v(?:0|[1-9][0-9]{0,5})(?:\.(?:0|[1-9][0-9]{0,5})){2}')
 GROUPS={'all','music','movies','photos','files','passwords','tasks','dns','monitor'}
 def validate(q):
@@ -17,7 +17,7 @@ def validate(q):
         valid_target = bool(PACKAGE_TAG.fullmatch(target))
     elif op=='vendor-update':
         valid_target = target in GROUPS
-    elif op in ('host-verify','host-prepare-rollback'):
+    elif op in ('host-verify','host-activate','host-prepare-rollback'):
         valid_target = bool(re.fullmatch('[0-9a-f]{40}',target))
     else:
         valid_target = target==''
@@ -45,6 +45,19 @@ def execute(i,q,operate):
         counts=data['counts']
         return ('Recent service log sample: '+str(data['sample_lines'])+' lines, '+str(counts['error'])+
                 ' errors, '+str(counts['warning'])+' warnings, '+str(counts['timeout'])+' timeouts')
+    if op=='host-activate':
+        state=operate(i,{'action':'host_update_status'})
+        phase=state.get('phase')
+        if phase not in ('staged','rolling_back'):
+            raise ValueError('No pending signed host transaction')
+        destination=state.get('previous' if phase=='rolling_back' else 'target')
+        if destination!=target or type(state.get('sequence')) is not int:
+            raise ValueError('Pending host revision has changed')
+        result=operate(i,{'action':'host_update','request':{'command':'reboot','sequence':state['sequence'],
+                       'installed':state['installed'],'consent':True}})
+        if result.get('accepted') is not True:
+            raise ValueError('Host restart requires review')
+        return 'Restart requested for '+target+'. Verify after boot.'
     if op=='host-prepare-rollback':
         state=operate(i,{'action':'host_update_status'})
         if state.get('phase') != 'installed' or state.get('installed') != target or type(state.get('sequence')) is not int:

@@ -9,6 +9,7 @@ const fleetOperationLabels={
  'service-events':['Service event counts','Conteo de eventos del servicio'],
  'check-updates':['Check for updates','Buscar actualizaciones'],
  'host-status':['Host update status','Estado de actualización del equipo'],
+ 'host-activate':['Restart into pending host revision','Reiniciar en revisión pendiente'],
  'host-verify':['Verify installed host revision','Verificar revisión instalada'],
  'host-prepare-rollback':['Prepare host rollback','Preparar reversión del equipo'],
  restart:['Restart service','Reiniciar servicio'],

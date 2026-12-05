@@ -114,3 +114,17 @@ class Tests(unittest.TestCase):
         result=m.execute(Path('/fixture'),{'operation':'package-update','target':'jobbi-home-v1.0.0'},run)
         self.assertIn('complete',result)
         run.assert_called_once_with(Path('/fixture'),{'action':'updates','request':{'action':'apply','tag':'jobbi-home-v1.0.0','consent':True}})
+
+    def test_activation_needs_exact_staged_or_rollback_destination(self):
+        i=Path('/fixture')
+        for phase,key in (('staged','target'),('rolling_back','previous')):
+            target='b'*40
+            status={'phase':phase,key:target,'installed':'c'*40,'sequence':4}
+            operate=Mock(side_effect=[status,{'accepted':True}])
+            request={'operation':'host-activate','target':target}
+            self.assertIn(target,m.execute(i,request,operate))
+            self.assertEqual(operate.call_args.args[1]['request'],
+                             {'command':'reboot','consent':True,'installed':'c'*40,'sequence':4})
+            operate=Mock(return_value=status)
+            with self.assertRaises(ValueError):m.execute(i,{**request,'target':'d'*40},operate)
+            operate.assert_called_once()
