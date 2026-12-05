@@ -227,10 +227,45 @@ def create_accounts(instance, request):
     return {'results': results}
 
 
+def application_power(instance, request):
+    from release_updates import APP_GROUPS
+    group = request.get('group')
+    if (set(request) != {'action', 'group', 'consent'} or request['consent'] is not True
+            or not isinstance(group, str) or group == 'home' or group not in APP_GROUPS
+            or group not in installed(instance)):
+        raise ValueError('Select an installed optional application and confirm')
+    definitions = json.loads(call(instance, ['config', '--format', 'json']))['services']
+    members = APP_GROUPS[group][1].intersection(definitions)
+    if not members:
+        raise ValueError('Application configuration unavailable')
+    before = {r['service']: r for r in snapshot(instance)}
+    if not members <= before.keys() or any(before[name]['restart'] != 'unless-stopped' for name in members):
+        raise ValueError('Existing application containers with ordinary restart policy required')
+    start = request['action'] == 'start-application'
+    for name, definition in definitions.items():
+        dependencies = set(definition.get('depends_on', {}))
+        if name in members and start:
+            if any(not before.get(dep, {}).get('running') for dep in dependencies - members):
+                raise ValueError('A required external service is stopped')
+        if name not in members and not start and dependencies & members and before.get(name, {}).get('running'):
+            raise ValueError('Another running service depends on this application')
+    names = sorted(members)
+    if any(before[name]['running'] != start for name in names):
+        call(instance, ['start', *names] if start else ['stop', '--timeout', '20', *names])
+    after = {r['service']: r for r in snapshot(instance)}
+    for name in names:
+        row = after.get(name)
+        if not row or row['id'] != before[name]['id'] or row['running'] != start:
+            raise ValueError('Application state changed during the operation')
+    return {'running': start, 'services': names}
+
+
 def handle(i,q):
     if not isinstance(q,dict):raise ValueError('Invalid request')
-    if q=={'action':'capabilities'}:return {'account_apps':sorted(installed(i)&{'movies','files'}),'music_accounts':'music' in installed(i),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
+    if q=={'action':'capabilities'}:return {'installed_apps':sorted(installed(i)&{'music','movies','photos','files','passwords','tasks','dns','monitor'}),'account_apps':sorted(installed(i)&{'movies','files'}),'music_accounts':'music' in installed(i),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
+    if q.get('action') in ('start-application', 'stop-application'):
+        return application_power(i, q)
     if 'app' in q:return account(i,q)
     return diagnostics(i,q)

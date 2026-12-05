@@ -94,3 +94,17 @@ class Tests(unittest.TestCase):
                 'events': [{'at': '2026-12-03T18:00:00.123Z', 'type': 'error'}],
             })
             self.assertIn('100', call.call_args.args[1])
+
+    def test_app_stop_preserves_containers_and_refuses_running_dependents(self):
+        defs={'services':{'vaultwarden':{},'helper':{}}}
+        before=[dict(service='vaultwarden',id='a'*64,restart='unless-stopped',running=True),
+                dict(service='helper',id='b'*64,restart='unless-stopped',running=True)]
+        after=[{**before[0],'running':False},before[1]]
+        request={'action':'stop-application','group':'passwords','consent':True}
+        with patch.object(m,'installed',return_value={'passwords'}),patch.object(m,'snapshot',side_effect=[before,after]),patch.object(m,'call',side_effect=[json.dumps(defs),'']) as command:
+            self.assertFalse(m.handle(Path('/fixture'),request)['running'])
+            self.assertEqual(command.call_args.args[1],['stop','--timeout','20','vaultwarden'])
+        defs['services']['helper']['depends_on']={'vaultwarden':{}}
+        with patch.object(m,'installed',return_value={'passwords'}),patch.object(m,'snapshot',return_value=before),patch.object(m,'call',return_value=json.dumps(defs)) as command:
+            with self.assertRaises(ValueError):m.handle(Path('/fixture'),request)
+            command.assert_called_once()

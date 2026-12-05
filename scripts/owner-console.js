@@ -187,6 +187,8 @@ var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
  renderLogsLabels();renderBulkAccounts();
+ text('appPowerTitle','Installed applications','Aplicaciones instaladas');text('appStart','Start application','Iniciar aplicación');text('appStop','Stop application','Detener aplicación');
+ $('appPowerGroup').setAttribute('aria-label',tr('Application','Aplicación'));$('appStart').disabled=busy;$('appStop').disabled=busy;
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
  for(const [id,en,sp] of [['taskList','List accounts','Ver cuentas'],['taskNameLabel','New username','Nuevo usuario'],['taskEmailLabel','Email','Correo'],['taskSecretLabel','New or reset password','Contraseña nueva o de restablecimiento'],['taskAdd','Create task account','Crear cuenta de tareas']])text(id,en,sp);
  text('vaultHelp','Invited users create their own master password in Vaultwarden.','Los usuarios invitados crean su contraseña maestra en Vaultwarden.');
@@ -213,6 +215,10 @@ $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
  buildBulkAccounts();
+ const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ const groups=(managementCaps.installed_apps||[]).filter(id=>Object.hasOwn(appNames,id));
+ $('appPowerGroup').replaceChildren(...groups.map(id=>new Option(appNames[id],id)));$('appPower').hidden=!groups.length;
+ $('appPowerState').textContent='';
  $('musicAccounts').hidden=!managementCaps.music_accounts;
  $('vaultAccounts').hidden=!managementCaps.vault_accounts;
  $('taskAccounts').hidden=!managementCaps.task_accounts;
@@ -575,3 +581,17 @@ $('multiAccounts').onsubmit=e=>{
   }
  });
 };
+
+function changeAppPower(start){
+ const selector=$('appPowerGroup'),group=selector.value,label=selector.selectedOptions[0]?.textContent;
+ if(!group||!confirm((start?tr('Start ','¿Iniciar '):tr('Stop ','¿Detener '))+label+'?'))return;
+ action(async()=>{
+  $('appPowerState').textContent='';
+  const state=await managementApi({action:start?'start-application':'stop-application',group,consent:true});
+  if(state.running!==start)throw Error('state');
+  $('appPowerState').textContent=label+' · '+(start?tr('Containers running','Contenedores en ejecución'):tr('Containers stopped','Contenedores detenidos'));
+  await refreshDiagnostics();
+ });
+}
+$('appStart').onclick=()=>changeAppPower(true);
+$('appStop').onclick=()=>changeAppPower(false);
