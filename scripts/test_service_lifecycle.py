@@ -106,9 +106,10 @@ class ServiceLifecycleTests(unittest.TestCase):
         with patch.object(life, 'verify_others', side_effect=[{'uptime-kuma': running}, {'uptime-kuma': stopped}]), \
                 patch.object(life, 'definitions', return_value={'uptime-kuma': {}}), \
                 patch.object(life, 'execute') as execute, patch.object(life, 'publish') as publish, \
-                patch.object(life, 'save') as save:
+                patch.object(life, 'save') as save, patch.object(life,'disabled',return_value=set()), patch.object(life,'set_disabled') as mark:
             self.assertEqual(life.pause_install(i, 'monitor', cfg, state)['state'], 'paused')
         execute.assert_called_once_with(i, 'stop', '--timeout', '20', 'uptime-kuma', timeout=180)
+        mark.assert_called_once_with(i,{'monitor'})
         publish.assert_called_once_with(i, {'apps': [{'id': 'files'}]})
         save.assert_called_once_with(i, life.PENDING, {**state, 'phase': 'initialized'})
 
@@ -125,3 +126,12 @@ class ServiceLifecycleTests(unittest.TestCase):
                 life.visibility(i, 'monitor', {}, {'apps': []}, True)
         self.assertEqual([a.args[1] for a in state.call_args_list], [set(), {'monitor'}])
         execute.assert_called_once_with(i, 'stop', '--timeout', '20', 'uptime-kuma', timeout=180)
+
+    def test_failed_install_automatically_pauses_pending_group(self):
+        state={'group':'monitor','phase':'started'}
+        i=Path('/unused')
+        cfg={'apps':[]}
+        with patch.object(life,'context',return_value=({},cfg,{},None)), patch.object(life,'pending',side_effect=[None,state]), patch.object(life,'install',side_effect=ValueError('readiness failure')), patch.object(life,'record',return_value=cfg), patch.object(life,'pause_install') as pause:
+            with self.assertRaises(ValueError):
+                life.handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
+        pause.assert_called_once_with(i,'monitor',cfg,state)

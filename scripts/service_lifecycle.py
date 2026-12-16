@@ -413,6 +413,8 @@ def install(i, group, e, cfg, release, state, dns_password):
         state['phase'] = 'initialized'
         save(i, PENDING, state)
     if state['phase'] in ('initialized', 'started'):
+        # A paused incomplete install stays disabled across ordinary startup.
+        set_disabled(i, disabled(i)-{group})
         execute(i, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never', *members)
         state['phase'] = 'started'
         save(i, PENDING, state)
@@ -439,6 +441,8 @@ def pause_install(i, group, cfg, state):
         raise ValueError('Select the interrupted installation')
     current = verify_others(i, state)
     members = GROUPS[group] & current.keys()
+    # Persist the stop before acting; normal boot cannot restart the incomplete group.
+    set_disabled(i, disabled(i)|{group})
     if members:
         dependency_check(definitions(i), members, current, False)
         execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
@@ -522,14 +526,22 @@ def uninstall(i, group, cfg, members=None):
     dependency_check(definitions(i), members, current, False)
     if any(current[n]['running'] for n in members & current.keys()):
         raise ValueError('Application must be stopped before uninstall')
-    if group not in state:
+    first=group not in state
+    if first:
         if not members <= current.keys():
             raise ValueError('Missing application containers; review locally')
         for n in members:
             retained.verify_storage(i, current[n])
         state[group] = {n: retained.retained_row(retained.image_id(current[n]['id'])) for n in members}
         retained.write(i, state)
-    retained.remove_stopped(i, members)
+    try:
+        retained.remove_stopped(i, members)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        if first:
+            # Restore the previous disabled/installed state using unchanged
+            # images and volumes. If that cannot be verified, keep the record.
+            reinstall(i,group,env(i),cfg,members)
+        raise
     return {'state': 'uninstalled', 'group': group}
 
 
@@ -623,7 +635,13 @@ def handle(i, request):
         secret = request['dns_password']
         if not isinstance(secret, str) or len(secret) > 128:
             raise ValueError('Invalid DNS password')
-        return install(i, group, e, cfg, release, state, secret)
+        try:
+            return install(i, group, e, cfg, release, state, secret)
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+            interrupted=pending(i)
+            if interrupted and interrupted['group']==group:
+                pause_install(i,group,record(i,'dashboard.json'),interrupted)
+            raise
     if action == 'pause-service-install':
         return pause_install(i, group, cfg, state)
     if state or group not in profiles(e):

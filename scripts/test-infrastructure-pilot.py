@@ -236,6 +236,15 @@ def main():
         print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')
     dns(instance,env,recover)
     if not recover:
+        # Graphical settings use the exact real pinned Pi-hole API. Confirm
+        # both the new credential and an existing block rule survive recreation.
+        from owner_management import handle
+        from service_configuration import dns_authenticated
+        old=env['DNS_PASSWORD'];new=secrets.token_hex(24)
+        assert handle(instance,{'action':'configure-dns-password','group':'dns','consent':True,'password':new})['state']=='settings-saved'
+        assert dns_authenticated(env,new) and not dns_authenticated(env,old)
+        dns(instance,{**env,'DNS_PASSWORD':new},True)
+        print('PASS owner DNS credential rotation, revocation and retained DNS block rule')
         with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as out:json.dump(fixture,out)
 
 

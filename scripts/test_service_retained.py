@@ -40,3 +40,11 @@ class RetainedTests(unittest.TestCase):
              patch.object(retained,'verify_storage'), patch.object(retained.subprocess,'run') as execute:
             retained.remove_stopped(i)
         self.assertEqual(execute.call_args.args[0][-3:], ['rm','-f','uptime-kuma'])
+
+    def test_failed_first_removal_attempts_exact_reinstall(self):
+        i=Path('/unused')
+        before={'uptime-kuma':{'running':False,'id':'b'*64}}
+        with patch.object(life,'disabled',return_value={'monitor'}), patch.object(life,'rows',return_value=before), patch.object(life,'env',return_value={}), patch.object(life,'definitions',return_value={}), patch.object(retained,'read',return_value={}), patch.object(retained,'image_id',return_value='sha256:'+'a'*64), patch.object(retained,'verify_storage'), patch.object(retained,'write'), patch.object(retained,'remove_stopped',side_effect=ValueError('simulated partial removal')), patch.object(life,'reinstall') as rollback:
+            with self.assertRaises(ValueError):
+                life.uninstall(i,'monitor',{'apps':[]})
+        rollback.assert_called_once_with(i,'monitor',{}, {'apps':[]},{'uptime-kuma'})

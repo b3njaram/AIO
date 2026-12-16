@@ -115,6 +115,7 @@ def install(i,e,group):
         # Preserve every credential, source file and volume. No retry creates
         # a duplicate network account; an incomplete build is held for review.
         write(i,group,'review')
+        set_disabled(i,disabled(i)|{group})
         try:
             existing=PROVIDERS[group]&rows(i).keys()
             if existing:execute(i,'stop','--timeout','20',*sorted(existing),timeout=180)
@@ -137,6 +138,7 @@ def resume(i,e,group):
     ctl=['bash',str(ROOT/'ctl.sh'),str(i)]
     try:
         execute(i,'config','--quiet',timeout=120)
+        set_disabled(i,disabled(i)-{group})
         if group=='soulseek':
             run_network(ctl+['build','slskd','jobbi-music'],phase='Resume pinned Soulseek build')
             run_network(ctl+['up','-d','--no-build','slskd','jobbi-music'],phase='Resume approved provider')
@@ -148,6 +150,7 @@ def resume(i,e,group):
         (i/PENDING).unlink()
     except (OSError,ValueError,subprocess.SubprocessError):
         write(i,group,'review')
+        set_disabled(i,disabled(i)|{group})
         existing=members&rows(i).keys()
         if existing:execute(i,'stop','--timeout','20',*sorted(existing),timeout=180)
         raise
@@ -191,7 +194,19 @@ def handle(i,q):
             from pilot_options import wait_ready
             if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
     except (OSError,ValueError,subprocess.SubprocessError):
-        set_disabled(i,stopped|{group})
-        execute(i,'stop',*sorted(members),timeout=180)
+        if not show and group not in stopped and all(current[n]['running'] for n in members):
+            try:
+                set_disabled(i,stopped)
+                execute(i,'start',*sorted(members),timeout=180)
+                after=rows(i)
+                if any(after[n]['id']!=current[n]['id'] or not after[n]['running'] for n in members):
+                    raise ValueError('Provider rollback could not be verified')
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+                set_disabled(i,stopped|{group})
+                execute(i,'stop',*sorted(members),timeout=180)
+                raise
+        else:
+            set_disabled(i,stopped|{group})
+            execute(i,'stop',*sorted(members),timeout=180)
         raise
     return {'state':'restored' if show else 'retired','group':group}

@@ -304,7 +304,10 @@ jobs:
                   assert str(exc)=='simulated publication failure', str(exc)
               else:
                   raise AssertionError('Expected publication failure')
-          assert handle(i,{'action':'service-progress'})=={'group':'monitor','phase':'started'}
+          assert handle(i,{'action':'service-progress'})=={'group':'monitor','phase':'initialized'}
+          assert not next(r for r in snapshot(i) if r['service']=='uptime-kuma')['running']
+          from service_disabled import read as disabled
+          assert disabled(i)=={'monitor'}
           created={r['service']:r['id'] for r in snapshot(i)}
           assert handle(i,{'action':'pause-service-install','group':'monitor','consent':True})['state']=='paused'
           assert not next(r for r in snapshot(i) if r['service']=='uptime-kuma')['running']
