@@ -238,6 +238,8 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         mark=private_json(target/MARK)
         if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
         if any(member_exists(x/n) for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending','.service-install-pending.json')) or member_exists(target/'.upgrade-hold.json'):raise ValueError('Resolve existing maintenance')
+        from service_disabled import read as disabled
+        if disabled(source) or disabled(target):raise ValueError('Disabled profiles require a reviewed production recovery transition')
         update=update_rows is not None
         hold=source/'.upgrade-hold.json'
         if update:

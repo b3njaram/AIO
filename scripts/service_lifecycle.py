@@ -7,6 +7,7 @@ import ast
 import importlib.util
 import json
 import re
+import shutil
 import socket
 import subprocess
 import tempfile
@@ -24,18 +25,11 @@ from recovery_fs import read_record
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = '.service-install-pending.json'
-GROUPS = {
-    'music': {'navidrome', 'jobbi-music', 'jobbi-social-db', 'jobbi-storage-agent'},
-    'movies': {'backend', 'frontend', 'prowlarr', 'torrserver'},
-    'photos': {'immich-server', 'immich-machine-learning', 'immich-db', 'immich-redis'},
-    'files': {'nextcloud', 'nextcloud-db'},
-    'passwords': {'vaultwarden'},
-    'tasks': {'vikunja', 'vikunja-db'},
-    'dns': {'pihole'},
-    'monitor': {'uptime-kuma'},
-}
+from service_disabled import GROUPS, read as disabled, write as set_disabled
 SOURCE = {'music': 'navidrome', 'movies': 'movies'}
 PHASES = ('prepared', 'created', 'initialized', 'started')
+MIN_DATA_FREE = 1024**3
+MIN_DOCKER_FREE = 2 * 1024**3
 
 
 def record(i, name):
@@ -118,15 +112,23 @@ def context(i):
     return e, cfg, release, blocked(i, e, cfg, release)
 
 
+def progress(i):
+    # Only non-secret journal fields are returned; safe during an active lock.
+    state = pending(i)
+    return {'group': state['group'], 'phase': state['phase']} if state else {'group': None, 'phase': None}
+
+
 def catalog(i):
     e, cfg, release, reason = context(i)
     state = pending(i)
     installed = profiles(e)
     shown = {a['id'] for a in cfg['apps']}
     accounts = account_status(i)
+    stopped = disabled(i)
     return {'blocked': reason, 'pending': state['group'] if state else None,
+            'phase': state['phase'] if state else None,
             'services': [{'id': k, 'installed': k in installed,
-                          'listed': bool(ids(k) & shown),
+                          'listed': bool(ids(k) & shown), 'disabled': k in stopped,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
                           'dns_password_needed': k == 'dns' and k not in installed}
@@ -183,6 +185,31 @@ def exact_pin(release, group):
     raise ValueError('Original source pin unavailable')
 
 
+def capacity(i):
+    # Minimum transaction headroom, not a hardware sizing recommendation.
+    # Fail closed if the local Docker storage is not measurable.
+    docker_root = subprocess.check_output(
+        ['docker', 'info', '--format', '{{.DockerRootDir}}'],
+        text=True, stderr=subprocess.DEVNULL, timeout=20).strip()
+    root = Path(docker_root)
+    if not root.is_absolute() or not root.is_dir():
+        raise ValueError('Local Docker storage unavailable')
+    if shutil.disk_usage(i).free < MIN_DATA_FREE:
+        raise ValueError('Insufficient application storage')
+    if shutil.disk_usage(root).free < MIN_DOCKER_FREE:
+        raise ValueError('Insufficient Docker storage')
+
+
+def dependency_check(defs, members, current, start):
+    for name, definition in defs.items():
+        dependencies = set(definition.get('depends_on', {}))
+        if start and name in members and any(
+                not current.get(dep, {}).get('running') for dep in dependencies - members):
+            raise ValueError('A required external service is stopped')
+        if not start and name not in members and dependencies & members and current.get(name, {}).get('running'):
+            raise ValueError('Another running service depends on this application')
+
+
 def preflight(i, group, e, cfg, release):
     installed = profiles(e)
     if group in installed or ids(group) & {a['id'] for a in cfg['apps']}:
@@ -199,6 +226,7 @@ def preflight(i, group, e, cfg, release):
         raise ValueError('Existing dashboard must be running')
     if group in SOURCE and ((i / 'sources' / SOURCE[group]).exists() or (i / 'sources' / SOURCE[group]).is_symlink()):
         raise ValueError('Existing source retained; review locally')
+    capacity(i)
     # The original installer reserves these exact local application ports.
     for app in ids(group):
         reserve('127.0.0.1', int(e[APPS[app][3]]))
@@ -209,8 +237,7 @@ def preflight(i, group, e, cfg, release):
         reserve('127.0.0.1', 1053, socket.SOCK_DGRAM)
     # Refuse reusing pre-existing named volumes or bind data on a new install.
     volumes = set(subprocess.check_output(
-        ['docker', 'volume', 'ls', '-q', '--filter',
-         'label=com.docker.compose.project=' + e['COMPOSE_PROJECT_NAME']],
+        ['docker', 'volume', 'ls', '-q'],
         text=True, timeout=30).splitlines())
     for name in members:
         for mount in proposed[name].get('volumes', []):
@@ -354,13 +381,20 @@ def install(i, group, e, cfg, release, state, dns_password):
             initialize(i)
         state['phase'] = 'initialized'
         save(i, PENDING, state)
-    if state['phase'] == 'initialized':
+    if state['phase'] in ('initialized', 'started'):
         execute(i, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never', *members)
         state['phase'] = 'started'
         save(i, PENDING, state)
-    after = verify_others(i, state)
-    if not all(n in after and after[n]['running'] for n in members):
-        raise ValueError('Application containers not running; resume after review')
+    # A running process is not necessarily a ready application. The frozen
+    # Compose contract may declare health checks for databases and workers.
+    for attempt in range(60):
+        after = verify_others(i, state)
+        if all(n in after and after[n]['running'] and
+               after[n].get('health') in ('none', 'healthy') for n in members):
+            break
+        if attempt == 59:
+            raise ValueError('Application health not verified; resume after review')
+        time.sleep(2)
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
     publish(i, proposed)
@@ -369,25 +403,57 @@ def install(i, group, e, cfg, release, state, dns_password):
     return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns'}
 
 
+def pause_install(i, group, cfg, state):
+    if state is None or state['group'] != group:
+        raise ValueError('Select the interrupted installation')
+    current = verify_others(i, state)
+    members = GROUPS[group] & current.keys()
+    if members:
+        dependency_check(definitions(i), members, current, False)
+        execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
+        after = verify_others(i, state)
+        if any(n not in after or after[n]['id'] != current[n]['id'] or after[n]['running'] for n in members):
+            raise ValueError('Interrupted service did not stop; review locally')
+    proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]}
+    if proposed != cfg:
+        publish(i, proposed)
+    # The pending journal intentionally stays present: partial images, sources
+    # and volumes are not erased or silently adopted by a future installation.
+    if state['phase'] == 'started':
+        save(i, PENDING, {**state, 'phase': 'initialized'})
+    return {'state': 'paused', 'group': group}
+
+
 def visibility(i, group, e, cfg, show):
     current = rows(i)
     members = GROUPS[group]
     if not members <= current.keys():
         raise ValueError('Missing existing containers; review locally')
-    from owner_management import application_power
+    dependency_check(definitions(i), members, current, show)
+    # Record disable before stopping any service; a crash cannot allow a
+    # subsequent ordinary Compose start to silently re-enable the group.
+    prior = disabled(i)
     if show:
-        application_power(i, {'action': 'start-application', 'group': group, 'consent': True})
+        set_disabled(i, prior - {group})
     else:
-        application_power(i, {'action': 'stop-application', 'group': group, 'consent': True})
-    # The storage statistics agent is part of music even though the historical
-    # app update group assigns it to home. Keep its existing container.
-    if group == 'music':
-        execute(i, 'start' if show else 'stop', 'jobbi-storage-agent', timeout=90)
-    after = rows(i)
-    if any(after[n]['id'] != current[n]['id'] or after[n]['running'] != show for n in members):
-        raise ValueError('Application state differs; review locally')
-    apps = [a for a in cfg['apps'] if a['id'] not in ids(group)]
-    publish(i, {**cfg, 'apps': apps + (entries(group, e) if show else [])})
+        set_disabled(i, prior | {group})
+    try:
+        from owner_management import application_power
+        application_power(i, {'action': 'start-application' if show else 'stop-application',
+                              'group': group, 'consent': True})
+        if group == 'music':
+            execute(i, 'start' if show else 'stop', 'jobbi-storage-agent', timeout=90)
+        after = rows(i)
+        if any(after[n]['id'] != current[n]['id'] or after[n]['running'] != show for n in members):
+            raise ValueError('Application state differs; review locally')
+        apps = [a for a in cfg['apps'] if a['id'] not in ids(group)]
+        publish(i, {**cfg, 'apps': apps + (entries(group, e) if show else [])})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # On failed enable retain disable intent and stop any partially
+        # started members. A failed disable retains intent for explicit retry.
+        set_disabled(i, prior | {group})
+        execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
+        raise
     return {'state': 'restored' if show else 'retired', 'group': group}
 
 
@@ -412,6 +478,8 @@ def configure(i, group, request):
 
 
 def handle(i, request):
+    if request == {'action': 'service-progress'}:
+        return progress(i)
     if request == {'action': 'service-catalog'}:
         return catalog(i)
     action = request.get('action')
@@ -422,7 +490,7 @@ def handle(i, request):
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     e, cfg, release, reason = context(i)
@@ -436,6 +504,8 @@ def handle(i, request):
         if not isinstance(secret, str) or len(secret) > 128:
             raise ValueError('Invalid DNS password')
         return install(i, group, e, cfg, release, state, secret)
+    if action == 'pause-service-install':
+        return pause_install(i, group, cfg, state)
     if state or group not in profiles(e):
         raise ValueError('Complete installation before managing this service')
     if action == 'configure-service':

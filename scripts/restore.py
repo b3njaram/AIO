@@ -41,7 +41,7 @@ def validate_archive(path,instance=False,optional=False):
             name=str(n)
             if name in seen:raise ValueError('Duplicate archive member')
             seen.add(name)
-            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json'):raise ValueError('Unexpected instance member')
+            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json','.service-disabled.json'):raise ValueError('Unexpected instance member')
             if instance and (n.parts[:2] in (('deployment','pilot-network.json'),('data','pilot-pihole')) or (not optional and n.parts[:2] in (('deployment','pilot-media.json'),('data','pilot-media')))):raise ValueError('Optional-service archive requires reviewed migration; no destination created')
             # Reject links escaping their own archive; no device files or FIFOs.
             if m.issym() or m.islnk():
@@ -119,6 +119,9 @@ def main():
     from optional_recovery import validate as validate_optional, relocate, adapters
     config=validate_optional(dest,source)
     if bool(config)!=optional:raise ValueError('Optional recovery metadata mismatch')
+    from service_disabled import read as disabled
+    if not disabled(dest) <= set(env['COMPOSE_PROFILES'].split(',')):
+        raise ValueError('Disabled service state does not match archived profiles')
     relocate(dest,source,a.base_port,config)
     # Rewrite only non-secret installation identity and network values.
     oldports={int(env[k]):a.base_port+n for k,n in PORTS.items() if k in env}

@@ -86,4 +86,7 @@ fi
 if [[ -f "$INSTANCE/deployment/recovery-images.json" ]]; then
   FILES+=(-f "$INSTANCE/deployment/recovery-images.json")
 fi
+if [[ -e "$INSTANCE/.service-disabled.json" || -L "$INSTANCE/.service-disabled.json" ]]; then
+  python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" "$@"
+fi
 exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "$@"

@@ -214,8 +214,16 @@ def main():
         retired={r['service']:r for r in snapshot(instance)}
         assert not retired['uptime-kuma']['running']
         assert all(retired[k]['id']==v for k,v in before.items())
+        from service_disabled import read as disabled
+        assert disabled(instance)=={'monitor'}
+        import subprocess
+        ctl=['bash',str(Path(__file__).resolve().parent/'ctl.sh'),str(instance)]
+        for args in (['start','uptime-kuma'],['up','-d']):
+            assert subprocess.run(ctl+args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+        assert not next(r for r in snapshot(instance) if r['service']=='uptime-kuma')['running']
         assert handle(instance,{'action':'restore-service','group':'monitor','consent':True})['state']=='restored'
         after={r['service']:r for r in snapshot(instance)}
+        assert not disabled(instance)
         assert after['uptime-kuma']['running'] and all(after[k]['id']==v for k,v in before.items())
         monitor(instance,env,fixture,True)
         print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')

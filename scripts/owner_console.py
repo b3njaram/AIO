@@ -65,6 +65,8 @@ def quiet(cmd,timeout=300):
 def update_tmdb(i,key):
     e=environment(i)
     if 'movies' not in e['COMPOSE_PROFILES'].split(','):raise ValueError('StreamHub not installed')
+    from service_disabled import read as disabled
+    if 'movies' in disabled(i):raise ValueError('Enable StreamHub before configuring its key')
     path=i/'.env';before=path.read_bytes();after=tmdb_env(before,key)
     verify_key(key)
     journal=i/'.owner-tmdb-pending'
@@ -133,6 +135,9 @@ def operate(i,data):
     if action == 'host_update_verify' and set(data) in ({'action'}, {'action','expected'}):
         from host_update_status import verification
         return verification(i, data.get('expected'))
+    if data == {'action': 'management', 'request': {'action': 'service-progress'}}:
+        from service_lifecycle import progress
+        return progress(i)
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
     if action=='status' and set(data)=={'action'}:
         import fleet_agent
@@ -159,7 +164,7 @@ def operate(i,data):
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
         if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
-            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install'):
+            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install'):
                 raise ValueError('Resume the interrupted service installation first')
         if action == 'host_update' and set(data) == {'action', 'request'}:
             from backup_drive_client import call

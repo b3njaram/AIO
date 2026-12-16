@@ -38,9 +38,12 @@ class ServiceLifecycleTests(unittest.TestCase):
         stopped = {**row, 'running': False}
         cfg = {'apps': [{'id': 'monitor'}, {'id': 'files'}]}
         with patch.object(life, 'rows', side_effect=[{'uptime-kuma': row}, {'uptime-kuma': stopped}]), \
-                patch('owner_management.application_power') as power, patch.object(life, 'publish') as publish:
+                patch('owner_management.application_power') as power, patch.object(life, 'publish') as publish, \
+                patch.object(life, 'definitions', return_value={'uptime-kuma': {}}), \
+                patch.object(life, 'disabled', return_value=set()), patch.object(life, 'set_disabled') as set_disabled:
             result = life.visibility(i, 'monitor', {}, cfg, False)
         self.assertEqual(result['state'], 'retired')
+        set_disabled.assert_called_once_with(i, {'monitor'})
         power.assert_called_once_with(i, {'action': 'stop-application', 'group': 'monitor', 'consent': True})
         publish.assert_called_once_with(i, {'apps': [{'id': 'files'}]})
 
@@ -69,3 +72,56 @@ class ServiceLifecycleTests(unittest.TestCase):
             call.assert_called_once_with(Path('/unused'), '--profile', 'files',
                                          '--profile', 'monitor', '--profile', 'photos',
                                          'config', '--format', 'json')
+
+    def test_dependency_guard_is_bidirectional(self):
+        defs = {'a': {'depends_on': {'db': {}}}, 'db': {}}
+        with self.assertRaises(ValueError):
+            life.dependency_check(defs, {'a'}, {'db': {'running': False}}, True)
+        with self.assertRaises(ValueError):
+            life.dependency_check(defs, {'db'}, {'a': {'running': True}}, False)
+        life.dependency_check(defs, {'a', 'db'}, {}, True)
+
+    def test_capacity_rejects_low_data_and_docker_space(self):
+        from collections import namedtuple
+        usage = namedtuple('usage', 'total used free')
+        with tempfile.TemporaryDirectory() as path:
+            i = Path(path)
+            with patch.object(life.subprocess, 'check_output', return_value=path):
+                for values in ([0], [life.MIN_DATA_FREE, 0]):
+                    with patch.object(life.shutil, 'disk_usage', side_effect=[usage(9, 1, n) for n in values]):
+                        with self.assertRaises(ValueError):
+                            life.capacity(i)
+
+    def test_progress_returns_only_non_secret_fields(self):
+        with patch.object(life, 'pending', return_value={'group': 'music', 'phase': 'prepared',
+                                                               'pin': 'secret', 'existing': {'secret': 'id'}}):
+            self.assertEqual(life.progress(Path('/unused')), {'group': 'music', 'phase': 'prepared'})
+
+    def test_pause_preserves_journal_and_container(self):
+        i = Path('/unused')
+        running = {'id': 'a' * 64, 'running': True}
+        stopped = {**running, 'running': False}
+        state = {'group': 'monitor', 'phase': 'started'}
+        cfg = {'apps': [{'id': 'monitor'}, {'id': 'files'}]}
+        with patch.object(life, 'verify_others', side_effect=[{'uptime-kuma': running}, {'uptime-kuma': stopped}]), \
+                patch.object(life, 'definitions', return_value={'uptime-kuma': {}}), \
+                patch.object(life, 'execute') as execute, patch.object(life, 'publish') as publish, \
+                patch.object(life, 'save') as save:
+            self.assertEqual(life.pause_install(i, 'monitor', cfg, state)['state'], 'paused')
+        execute.assert_called_once_with(i, 'stop', '--timeout', '20', 'uptime-kuma', timeout=180)
+        publish.assert_called_once_with(i, {'apps': [{'id': 'files'}]})
+        save.assert_called_once_with(i, life.PENDING, {**state, 'phase': 'initialized'})
+
+    def test_failed_enable_reinstates_disable_and_stops_group(self):
+        i = Path('/unused')
+        row = {'id': 'a' * 64, 'running': False}
+        with patch.object(life, 'rows', return_value={'uptime-kuma': row}), \
+                patch.object(life, 'definitions', return_value={'uptime-kuma': {}}), \
+                patch.object(life, 'disabled', return_value={'monitor'}), \
+                patch.object(life, 'set_disabled') as state, \
+                patch('owner_management.application_power', side_effect=ValueError('test')), \
+                patch.object(life, 'execute') as execute:
+            with self.assertRaises(ValueError):
+                life.visibility(i, 'monitor', {}, {'apps': []}, True)
+        self.assertEqual([a.args[1] for a in state.call_args_list], [set(), {'monitor'}])
+        execute.assert_called_once_with(i, 'stop', '--timeout', '20', 'uptime-kuma', timeout=180)

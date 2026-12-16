@@ -277,7 +277,7 @@ jobs:
           if mountpoint -q /tmp/jobbi-nextcloud-upgrade; then sudo umount /tmp/jobbi-nextcloud-upgrade; fi
 
   infrastructure-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && (github.head_ref == 'release/security-consolidated' || github.head_ref == 'feature/graphical-service-lifecycle'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -295,8 +295,22 @@ jobs:
           from production_cutover import snapshot
           i=Path('/tmp/jobbi-infra/source')
           before={r['service']:r['id'] for r in snapshot(i)}
-          result=handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
+          from unittest.mock import patch
+          import service_lifecycle
+          with patch.object(service_lifecycle,'publish',side_effect=ValueError('simulated publication failure')):
+              try:
+                  handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
+              except ValueError as exc:
+                  assert str(exc)=='simulated publication failure', str(exc)
+              else:
+                  raise AssertionError('Expected publication failure')
+          assert handle(i,{'action':'service-progress'})=={'group':'monitor','phase':'started'}
+          created={r['service']:r['id'] for r in snapshot(i)}
+          assert handle(i,{'action':'pause-service-install','group':'monitor','consent':True})['state']=='paused'
+          assert not next(r for r in snapshot(i) if r['service']=='uptime-kuma')['running']
+          result=handle(i,{'action':'resume-service-install','group':'monitor','consent':True,'dns_password':''})
           assert result['state']=='installed'
+          assert {r['service']:r['id'] for r in snapshot(i)}==created
           assert not (i/'.service-install-pending.json').exists()
           after={r['service']:r['id'] for r in snapshot(i)}
           assert set(after)==set(before)|{'uptime-kuma'}

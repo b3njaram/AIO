@@ -101,6 +101,13 @@ if [[ -n "$IMAGE_LIST" ]]; then
 fi
 SERVICES="$(ctl ps --status running --services)"
 mapfile -t RUNNING <<< "$SERVICES"
+PYTHONPATH="$ROOT/scripts" python3 - "$INSTANCE" "${RUNNING[@]}" <<'PY_GUARD'
+import sys
+from pathlib import Path
+from service_disabled import read, GROUPS
+if any(GROUPS[group] & set(sys.argv[2:]) for group in read(Path(sys.argv[1]))):
+    sys.exit('Disabled application still running; reconcile disable before backup')
+PY_GUARD
 [[ -n "$SERVICES" ]] || { echo 'No running services'; exit 1; }
 (( ${#RUNNING[@]} )) || { echo "No running services"; exit 1; }
 restart_on_exit(){
@@ -123,7 +130,7 @@ if [[ "${3:-}" == "--hold-for-update" ]]; then
 fi
 ctl stop "${RUNNING[@]}"
 check_destination
-docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
+docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json .service-disabled.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
 VOLUMES="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
 while IFS= read -r volume; do
   [[ -n "$volume" ]] || continue
