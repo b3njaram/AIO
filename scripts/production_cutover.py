@@ -7,6 +7,8 @@ from private_origins import atomic_write
 from recovery_fs import read_record, directory, lock_record, directory_info, optional_record, owned_child, member_exists, write_cutover_history
 from restore import verified_archives,metadata
 from optional_recovery import validate
+from service_disabled import read as disabled, denied_services, ready as lifecycle_ready
+from service_retained import read as retained, remove_stopped
 ROOT=Path(__file__).resolve().parents[1]
 MARK='.cutover-candidate.json'
 HOLD='.production-hold.json'
@@ -107,7 +109,7 @@ def ready(i):
     for n in range(24):
         if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
             rows=snapshot(i)
-            if all(x['running'] and x['health'] in ('none','healthy') for x in rows):
+            if lifecycle_ready(i, rows):
                 try:
                     verify_vendor_readiness(i)
                     return
@@ -126,7 +128,7 @@ def verify_vendor_readiness(i):
     settings=env(i)
     probes={'nextcloud':('CLOUD_PORT','/status.php'),'immich-server':('PHOTO_PORT','/api/server/ping'),'vaultwarden':('VAULT_PORT','/alive'),'prowlarr':('PROWLARR_PORT','/ping')}
     for name,(key,path) in probes.items():
-        if name not in selected:continue
+        if name not in selected or name in denied_services(i):continue
         port=int(settings[key])
         if not 1024<=port<=65535:raise ValueError('Invalid application port')
         with opener.open('http://127.0.0.1:'+str(port)+path,timeout=5) as response:
@@ -238,8 +240,8 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         mark=private_json(target/MARK)
         if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
         if any(member_exists(x/n) for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending','.service-install-pending.json')) or member_exists(target/'.upgrade-hold.json'):raise ValueError('Resolve existing maintenance')
-        from service_disabled import read as disabled
-        if disabled(source) or disabled(target):raise ValueError('Disabled profiles require a reviewed production recovery transition')
+        if retained(source)!=retained(target):raise ValueError('Backup retained service image inventory differs from production')
+        if disabled(source)!=disabled(target):raise ValueError('Backup disabled profile selection differs from production')
         update=update_rows is not None
         hold=source/'.upgrade-hold.json'
         if update:
@@ -270,6 +272,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         compare(target)
         current_source=snapshot(source);tr=snapshot(target)
         sr=update_rows if update else current_source
+        if disabled(source) and not lifecycle_ready(source,sr,health=False):raise ValueError('Source enabled/disabled service state differs')
         if any(x['running'] for x in tr) or (update and (any(x['running'] or x['restart']!='no' for x in current_source) or {x['id'] for x in current_source}!={x['id'] for x in sr})) or (not update and not any(x['running'] for x in sr)):raise ValueError('Source/candidate runtime state differs')
         # Preflight production origin compatibility before any service interruption.
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())
@@ -303,6 +306,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
             run(ctl(target,'config','--quiet'),90)
             run(ctl(target,'create','--no-build','--pull','never','--force-recreate'))
             compare(target)
+            remove_stopped(target)
             tr=snapshot(target);policies(target,tr,True);j['target_rows']=tr
             # Once production traffic can reach the restored data, automatic rollback
             # could discard customer writes. Persist the exposure boundary first.
@@ -345,6 +349,7 @@ def recover_boot(anchor):
         lock(i,stack)
         if (i/'.backup-running-services').exists():raise ValueError('Interrupted backup requires recovery')
         compare(i);policies(i,j['target_rows'])
-        if not all(x['running'] for x in snapshot(i)):run(ctl(i,'start'),300)
+        if not lifecycle_ready(i,snapshot(i),health=False):run(ctl(i,'start'),300)
+        if not lifecycle_ready(i,snapshot(i),health=False):raise ValueError('Boot activation differs from disabled intent')
         j['restart_restored']=True;save(anchor,j)
     return True

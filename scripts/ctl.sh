@@ -25,7 +25,8 @@ PY
     CUTOVER=true
     set -- up -d --no-recreate --no-build --pull never
   elif [[ "$candidate_state" != active ]]; then
-    case "${1:-}" in config|ps|images|logs|create|stop) ;; *) echo 'Restored candidate is held; use production cutover' >&2; exit 1;; esac
+    case "${1:-}" in config|ps|images|logs|create|stop) ;;
+      rm) [[ "${2:-}" == -f && -f "$INSTANCE/.service-uninstalled.json" ]] || exit 1 ;; *) echo 'Restored candidate is held; use production cutover' >&2; exit 1;; esac
   fi
 elif [[ "${1:-}" == --cutover-start ]]; then
   echo 'Missing cutover candidate' >&2; exit 1
@@ -68,6 +69,7 @@ if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
     if [[ "$CUTOVER" != true && "${candidate_state:-}" != active ]]; then
       case "${1:-}" in
         config|ps|images|logs|create|stop|down) ;;
+        rm) [[ "${2:-}" == -f && -f "$INSTANCE/.service-uninstalled.json" ]] || exit 1 ;;
         --activate-recovered)
           shift
           [[ "$#" == 3 && "$1" == up && "$2" == -d && "$3" == --no-build ]] || exit 1
@@ -87,6 +89,16 @@ if [[ -f "$INSTANCE/deployment/recovery-images.json" ]]; then
   FILES+=(-f "$INSTANCE/deployment/recovery-images.json")
 fi
 if [[ -e "$INSTANCE/.service-disabled.json" || -L "$INSTANCE/.service-disabled.json" ]]; then
+  # The normal recovery and boot command selects only enabled services.
+  # Explicitly targeted starts still pass through the deny guard.
+  case "$*" in
+    'up -d'|'up -d --no-recreate --no-build --pull never'|'up -d --no-build --pull never'|'start')
+      enabled="$(docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" config --format json | python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --enabled-targets)"
+      mapfile -t targets <<< "$enabled"
+      [[ "${#targets[@]}" -gt 0 && -n "${targets[0]}" ]] || exit 1
+      if [[ "$1" == up ]]; then set -- "$@" --no-deps "${targets[@]}"; else set -- "$@" "${targets[@]}"; fi
+      ;;
+  esac
   python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" "$@"
 fi
 exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "$@"

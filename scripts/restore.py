@@ -41,7 +41,7 @@ def validate_archive(path,instance=False,optional=False):
             name=str(n)
             if name in seen:raise ValueError('Duplicate archive member')
             seen.add(name)
-            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json','.service-disabled.json'):raise ValueError('Unexpected instance member')
+            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json','.service-disabled.json','.service-uninstalled.json'):raise ValueError('Unexpected instance member')
             if instance and (n.parts[:2] in (('deployment','pilot-network.json'),('data','pilot-pihole')) or (not optional and n.parts[:2] in (('deployment','pilot-media.json'),('data','pilot-media')))):raise ValueError('Optional-service archive requires reviewed migration; no destination created')
             # Reject links escaping their own archive; no device files or FIFOs.
             if m.issym() or m.islnk():
@@ -122,6 +122,9 @@ def main():
     from service_disabled import read as disabled
     if not disabled(dest) <= set(env['COMPOSE_PROFILES'].split(',')):
         raise ValueError('Disabled service state does not match archived profiles')
+    from service_retained import read as retained, remove_stopped
+    retained_groups=retained(dest)
+    if retained_groups and not (dest/'image-inventory.json').is_file():raise ValueError('Retained services require exact inventory')
     relocate(dest,source,a.base_port,config)
     # Rewrite only non-secret installation identity and network values.
     oldports={int(env[k]):a.base_port+n for k,n in PORTS.items() if k in env}
@@ -162,6 +165,7 @@ def main():
     inventory=dest/'image-inventory.json'
     if kit and not inventory.is_file():raise ValueError('Offline restore requires exact image inventory')
     exact=inventory.is_file() and (image_archive is not None or a.require_exact_images)
+    if retained_groups and not exact:raise ValueError('Retained services require exact image recovery')
     if exact:
         stage(json.loads(inventory.read_text()),image_archive,dest/'deployment',bool(all_images))
     run(*ctl,'config','--quiet')
@@ -181,6 +185,7 @@ def main():
         volume=project+'_'+suffix
         if volume not in available:raise ValueError('Backup volume not defined in new project: '+suffix)
         run('docker','run','--rm',*(['--pull','never'] if kit else []),'--network','none','-v',str(backup)+':/backup:ro','-v',volume+':/dst:rw',helper,'sh','-c','find /dst -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar xzf "/backup/$1" -C /dst','sh',path.name)
+    if retained_groups:remove_stopped(dest)
     if optional:print('Optional provider data and credentials restored. Explicit activation and private route handoff required; original account must be offline.')
     print('Restored into stopped project: '+project)
     print('Inspect release, image versions, ports, credentials and domains. Then explicitly start with ctl.sh INSTANCE up -d.')

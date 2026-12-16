@@ -21,6 +21,11 @@ def collect(instance):
         if service in services and services[service]['id']!=image:raise ValueError('Multiple image versions for service '+service)
         digests=json.loads(output('docker','image','inspect','--format','{{json .RepoDigests}}',image)) or []
         services[service]={'id':image,'reference':reference,'repo_digests':digests}
+    from service_retained import rows as retained
+    for service,row in retained(i).items():
+        if service in services and services[service]['id']!=row['id']:raise ValueError('Retained service image differs')
+        if output('docker','image','inspect','--format','{{.Id}}',row['id'])!=row['id']:raise ValueError('Retained image unavailable')
+        services[service]=row
     return {'schema':1,'recorded':dt.datetime.now(dt.timezone.utc).isoformat(),'project':project,'services':services}
 def compare(expected,current):
     a=expected['services'];b=current['services']

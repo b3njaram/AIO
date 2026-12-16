@@ -326,11 +326,38 @@ jobs:
           bash scripts/ctl.sh /tmp/jobbi-infra/recovered up -d
           python3 scripts/test-reinstall-pilot.py /tmp/jobbi-infra/recovered
           python scripts/test-infrastructure-pilot.py /tmp/jobbi-infra/recovered
+          mkdir -p /tmp/jobbi-retained-backups
+          PYTHONPATH=scripts python - <<'PY_RETAIN'
+          from pathlib import Path
+          from owner_management import handle
+          i=Path('/tmp/jobbi-infra/source')
+          for action in ('retire-service','uninstall-service'):
+              handle(i,{'action':action,'group':'monitor','consent':True})
+          PY_RETAIN
+          bash scripts/backup.sh /tmp/jobbi-infra/source /tmp/jobbi-retained-backups
+          python scripts/restore.py /tmp/jobbi-retained-backups/jobbi-source-* --require-exact-images --data-root /tmp/jobbi-infra --name retained --base-port 19200
+          bash scripts/ctl.sh /tmp/jobbi-infra/retained up -d
+          PYTHONPATH=scripts python - <<'PY_RETAIN'
+          from pathlib import Path
+          import json,importlib.util
+          from owner_management import handle
+          from production_cutover import snapshot
+          from service_retained import read
+          from active_instance import env
+          i=Path('/tmp/jobbi-infra/retained')
+          assert 'monitor' in read(i)
+          assert not any(r['service']=='uptime-kuma' for r in snapshot(i))
+          for action in ('reinstall-service','restore-service'):
+              handle(i,{'action':action,'group':'monitor','consent':True})
+          spec=importlib.util.spec_from_file_location('infra','scripts/test-infrastructure-pilot.py')
+          module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+          module.monitor(i,env(i),json.loads((i.parent/'fixture.json').read_text()),True)
+          PY_RETAIN
       - name: Boot pinned optional Invidious stack without published services
         run: bash scripts/test-invidious-pilot.sh
       - if: always()
         run: |
-          for n in source recovered; do
+          for n in source recovered retained; do
             if test -f "/tmp/jobbi-infra/$n/.env"; then
               bash scripts/ctl.sh "/tmp/jobbi-infra/$n" down -v
             fi

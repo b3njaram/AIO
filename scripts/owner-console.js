@@ -619,23 +619,26 @@ function renderServiceLifecycle(){
  ['serviceDnsLabel','New Pi-hole admin password','Nueva contraseña de Pi-hole'],
  ['serviceInstall','Install','Instalar'],['serviceResume','Resume installation','Reanudar instalación'],
  ['servicePause','Stop interrupted installation','Detener instalación interrumpida'],
+ ['serviceUninstall','Uninstall (keep data)','Desinstalar (conservar datos)'],['serviceReinstall','Reinstall retained application','Reinstalar aplicación conservada'],
  ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
  ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
  ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
  const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
- const blocked=!!serviceCatalog?.blocked, pending=serviceCatalog?.pending;
+ const blocked=!!serviceCatalog?.blocked, existingBlocked=blocked&&!serviceCatalog?.existing_allowed, pending=serviceCatalog?.pending;
  $('serviceCatalogRefresh').disabled=busy;
  $('serviceInstall').disabled=busy||blocked||!row||row.installed||!!pending;
  $('serviceResume').disabled=busy||blocked||!row||pending!==row.id;
  $('servicePause').disabled=busy||blocked||!row||pending!==row.id;
- $('serviceRetire').disabled=busy||blocked||!row?.installed||!row.listed||!!pending;
- $('serviceRestore').disabled=busy||blocked||!row?.installed||(row.listed&&!row.disabled)||!!pending;
+ $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
+ $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
+ $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
+ $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
  $('serviceDnsRow').hidden=!row?.dns_password_needed;
- $('serviceConfigure').hidden=blocked||!!pending||!row?.installed||!row.listed||row.disabled||!row.configurable||row.account!=='pending';
+ $('serviceConfigure').hidden=existingBlocked||!!pending||!row?.installed||!row.listed||row.disabled||!row.configurable||row.account!=='pending';
  $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
  $('serviceConfigureButton').disabled=busy;
  if(!busy)showServiceProgress(serviceCatalog?.phase);
- $('serviceCatalogState').textContent=blocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+ $('serviceCatalogState').textContent=blocked&&!serviceCatalog?.existing_allowed?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
 }
 async function refreshServiceCatalog(){
  const old=$('serviceGroup').value;
@@ -667,7 +670,7 @@ function lifecycleOperation(operation,extras={}){
   if(['install-service','resume-service-install','pause-service-install'].includes(operation))poll=setInterval(checkProgress,1500);
   try{
    const result=await managementApi({action:operation,group,consent:true,...extras});
-   const states={paused:tr('Stopped; data retained. Resume installation to finish recovery.','Detenido; datos conservados. Reanuda la instalación para completar la recuperación.'),installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):tr('Installed; DNS remains local.','Instalado; DNS permanece local.'),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
+   const states={uninstalled:tr('Uninstalled; application data and images retained.','Desinstalado; datos e imágenes conservados.'),reinstalled:tr('Reinstalled; enable to start.','Reinstalado; habilita para iniciar.'),paused:tr('Stopped; data retained. Resume installation to finish recovery.','Detenido; datos conservados. Reanuda la instalación para completar la recuperación.'),installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):tr('Installed; DNS remains local.','Instalado; DNS permanece local.'),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
    $('serviceLifecycleResult').textContent=states[result.state]||tr('Operation completed.','Operación completada.');
   }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
   finally{finished=true;if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceConfigure').reset();try{await refreshServiceCatalog()}catch{}}
@@ -678,5 +681,7 @@ $('serviceInstall').onclick=()=>lifecycleOperation('install-service',{dns_passwo
 $('serviceResume').onclick=()=>lifecycleOperation('resume-service-install',{dns_password:$('serviceDns').value});
 $('servicePause').onclick=()=>lifecycleOperation('pause-service-install');
 $('serviceRetire').onclick=()=>lifecycleOperation('retire-service');
+$('serviceUninstall').onclick=()=>lifecycleOperation('uninstall-service');
+$('serviceReinstall').onclick=()=>lifecycleOperation('reinstall-service');
 $('serviceRestore').onclick=()=>lifecycleOperation('restore-service');
 $('serviceConfigure').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-service',{username:$('serviceOwner').value,email:$('serviceEmail').value,password:$('servicePassword').value})};

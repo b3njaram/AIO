@@ -276,7 +276,7 @@ def plan(i,m,group=None,rows=None):
     if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if not cutover.lifecycle_ready(i,rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(selected),'all_services':sorted(names)}
 def job(anchor):
     p=anchor/JOB
@@ -304,6 +304,8 @@ def apply_images(target,images,identities,tag,upstream=False):
     overlay=json.loads((target/'deployment/recovery-images.json').read_text())
     if set(overlay['services'])!=set(previous['services']):raise ValueError('Restored image coverage mismatch')
     expected={k:v['id'] for k,v in previous['services'].items()};expected.update(identities)
+    from service_retained import rows as retained_rows, remove_stopped
+    if set(images)&retained_rows(target).keys():raise ValueError('Reinstall retained services before updating their images')
     for name,ref in images.items():
         identity=identities[name]
         if cutover.out(['docker','image','inspect','--format','{{.Id}}',ref])!=identity:raise ValueError('Downloaded image identity changed')
@@ -314,6 +316,7 @@ def apply_images(target,images,identities,tag,upstream=False):
     cutover.run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(target),'--record'],120)
     current=json.loads((target/'image-inventory.json').read_text())
     if {k:v['id'] for k,v in current['services'].items()}!=expected:raise ValueError('Candidate image set differs from selected update and retained images')
+    remove_stopped(target)
     before=json.loads((target/'release.json').read_text())
     release=upstream_after(before,set(expected),images) if upstream else release_after(before,set(expected),set(images),tag)
     cutover.write(target/'release.json',release)
@@ -365,15 +368,12 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor)
-    from service_disabled import read as disabled
-    if disabled(i):
-        raise ValueError('Enable retired applications before whole-appliance update')
     if os.path.lexists(i/'.service-install-pending.json'):
         raise ValueError('Resume interrupted service installation first')
     if upstream:
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}
-        if any(not x['running'] or x.get('health','none') not in ('none','healthy') for x in current):raise ValueError('Restore service health first')
+        if not cutover.lifecycle_ready(i,current):raise ValueError('Restore service health first')
         vendor=matched_vendor_tags(vendor_selection(names,group),i,json.loads((i/'release.json').read_text()))
         p={'services':sorted(vendor),'all_services':sorted(names)}
         images={}
@@ -415,7 +415,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.
         sr=cutover.snapshot(i)
-        if {x['service'] for x in sr}!=set(p['all_services']) or not all(x['running'] for x in sr):raise ValueError('Service set changed while downloading')
+        if {x['service'] for x in sr}!=set(p['all_services']) or not cutover.lifecycle_ready(i,sr):raise ValueError('Service set changed while downloading')
         candidate='recovered-update-'+str(time.time_ns())[-16:]
         journal={'source':i.name,'candidate':candidate,'tag':tag,'source_rows':sr}
         cutover.write(anchor/PENDING,journal)
@@ -458,7 +458,7 @@ def hold_for_backup(i,names):
     rows=record['source_rows']
     if record['source']!=i.name or sorted(names)!=sorted(x['service'] for x in rows if x['running']):raise ValueError('Update service set changed')
     current=cutover.snapshot(i)
-    if {x['id'] for x in current}!={x['id'] for x in rows} or not all(x['running'] for x in current):raise ValueError('Update container identities changed')
+    if {x['id'] for x in current}!={x['id'] for x in rows} or not cutover.lifecycle_ready(i,current):raise ValueError('Update container identities changed')
     cutover.policies(i,rows,True)
 if __name__=='__main__':
     if len(sys.argv)<4 or sys.argv[1]!='--hold-source':sys.exit('Internal backup hold only')

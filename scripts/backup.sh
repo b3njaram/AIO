@@ -130,7 +130,7 @@ if [[ "${3:-}" == "--hold-for-update" ]]; then
 fi
 ctl stop "${RUNNING[@]}"
 check_destination
-docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json .service-disabled.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
+docker run --rm "${pull_flags[@]}" --network none -v "$INSTANCE:/src:ro" -v "$OUT:/backup:rw" "$helper" sh -c 'cd /src; set -- .env dashboard.json data; for p in release.json deployment onboarding.json image-inventory.json .pilot-options.json .owner-console.json .service-disabled.json .service-uninstalled.json; do if test -e "$p"; then set -- "$@" "$p"; fi; done; tar czf /backup/instance.tar.gz "$@"'
 VOLUMES="$(docker volume ls -q --filter "label=com.docker.compose.project=$PROJECT")"
 while IFS= read -r volume; do
   [[ -n "$volume" ]] || continue

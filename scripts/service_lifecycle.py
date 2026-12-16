@@ -1,7 +1,7 @@
 """Owner-only lifecycle for frozen, local native application profiles.
 
-Removal here is reversible retirement, not data deletion. Keep the stopped
-containers and profile so the exact-image/volume backup inventory stays valid.
+Retirement retains containers; uninstall removes only stopped containers and
+records exact retained image identities. Never delete customer data.
 """
 import ast
 import importlib.util
@@ -26,6 +26,7 @@ from recovery_fs import read_record
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = '.service-install-pending.json'
 from service_disabled import GROUPS, read as disabled, write as set_disabled
+import service_retained as retained
 SOURCE = {'music': 'navidrome', 'movies': 'movies'}
 PHASES = ('prepared', 'created', 'initialized', 'started')
 MIN_DATA_FREE = 1024**3
@@ -105,6 +106,20 @@ def blocked(i, e, cfg, release):
     return None
 
 
+def existing_native_allowed(i,e,cfg):
+    if e.get('BIND_IP')!='127.0.0.1' or any(a.get('url') for a in cfg['apps']) or cfg.get('prowlarr_url'):
+        return False
+    if any((i/n).exists() or (i/n).is_symlink() for n in (
+        '.private-origins','.private-serve.json','.pilot-lan-client.json','.nextcloud-origin.json',
+        'deployment/pilot-media.json','deployment/pilot-network.json','.optional-recovery.json','.production-hold.json')):
+        return False
+    marker=i/'.cutover-candidate.json'
+    if marker.exists() or marker.is_symlink():
+        if record(i,'.cutover-candidate.json').get('state')!='active':
+            return False
+    return e.get('MUSIC_HTTPS')=='false' and e.get('MOVIE_HTTPS')=='false'
+
+
 def context(i):
     e = env(i)
     cfg = record(i, 'dashboard.json')
@@ -125,10 +140,11 @@ def catalog(i):
     shown = {a['id'] for a in cfg['apps']}
     accounts = account_status(i)
     stopped = disabled(i)
-    return {'blocked': reason, 'pending': state['group'] if state else None,
+    removed = retained.read(i)
+    return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg), 'pending': state['group'] if state else None,
             'phase': state['phase'] if state else None,
             'services': [{'id': k, 'installed': k in installed,
-                          'listed': bool(ids(k) & shown), 'disabled': k in stopped,
+                          'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
                           'dns_password_needed': k == 'dns' and k not in installed}
@@ -218,7 +234,7 @@ def preflight(i, group, e, cfg, release):
     existing = definitions(i)
     proposed = definitions(i, group)
     members = GROUPS[group]
-    if set(current) != set(existing) or set(proposed) - set(existing) != members:
+    if set(current) != set(existing) - retained.rows(i).keys() or set(proposed) - set(existing) != members:
         raise ValueError('Frozen service inventory differs; review locally')
     if any(set(proposed[n].get('depends_on', {})) - members for n in members):
         raise ValueError('New service depends on another application')
@@ -361,7 +377,7 @@ def install(i, group, e, cfg, release, state, dns_password):
     e = {**e, 'COMPOSE_PROFILES': ','.join(sorted(selected))}
     atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
     members = sorted(GROUPS[group])
-    if set(definitions(i)) != set(state['existing']) | set(members):
+    if set(definitions(i)) != set(state['existing']) | set(members) | retained.rows(i).keys():
         raise ValueError('Installed profile differs from planned service set')
     if state['phase'] == 'prepared':
         if any(current[n]['running'] for n in members if n in current):
@@ -457,6 +473,67 @@ def visibility(i, group, e, cfg, show):
     return {'state': 'restored' if show else 'retired', 'group': group}
 
 
+def uninstall(i, group, cfg):
+    # Require explicit retirement first: no application writes, no route
+    # activation, and launcher hidden before the first container is removed.
+    if group not in disabled(i) or ids(group) & {app['id'] for app in cfg['apps']}:
+        raise ValueError('Disable the application before uninstalling')
+    current = rows(i)
+    state = retained.read(i)
+    members = GROUPS[group]
+    dependency_check(definitions(i), members, current, False)
+    if any(current[n]['running'] for n in members & current.keys()):
+        raise ValueError('Application must be stopped before uninstall')
+    if group not in state:
+        if not members <= current.keys():
+            raise ValueError('Missing application containers; review locally')
+        for n in members:
+            retained.verify_storage(i, current[n])
+        state[group] = {n: retained.retained_row(retained.image_id(current[n]['id'])) for n in members}
+        retained.write(i, state)
+    retained.remove_stopped(i, members)
+    return {'state': 'uninstalled', 'group': group}
+
+
+def reinstall(i, group, e, cfg):
+    state = retained.read(i)
+    if group not in state:
+        raise ValueError('No retained application to reinstall')
+    members = GROUPS[group]
+    before = rows(i)
+    if any(before[n]['running'] for n in members & before.keys()):
+        raise ValueError('Unexpected running retained container')
+    capacity(i)
+    config = json.loads(checked_call(i, 'config', '--format', 'json'))
+    for n in members:
+        for mount in config['services'][n].get('volumes', []):
+            if mount.get('type') == 'volume':
+                name = config['volumes'][mount['source']]['name']
+                label = subprocess.check_output(
+                    ['docker', 'volume', 'inspect', '--format', '{{index .Labels "com.docker.compose.project"}}', name],
+                    text=True, stderr=subprocess.DEVNULL, timeout=30).strip()
+                if label != e['COMPOSE_PROJECT_NAME']:
+                    raise ValueError('Retained application volume missing or replaced')
+            elif mount.get('type') == 'bind':
+                path = Path(mount['source'])
+                if not path.exists() or not path.resolve().is_relative_to(i):
+                    raise ValueError('Retained application bind data missing or replaced')
+    try:
+        execute(i, 'create', '--no-recreate', '--no-build', '--pull', 'never', *sorted(members))
+        current = rows(i)
+        if not members <= current.keys() or any(
+                current[n]['running'] or retained.image_id(current[n]['id']) != state[group][n]['id'] for n in members):
+            raise ValueError('Reinstall image identity differs; retained data untouched')
+        if any(n not in current or current[n]['id'] != row['id'] for n,row in before.items() if n not in members):
+            raise ValueError('Existing application identity changed')
+        retained.write(i, {k:v for k,v in state.items() if k!=group})
+    except (OSError, ValueError, subprocess.SubprocessError):
+        # Do not remove mismatched containers automatically: leave them
+        # stopped and guarded for review, rather than risk adopted data.
+        raise
+    return {'state': 'reinstalled', 'group': group}
+
+
 def configure(i, group, request):
     from owner_management import username, password
     from account_email import valid
@@ -490,11 +567,11 @@ def handle(i, request):
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     e, cfg, release, reason = context(i)
-    if reason:
+    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service') and existing_native_allowed(i,e,cfg)):
         raise ValueError('Reviewed network/release transition required')
     state = pending(i)
     if action in ('install-service', 'resume-service-install'):
@@ -508,7 +585,14 @@ def handle(i, request):
         return pause_install(i, group, cfg, state)
     if state or group not in profiles(e):
         raise ValueError('Complete installation before managing this service')
+    if action == 'uninstall-service':
+        return uninstall(i, group, cfg)
+    if action == 'reinstall-service':
+        return reinstall(i, group, e, cfg)
+    if group in retained.read(i):
+        raise ValueError('Reinstall the application before managing it')
     if action == 'configure-service':
+        if group in disabled(i):raise ValueError('Enable the application before configuration')
         if not all(isinstance(request[k], str) for k in ('username', 'email', 'password')):
             raise ValueError('Invalid account inputs')
         return configure(i, group, request)

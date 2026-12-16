@@ -34,3 +34,17 @@ class DisabledGuardTests(unittest.TestCase):
             (i / disabled.NAME).symlink_to(i / 'missing')
             with self.assertRaises(OSError):
                 disabled.guard(i, ['up', '-d'])
+
+    def test_selective_start_and_readiness(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i = Path(tmp)
+            disabled.write(i, {'monitor'})
+            config={'services':{'dashboard':{}, 'uptime-kuma':{}, 'vaultwarden':{}}}
+            self.assertEqual(disabled.enabled_targets(i,config), ['dashboard','vaultwarden'])
+            rows=[{'service':'dashboard','running':True,'health':'healthy'},
+                  {'service':'uptime-kuma','running':False,'health':'none'}]
+            self.assertTrue(disabled.ready(i,rows))
+            rows[1]['running']=True
+            self.assertFalse(disabled.ready(i,rows))
+            config['services']['dashboard']['depends_on']={'uptime-kuma':{}}
+            with self.assertRaises(ValueError):disabled.enabled_targets(i,config)

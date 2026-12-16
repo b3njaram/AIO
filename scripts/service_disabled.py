@@ -43,11 +43,38 @@ def write(i, groups):
         (i / NAME).unlink(missing_ok=True)
 
 
+def denied_services(i):
+    return {service for group in read(i) for service in GROUPS[group]}
+
+
+def ready(i, rows, health=True):
+    denied = denied_services(i)
+    return bool(rows) and all(
+        (not row['running']) if row['service'] in denied else
+        (row['running'] and (not health or row.get('health', 'none') in ('none', 'healthy')))
+        for row in rows)
+
+
+def enabled_targets(i, config):
+    services = config['services']
+    denied = denied_services(i)
+    if not isinstance(services, dict) or not all(
+            isinstance(name, str) and __import__('re').fullmatch('[a-z0-9][a-z0-9_-]*', name) for name in services):
+        raise ValueError('Invalid Compose service definitions')
+    active = set(services) - denied
+    if 'dashboard' not in active:
+        raise ValueError('Dashboard must remain enabled')
+    for name in active:
+        if set(services[name].get('depends_on', {})) & denied:
+            raise ValueError('An enabled service depends on a disabled service')
+    return sorted(active)
+
+
 def guard(i, args):
     groups = read(i)
     if not groups:
         return
-    denied = set.union(*(GROUPS[g] for g in groups))
+    denied = denied_services(i)
     # Only fixed, known argument forms are accepted when there are disabled
     # services. In particular, an empty target list would target all profiles.
     args = list(args)
@@ -79,6 +106,9 @@ def guard(i, args):
 
 if __name__ == '__main__':
     try:
-        guard(Path(sys.argv[1]), sys.argv[2:])
+        if sys.argv[2:] == ['--enabled-targets']:
+            print('\n'.join(enabled_targets(Path(sys.argv[1]), json.load(sys.stdin))))
+        else:
+            guard(Path(sys.argv[1]), sys.argv[2:])
     except (OSError, ValueError, TypeError):
         sys.exit('Disabled service guard: select only enabled services or restore through owner tools')

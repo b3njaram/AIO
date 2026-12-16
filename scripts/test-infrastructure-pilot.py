@@ -218,13 +218,20 @@ def main():
         assert disabled(instance)=={'monitor'}
         import subprocess
         ctl=['bash',str(Path(__file__).resolve().parent/'ctl.sh'),str(instance)]
-        for args in (['start','uptime-kuma'],['up','-d']):
+        for args in (['start','uptime-kuma'],):
             assert subprocess.run(ctl+args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+        subprocess.run(ctl+['up','-d','--no-recreate','--no-build','--pull','never'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         assert not next(r for r in snapshot(instance) if r['service']=='uptime-kuma')['running']
+        assert handle(instance,{'action':'uninstall-service','group':'monitor','consent':True})['state']=='uninstalled'
+        removed={r['service']:r for r in snapshot(instance)}
+        assert 'uptime-kuma' not in removed and all(removed[k]['id']==v for k,v in before.items() if k!='uptime-kuma')
+        assert handle(instance,{'action':'reinstall-service','group':'monitor','consent':True})['state']=='reinstalled'
+        recreated={r['service']:r for r in snapshot(instance)}
+        assert not recreated['uptime-kuma']['running']
         assert handle(instance,{'action':'restore-service','group':'monitor','consent':True})['state']=='restored'
         after={r['service']:r for r in snapshot(instance)}
         assert not disabled(instance)
-        assert after['uptime-kuma']['running'] and all(after[k]['id']==v for k,v in before.items())
+        assert after['uptime-kuma']['running'] and all(after[k]['id']==v for k,v in before.items() if k!='uptime-kuma')
         monitor(instance,env,fixture,True)
         print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')
     dns(instance,env,recover)
