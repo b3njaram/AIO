@@ -17,6 +17,12 @@ import service_retained as retained
 
 ROOT=Path(__file__).resolve().parent
 PENDING='.service-provider-pending.json'
+APP_ROWS={
+    'soulseek':{'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files',
+                'es':'Mensajes, transferencias y archivos compartidos'},
+    'invidious':{'id':'invidious','name':'Invidious','en':'Private video frontend',
+                 'es':'Videos privados','port':18091,'probe':'http://invidious:3000/'},
+}
 
 
 def state(i):
@@ -33,13 +39,24 @@ def write(i,group,phase):
 
 def eligible(i,e,cfg):
     # Dedicated loopback appliance, original operator and approved music
-    # profile. Explicitly refuse a live routed or restored provider transition.
-    return (os.geteuid()!=0 and e.get('INSTANCE_DIR')==str(i) and e.get('BIND_IP')=='127.0.0.1' and e.get('OWNER_UID')==str(os.getuid()) and
-            'music' in e['COMPOSE_PROFILES'].split(',') and 'music' not in disabled(i) and
-            e.get('MUSIC_HTTPS')=='false' and not any(a.get('url') for a in cfg['apps']) and
-            not cfg.get('prowlarr_url') and not any((i/n).exists() or (i/n).is_symlink() for n in
-            ('.private-serve.json','.private-origins','.pilot-lan-client.json','deployment/recovery-images.json',
-             'deployment/pilot-network.json','.optional-recovery.json','.production-hold.json','.service-install-pending.json')))
+    # profile. A previously approved exact Serve journal is also eligible.
+    routed=(i/'.private-serve.json').is_file() and not (i/'.private-serve.json').is_symlink()
+    if (os.geteuid()==0 or e.get('INSTANCE_DIR')!=str(i) or e.get('BIND_IP')!='127.0.0.1' or
+            e.get('OWNER_UID')!=str(os.getuid()) or
+            'music' not in e.get('COMPOSE_PROFILES','').split(',') or 'music' in disabled(i)):
+        return False
+    if not routed and (e.get('MUSIC_HTTPS')!='false' or any(a.get('url') for a in cfg['apps']) or cfg.get('prowlarr_url')):
+        return False
+    if routed:
+        try:
+            from service_routes import check
+            check(i,e,cfg)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+            return False
+    return not any((i/n).exists() or (i/n).is_symlink() for n in
+                   ('.pilot-lan-client.json','deployment/recovery-images.json',
+                    'deployment/pilot-network.json','.optional-recovery.json',
+                    '.production-hold.json','.service-install-pending.json'))
 
 
 def overlay(i,allow_pending=False):
@@ -79,7 +96,29 @@ def probe(i,group):
     return http_ready(18091,'/')
 
 
-def install(i,e,group):
+def validate_network_credentials(username,password):
+    if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,39}',username):
+        raise ValueError('Enter a valid Soulseek network username')
+    if (not isinstance(password,str) or not 1<=len(password)<=128 or
+            any(ord(char)<32 or ord(char)==127 for char in password)):
+        raise ValueError('Enter a valid Soulseek network password')
+    return {'username':username,'password':password}
+
+
+def _power(i,group,start):
+    from service_lifecycle import execute, rows
+    before=rows(i);members=PROVIDERS[group]
+    if not members<=before.keys():raise ValueError('Missing provider container')
+    if any(before[name]['running']==start for name in members):
+        raise ValueError('Require coherent prior provider state')
+    execute(i,'start' if start else 'stop',*sorted(members),timeout=180)
+    after=rows(i)
+    if any(name not in after or after[name]['id']!=before[name]['id'] or
+           after[name]['running']!=start for name in members):
+        raise ValueError('Provider state differs')
+
+
+def install(i,e,group,network_credentials=None):
     from service_lifecycle import capacity, reserve, rows, execute
     from pilot_media import existing_media
     from customer_patches import VERSION
@@ -96,6 +135,16 @@ def install(i,e,group):
     existing_media(i/'deployment/pilot-media.json',i/'data/pilot-media',group=='soulseek',group=='invidious')
     before=rows(i)
     if not before.get('jobbi-music',{}).get('running'):raise ValueError('Jobbi Music must be running')
+    routed=(i/'.private-serve.json').is_file()
+    route_context=None;public_origin=None
+    if routed:
+        from service_routes import check, route_plan
+        cfg=record(i,'dashboard.json')
+        adapter,serve,_,_=check(i,e,cfg)
+        proposed={**cfg,'apps':cfg['apps']+[APP_ROWS[group]]}
+        target=route_plan(i,e,proposed,serve,adapter)
+        route_context=(adapter,serve,target,cfg)
+        if group=='invidious':public_origin=target['invidious']['url']
     manifest=i/'deployment/invidious-pilot.json'
     if group=='invidious' and (manifest.is_symlink() or not manifest.is_file()):raise ValueError('Frozen provider pin missing')
     spec=importlib.util.spec_from_file_location('managed_provider_builder',ROOT/'pilot-media.py')
@@ -103,13 +152,25 @@ def install(i,e,group):
     write(i,group,'prepared')
     try:
         module.apply_provider(i,e,SimpleNamespace(soulseek=group=='soulseek',
-                             invidious_manifest=manifest if group=='invidious' else None),None)
+                             invidious_manifest=manifest if group=='invidious' else None),
+                             public_origin,network_credentials)
         result=overlay(i,allow_pending=True)
         if not PROVIDERS[group]<=result['services'].keys() or not probe(i,group):
             raise ValueError('Provider connection not verified')
         after=rows(i)
         if any(n not in after or after[n]['id']!=r['id'] for n,r in before.items() if n!='jobbi-music'):
             raise ValueError('Unexpected existing container change')
+        if route_context:
+            from service_routes import transition
+            from service_lifecycle import publish
+            adapter,serve,target,cfg=route_context
+            previous=disabled(i)
+            if group in previous:raise ValueError('Provider already has disabled intent')
+            set_disabled(i,previous|{group})
+            _power(i,group,False)
+            transition(i,e,cfg,group,True,[APP_ROWS[group]],
+                       lambda start:_power(i,group,start),
+                       lambda value:publish(i,value))
         (i/PENDING).unlink()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
         # Preserve every credential, source file and volume. No retry creates
@@ -159,11 +220,21 @@ def resume(i,e,group):
 
 def handle(i,q):
     from service_lifecycle import record, rows, execute, dependency_check, definitions, uninstall, reinstall
-    if set(q)!={'action','group','consent'} and set(q)!={'action','group','consent','dns_password'}:
+    action=q.get('action')
+    group=q.get('group')
+    expected={'action','group','consent'}
+    if action in ('install-service','resume-service-install'):
+        expected.add('dns_password')
+    if action=='install-service' and group=='soulseek':
+        expected.update(('network_username','network_password'))
+    if set(q)!=expected:
         raise ValueError('Invalid provider request')
-    group=q['group'];action=q['action']
+    if action=='install-service' and group=='soulseek':
+        network_credentials=validate_network_credentials(q['network_username'],q['network_password'])
+    else:
+        network_credentials=None
     if group not in PROVIDERS or q['consent'] is not True or action not in (
-            'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection') or q.get('dns_password','')!='':
+            'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration') or q.get('dns_password','')!='':
         raise ValueError('Explicit provider consent required')
     e=env(i);cfg=record(i,'dashboard.json')
     if not eligible(i,e,cfg):raise ValueError('Provider requires isolated reviewed appliance state')
@@ -172,7 +243,7 @@ def handle(i,q):
     config=overlay(i);members=PROVIDERS[group]
     if action=='install-service':
         if members & config['services'].keys():raise ValueError('Existing provider state retained')
-        return install(i,e,group)
+        return install(i,e,group,network_credentials)
     if not members<=config['services'].keys():raise ValueError('Provider is not installed')
     stopped=disabled(i)
     if action=='uninstall-service':return uninstall(i,group,cfg,members)
@@ -181,6 +252,19 @@ def handle(i,q):
     if action=='test-service-connection':
         if group in stopped:raise ValueError('Enable provider before testing')
         return {'state':'reachable' if probe(i,group) else 'unreachable','group':group}
+    if action=='validate-service-configuration':
+        from service_configuration import validate
+        return validate(i,e,group)
+    if (i/'.private-serve.json').is_file():
+        from service_routes import transition
+        from service_lifecycle import publish
+        show=action=='restore-service'
+        app_rows=[row for row in cfg['apps'] if row.get('id')==group]
+        if show and not app_rows:app_rows=[APP_ROWS[group]]
+        if not show and not app_rows:raise ValueError('Provider is not listed in the launcher')
+        return transition(i,e,cfg,group,show,app_rows,
+                          lambda start:_power(i,group,start),
+                          lambda value:publish(i,value))
     current=rows(i);show=action=='restore-service'
     if not members<=current.keys():raise ValueError('Missing provider container')
     dependency_check(definitions(i),members,current,show)

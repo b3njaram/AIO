@@ -43,7 +43,11 @@ def route_plan(i, e, cfg, before, a):
     base = before['routes']['dashboard']['port']
     if type(base) is not int:
         raise ValueError('Invalid private HTTPS base')
-    plan = a.routes(e, cfg, host, base, owner='owner' in before['routes'])
+    app_ids={row.get('id') for row in cfg.get('apps', [])}
+    plan = a.routes(e, cfg, host, base,
+                    invidious='invidious' in app_ids,
+                    soulseek='soulseek' in app_ids,
+                    owner='owner' in before['routes'])
     if before['instance'] != str(i):
         raise ValueError('Private Serve journal belongs to another instance')
     return plan
@@ -55,9 +59,19 @@ def check(i, e, cfg, a=None):
     if set(before) != {'instance', 'host', 'routes'}:
         raise ValueError('Invalid private Serve journal')
     if any((i/n).exists() or (i/n).is_symlink() for n in (
-            'deployment/pilot-media.json','deployment/pilot-network.json','.optional-recovery.json',
+            'deployment/pilot-network.json','.optional-recovery.json',
             '.pilot-lan-client.json',PENDING)):
         raise ValueError('Private routing needs prior lifecycle reconciliation')
+    app_ids={row.get('id') for row in cfg.get('apps', [])}
+    if app_ids & {'invidious','soulseek'}:
+        from optional_recovery import validate
+        from pilot_media import soulseek_ui_available
+        media=validate(i,provider_pending=(i/'.service-provider-pending.json').exists())
+        services=(media or {}).get('services',{})
+        if 'invidious' in app_ids and not {'invidious','invidious-db','invidious-companion'}<=services.keys():
+            raise ValueError('Invidious route requires its complete private provider')
+        if 'soulseek' in app_ids and ('slskd' not in services or not soulseek_ui_available(i)):
+            raise ValueError('Soulseek route requires its verified private UI')
     expected = route_plan(i, e, cfg, before, a)
     if before['routes'] != expected:
         raise ValueError('Existing private routes differ from fixed native plan')

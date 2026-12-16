@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,6 +10,23 @@ class ConfigurationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             config.local_url({'BIND_IP':'0.0.0.0','DNS_WEB_PORT':'8080'},'DNS_WEB_PORT','/')
         self.assertIsNone(config.NoRedirect().redirect_request(None,None,None,None,None,None))
+
+    def test_connection_probe_classifies_success_login_redirect_and_failure(self):
+        response=Mock(status=204)
+        response.__enter__=Mock(return_value=response)
+        response.__exit__=Mock(return_value=False)
+        with patch.object(config,'opener') as make_opener:
+            make_opener.return_value.open.return_value=response
+            self.assertEqual(config.test({'BIND_IP':'127.0.0.1','MONITOR_PORT':'18090'},'monitor'),
+                             {'state':'reachable','group':'monitor'})
+            response.status=403
+            self.assertEqual(config.test({'BIND_IP':'127.0.0.1','MONITOR_PORT':'18090'},'monitor'),
+                             {'state':'login-required','group':'monitor'})
+            response.status=503
+            self.assertEqual(config.test({'BIND_IP':'127.0.0.1','MONITOR_PORT':'18090'},'monitor'),
+                             {'state':'unreachable','group':'monitor'})
+        self.assertEqual(make_opener.return_value.open.call_args.args[0],
+                         'http://127.0.0.1:18090/')
     def test_rollback_restores_credential_and_recreates_only_dns(self):
         with tempfile.TemporaryDirectory() as root:
             i=Path(root);env=i/'.env';old=b'DNS_PASSWORD=oldpassword123\nBIND_IP=127.0.0.1\n'
@@ -32,3 +50,81 @@ class ConfigurationTests(unittest.TestCase):
                     config.rotate_dns(i,{'DNS_PASSWORD':'oldpassword123'},'newpassword123',Mock())
             self.assertEqual((i/config.PENDING).read_bytes(),old)
             self.assertEqual((i/config.PENDING).stat().st_mode&0o777,0o600)
+
+    def test_application_configuration_validation_is_profile_specific(self):
+        env={'BIND_IP':'127.0.0.1','TASK_URL':'http://127.0.0.1:18088/'}
+        services={'vikunja':{
+            'environment':{
+                'VIKUNJA_SERVICE_ENABLEREGISTRATION':'false',
+                'VIKUNJA_SERVICE_PUBLICURL':env['TASK_URL'],
+            },
+            'ports':[{'host_ip':'127.0.0.1','published':'18088'}],
+        },'vikunja-db':{}}
+        runtime={name:{'running':True,'health':'healthy','restart':'unless-stopped'}
+                 for name in ('vikunja','vikunja-db')}
+        self.assertEqual(config.configuration_issues(env,'tasks',services,runtime),[])
+        services['vikunja']['environment']['VIKUNJA_SERVICE_ENABLEREGISTRATION']='true'
+        services['vikunja']['ports'][0]['host_ip']='0.0.0.0'
+        issues=config.configuration_issues(env,'tasks',services,runtime)
+        self.assertEqual(issues,['non-loopback-port','security-setting'])
+
+    def test_disabled_application_validation_checks_durable_runtime_state(self):
+        services={'uptime-kuma':{'ports':[{'host_ip':'127.0.0.1'}]}}
+        stopped={'uptime-kuma':{'running':False,'health':'none','restart':'unless-stopped'}}
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'monitor',services,stopped,{'monitor'}),[])
+        running={'uptime-kuma':{**stopped['uptime-kuma'],'running':True}}
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'monitor',services,running,{'monitor'}),
+            ['disabled-service-running'])
+
+    def test_provider_validation_checks_credentials_privacy_and_read_only_companion(self):
+        services={
+            'slskd':{'environment':{
+                'SLSKD_NO_HTTPS':'true','SLSKD_REMOTE_CONFIGURATION':'false',
+                'SLSKD_SHARED_DIR':'/shares','SLSKD_SLSK_USERNAME':'owner',
+                'SLSKD_SLSK_PASSWORD':'private','SLSKD_API_KEY':'private-key'},
+                'ports':[{'host_ip':'127.0.0.1'}]},
+            'invidious':{'environment':{'INVIDIOUS_CONFIG':json.dumps({
+                'registration_enabled':False,'statistics_enabled':False,
+                'invidious_companion':[{'private_url':'http://invidious-companion:8282/companion'}],
+                'hmac_key':'private','invidious_companion_key':'private'})},
+                'ports':[{'host_ip':'127.0.0.1'}]},
+            'invidious-companion':{'read_only':True,'cap_drop':['ALL']},
+            'invidious-db':{},
+        }
+        runtime={name:{'running':True,'health':'healthy','restart':'unless-stopped'}
+                 for name in ('slskd','invidious','invidious-companion','invidious-db')}
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'soulseek',{'slskd':services['slskd']},
+            {'slskd':runtime['slskd']}),[])
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'invidious',
+            {name:services[name] for name in ('invidious','invidious-companion','invidious-db')},
+            {name:runtime[name] for name in ('invidious','invidious-companion','invidious-db')}),[])
+        services['slskd']['environment']['SLSKD_SLSK_PASSWORD']=''
+        services['invidious']['environment']['INVIDIOUS_CONFIG']=json.dumps({
+            'registration_enabled':True,'statistics_enabled':False})
+        services['invidious-companion']['read_only']=False
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'soulseek',{'slskd':services['slskd']},
+            {'slskd':runtime['slskd']}),['provider-credentials'])
+        self.assertEqual(config.configuration_issues(
+            {'BIND_IP':'127.0.0.1'},'invidious',
+            {name:services[name] for name in ('invidious','invidious-companion','invidious-db')},
+            {name:runtime[name] for name in ('invidious','invidious-companion','invidious-db')}),
+            ['security-setting'])
+
+    def test_validation_endpoint_returns_only_sanitized_issue_codes(self):
+        import service_lifecycle
+        from production_cutover import snapshot
+        with patch.object(service_lifecycle,'checked_call',return_value=json.dumps({
+                'services':{'vaultwarden':{'environment':{'SIGNUPS_ALLOWED':'true','DOMAIN':'secret-url'},
+                                           'ports':[{'host_ip':'0.0.0.0'}]}}})), \
+                patch('production_cutover.snapshot',return_value=[
+                    {'service':'vaultwarden','running':True,'health':'healthy','restart':'unless-stopped'}]):
+            result=config.validate(Path('/unused'),{
+                'BIND_IP':'127.0.0.1','VAULT_DOMAIN':'private-secret'},'passwords')
+        self.assertEqual(result['state'],'needs-review')
+        self.assertEqual(result['issues'],['non-loopback-port','origin-setting','security-setting'])
+        self.assertNotIn('secret',json.dumps(result))

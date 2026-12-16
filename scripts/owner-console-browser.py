@@ -5,13 +5,15 @@ from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent
 token='a'*43
 calls=[]
+photo_installed=False
+validation_review=False
 maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
 ssh_setup_fixture={'schema':1,'agent':'a'*32,'relay_client_key':'fixture-client-public','appliance_host_key':'fixture-host-public'}
 ssh_ready=True
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
-    global ssh_ready
+    global ssh_ready,photo_installed,validation_review
     path=r.request.url.split('jobbi-fixture.test',1)[1]
     assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
@@ -39,10 +41,16 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'services':[{'id':'photos','installed':False,'listed':False,'account':'pending','configurable':True,'dns_password_needed':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False}]}
         elif q['action']=='install-service':
             assert q=={'action':'install-service','group':'photos','consent':True,'dns_password':''}
+            photo_installed=True
             payload={'state':'installed','group':'photos','account_setup_required':True}
+        elif q['action']=='validate-service-configuration':
+            assert q=={'action':'validate-service-configuration','group':'photos','consent':True}
+            payload=({'state':'needs-review','group':'photos','issues':['non-loopback-port']}
+                     if validation_review else
+                     {'state':'validated','group':'photos','issues':[]})
         elif q['action']=='status':payload={'data_free_percent':65,'ram_gib':{'MemAvailable':4},'alerts':[],'services':[{'Service':'backend','State':'running','Health':'healthy'}]}
         elif q['action']=='list':payload={'users':[{'id':2,'username':'fixture','isAdmin':False,'disabled':False}]}
         elif q['action']=='support-bundle':payload={'schema':1,'kind':'jobbi-owner-support'}
@@ -155,6 +163,18 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#serviceInstall').click()
     expect(page.locator('#serviceLifecycleResult')).to_contain_text('Installed; finish account setup')
     expect(page.locator('#diagnosticsRefresh')).to_be_enabled()
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceValidate').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('Configuration validated')
+    assert {'action':'management','request':{'action':'validate-service-configuration','group':'photos','consent':True}} in calls
+    validation_review=True
+    page.locator('#lang').click()
+    expect(page.locator('#serviceValidate')).to_have_text('Validar configuración')
+    expect(page.get_by_role('button',name='Eventos recientes',exact=True)).to_be_visible()
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceValidate').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('La configuración requiere revisión: un puerto de servicio no está limitado a la interfaz local')
+    page.locator('#lang').click()
+    expect(page.locator('#serviceValidate')).to_have_text('Validate configuration')
+    expect(page.get_by_role('button',name='Recent events',exact=True)).to_be_visible()
     page.locator('#accountUsername').fill('fixture_both')
     page.locator('#accountPassword').fill('fixture-files-password')
     page.locator('#accountIncludeOther').check()

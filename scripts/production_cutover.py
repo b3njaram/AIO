@@ -141,6 +141,15 @@ def verify_vendor_readiness(i):
                 if status.get('res')!='pong':raise ValueError('Immich not ready')
 def routes(cfg):
     return {x['id']:x.get('url','') for x in cfg['apps']}
+
+def verify_disabled_state(source,target,source_rows):
+    source_state=disabled(source)
+    if source_state!=disabled(target):
+        raise ValueError('Backup disabled profile selection differs from production')
+    if source_state and not lifecycle_ready(source,source_rows,health=False):
+        raise ValueError('Source enabled/disabled service state differs')
+    return source_state
+
 def rebind(source,target,archived_env,archived_cfg):
     """Preserve archived secrets and active host endpoints; change only network identity."""
     live=env(source);restored=env(target)
@@ -272,7 +281,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         compare(target)
         current_source=snapshot(source);tr=snapshot(target)
         sr=update_rows if update else current_source
-        if disabled(source) and not lifecycle_ready(source,sr,health=False):raise ValueError('Source enabled/disabled service state differs')
+        verify_disabled_state(source,target,sr)
         if any(x['running'] for x in tr) or (update and (any(x['running'] or x['restart']!='no' for x in current_source) or {x['id'] for x in current_source}!={x['id'] for x in sr})) or (not update and not any(x['running'] for x in sr)):raise ValueError('Source/candidate runtime state differs')
         # Preflight production origin compatibility before any service interruption.
         live=env(source);cfg=json.loads((source/'dashboard.json').read_text())

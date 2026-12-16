@@ -25,7 +25,7 @@ from recovery_fs import read_record
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = '.service-install-pending.json'
-from service_disabled import GROUPS, read as disabled, write as set_disabled
+from service_disabled import GROUPS, PROVIDERS, read as disabled, write as set_disabled
 import service_retained as retained
 SOURCE = {'music': 'navidrome', 'movies': 'movies'}
 PHASES = ('prepared', 'created', 'initialized', 'started')
@@ -69,7 +69,11 @@ def profiles(e):
 
 
 def ids(group):
-    return {group, 'navidrome'} if group == 'music' else {group}
+    if group == 'music':
+        return {group, 'navidrome'}
+    if group in PROVIDERS:
+        return {group}
+    return {group}
 
 
 def entries(group, e):
@@ -622,11 +626,11 @@ def handle(i, request):
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'configure-dns-password') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     e, cfg, release, reason = context(i)
-    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     state = pending(i)
     if action in ('install-service', 'resume-service-install'):
@@ -652,6 +656,9 @@ def handle(i, request):
         return reinstall(i, group, e, cfg)
     if group in retained.read(i):
         raise ValueError('Reinstall the application before managing it')
+    if action == 'validate-service-configuration':
+        from service_configuration import validate
+        return validate(i,e,group)
     if action == 'test-service-connection':
         if group in disabled(i):raise ValueError('Enable the application before connection testing')
         from service_configuration import test

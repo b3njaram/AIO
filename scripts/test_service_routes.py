@@ -27,6 +27,21 @@ class RouteTests(unittest.TestCase):
         self.assertEqual(cmd.call_args_list[0].args[0],['tailscale','serve','--https=19449','off'])
         self.assertEqual(cmd.call_args_list[1].args[0],['tailscale','serve','--bg','--https=19449','http://127.0.0.1:8081'])
         self.assertEqual(active,self.full)
+    def test_provider_route_plan_uses_only_selected_private_provider(self):
+        i=Path('/instance')
+        before={'instance':str(i),'host':self.host,'routes':{
+            'dashboard':{'port':19443},'music':{'port':19444}}}
+        e={'BIND_IP':'127.0.0.1','DASH_PORT':'18080','MUSIC_PORT':'18081'}
+        invidious=route.route_plan(i,e,{'apps':[{'id':'music'},{'id':'invidious'}]},
+                                   before,route.adapter())
+        self.assertEqual(invidious['invidious']['url'],
+                         'https://home.example.ts.net:19453')
+        self.assertNotIn('soulseek',invidious)
+        soulseek=route.route_plan(i,e,{'apps':[{'id':'music'},{'id':'soulseek'}]},
+                                  before,route.adapter())
+        self.assertEqual(soulseek['soulseek']['url'],
+                         'https://home.example.ts.net:19454')
+        self.assertNotIn('invidious',soulseek)
     def test_public_funnel_refused_before_mutation(self):
         a=route.adapter()
         with patch.object(route,'serve_status',return_value={'AllowFunnel':{'public':True}}),patch.object(route.subprocess,'run') as cmd:

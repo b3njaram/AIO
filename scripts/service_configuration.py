@@ -9,11 +9,26 @@ from recovery_fs import read_record
 from private_origins import atomic_write
 
 PENDING = '.service-config-pending.json'
+from service_disabled import GROUPS, PROVIDERS, read as disabled
 PROBES = {
     'music': ('MUSIC_PORT','/api/status'), 'movies': ('MOVIE_PORT','/'),
     'photos': ('PHOTO_PORT','/api/server/ping'), 'files': ('CLOUD_PORT','/status.php'),
     'passwords': ('VAULT_PORT','/alive'), 'tasks': ('TASK_PORT','/'),
     'dns': ('DNS_WEB_PORT','/admin/'), 'monitor': ('MONITOR_PORT','/'),
+}
+CONFIGURATION = {
+    'music': {'jobbi-music': {'ENABLE_ACCOUNT_MANAGEMENT': 'false'}},
+    'movies': {},
+    'photos': {},
+    'files': {},
+    'passwords': {'vaultwarden': {'SIGNUPS_ALLOWED': 'false'}},
+    'tasks': {'vikunja': {'VIKUNJA_SERVICE_ENABLEREGISTRATION': 'false'}},
+    'dns': {'pihole': {'FTLCONF_dhcp_active': 'false'}},
+    'monitor': {},
+    'soulseek': {'slskd': {'SLSKD_NO_HTTPS': 'true',
+                           'SLSKD_REMOTE_CONFIGURATION': 'false',
+                           'SLSKD_SHARED_DIR': '/shares'}},
+    'invidious': {},
 }
 
 
@@ -46,6 +61,106 @@ def test(e,group):
     if 200<=status<300:return {'state':'reachable','group':group}
     if 300<=status<400 or status in (401,403):return {'state':'login-required','group':group}
     return {'state':'unreachable','group':group}
+
+
+def _environment(service):
+        values = service.get('environment') or {}
+        if isinstance(values, dict):
+            return {key: str(value) for key, value in values.items()}
+        if isinstance(values, list):
+            result = {}
+            for item in values:
+                if isinstance(item, str) and '=' in item:
+                    key, value = item.split('=', 1)
+                    result[key] = value
+            return result
+        return {}
+
+
+def configuration_issues(e, group, services, runtime, disabled_groups=()):
+        """Return sanitized issue codes for a fixed service's runtime contract."""
+        members = GROUPS.get(group, PROVIDERS.get(group))
+        if members is None:
+            raise ValueError('Unsupported application')
+        issues = set()
+        if e.get('BIND_IP') != '127.0.0.1':
+            issues.add('non-loopback-instance')
+        if not isinstance(services, dict) or not isinstance(runtime, dict):
+            raise ValueError('Application configuration unavailable')
+        if not members <= services.keys():
+            issues.add('missing-service-definition')
+        if not members <= runtime.keys():
+            issues.add('missing-container')
+        is_disabled = group in disabled_groups
+        for name in members & services.keys():
+            definition = services[name]
+            if not isinstance(definition, dict):
+                issues.add('invalid-service-definition')
+                continue
+            for binding in definition.get('ports') or []:
+                if not isinstance(binding, dict) or binding.get('host_ip') != '127.0.0.1':
+                    issues.add('non-loopback-port')
+            settings = _environment(definition)
+            for key, expected in CONFIGURATION.get(group, {}).get(name, {}).items():
+                if settings.get(key) != expected:
+                    issues.add('security-setting')
+            if group=='soulseek' and name=='slskd' and any(
+                    not settings.get(key) for key in
+                    ('SLSKD_SLSK_USERNAME','SLSKD_SLSK_PASSWORD','SLSKD_API_KEY')):
+                issues.add('provider-credentials')
+            if group=='invidious' and name=='invidious':
+                try:
+                    provider_config=json.loads(settings['INVIDIOUS_CONFIG'])
+                except (KeyError,TypeError,ValueError):
+                    issues.add('invalid-service-definition')
+                else:
+                    if (provider_config.get('registration_enabled') is not False or
+                            provider_config.get('statistics_enabled') is not False or
+                            provider_config.get('invidious_companion') !=
+                            [{'private_url':'http://invidious-companion:8282/companion'}] or
+                            not provider_config.get('hmac_key') or
+                            not provider_config.get('invidious_companion_key')):
+                        issues.add('security-setting')
+            if group=='invidious' and name=='invidious-companion':
+                if definition.get('read_only') is not True or 'ALL' not in definition.get('cap_drop',[]):
+                    issues.add('security-setting')
+            if group == 'music' and name == 'jobbi-music':
+                if e.get('MUSIC_HTTPS') == 'true' and settings.get('PUBLIC_HTTPS') != 'true':
+                    issues.add('https-setting')
+            if group == 'movies' and name == 'backend':
+                if e.get('MOVIE_HTTPS') == 'true' and settings.get('JOBBI_PRIVATE_HTTPS') != 'true':
+                    issues.add('https-setting')
+            if group == 'passwords' and name == 'vaultwarden':
+                if settings.get('DOMAIN') != e.get('VAULT_DOMAIN'):
+                    issues.add('origin-setting')
+            if group == 'tasks' and name == 'vikunja':
+                if settings.get('VIKUNJA_SERVICE_PUBLICURL') != e.get('TASK_URL'):
+                    issues.add('origin-setting')
+        for name in members & runtime.keys():
+            row = runtime[name]
+            if not isinstance(row, dict):
+                issues.add('invalid-runtime-state')
+                continue
+            if is_disabled:
+                if row.get('running') is not False:
+                    issues.add('disabled-service-running')
+            elif row.get('running') is not True:
+                issues.add('service-not-running')
+            elif row.get('health', 'none') not in ('none', 'healthy'):
+                issues.add('service-unhealthy')
+            if row.get('restart') not in (None, 'unless-stopped'):
+                issues.add('restart-policy')
+        return sorted(issues)
+
+
+def validate(instance, e, group):
+        from service_lifecycle import checked_call
+        from production_cutover import snapshot
+        services = json.loads(checked_call(instance, 'config', '--format', 'json'))['services']
+        runtime = {row['service']: row for row in snapshot(instance)}
+        issues = configuration_issues(e, group, services, runtime, disabled(instance))
+        return {'state': 'validated' if not issues else 'needs-review',
+                'group': group, 'issues': issues}
 
 
 def dns_authenticated(e,password):

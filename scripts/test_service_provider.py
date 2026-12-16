@@ -13,6 +13,28 @@ class ProviderTests(unittest.TestCase):
                       {'group':'invalid','action':'install-service','consent':True}):
                 with self.assertRaises(ValueError):provider.handle(Path('/unused'),q)
             env.assert_not_called()
+    def test_soulseek_network_credentials_are_validated_before_appliance_access(self):
+        for username,password in (('', 'password'),('valid_name',''),('valid_name','bad\npassword')):
+            with patch.object(provider,'env') as env:
+                with self.assertRaises(ValueError):
+                    provider.handle(Path('/unused'),{'action':'install-service','group':'soulseek',
+                        'consent':True,'dns_password':'','network_username':username,
+                        'network_password':password})
+                env.assert_not_called()
+    def test_soulseek_install_passes_explicit_network_credentials_to_transaction(self):
+        i=Path('/unused')
+        credentials={'username':'owner_name','password':'network-secret'}
+        with patch.object(provider,'env',return_value={'COMPOSE_PROFILES':'music'}), \
+                patch('service_lifecycle.record',return_value={'apps':[]}), \
+                patch.object(provider,'eligible',return_value=True), \
+                patch.object(provider,'state',return_value=None), \
+                patch.object(provider,'overlay',return_value={'services':{}}), \
+                patch.object(provider,'install',return_value={'state':'installed'}) as install:
+            result=provider.handle(i,{'action':'install-service','group':'soulseek','consent':True,
+                'dns_password':'','network_username':credentials['username'],
+                'network_password':credentials['password']})
+        self.assertEqual(result,{'state':'installed'})
+        self.assertEqual(install.call_args.args,(i,{'COMPOSE_PROFILES':'music'},'soulseek',credentials))
     def test_groups_and_private_pending_are_independent(self):
         with tempfile.TemporaryDirectory() as root:
             i=Path(root)
@@ -24,3 +46,44 @@ class ProviderTests(unittest.TestCase):
     def test_public_or_recovery_bindings_are_rejected(self):
         e={'BIND_IP':'0.0.0.0','OWNER_UID':'1000','COMPOSE_PROFILES':'music'}
         self.assertFalse(provider.eligible(Path('/unused'),e,{'apps':[]}))
+
+    def test_graphical_configuration_validation_dispatches_for_provider(self):
+        i=Path('/unused')
+        expected={'state':'validated','group':'invidious','issues':[]}
+        with patch.object(provider,'env',return_value={'COMPOSE_PROFILES':'music'}), \
+                patch('service_lifecycle.record',return_value={'apps':[]}), \
+                patch.object(provider,'eligible',return_value=True), \
+                patch.object(provider,'state',return_value=None), \
+                patch.object(provider,'overlay',return_value={
+                    'services':{name:{} for name in PROVIDERS['invidious']}}), \
+                patch.object(provider,'disabled',return_value=set()), \
+                patch.object(provider.retained,'read',return_value={}), \
+                patch('service_configuration.validate',return_value=expected) as validate:
+            result=provider.handle(i,{'action':'validate-service-configuration',
+                                      'group':'invidious','consent':True})
+        self.assertEqual(result,expected)
+        validate.assert_called_once_with(i,{'COMPOSE_PROFILES':'music'},'invidious')
+
+    def test_graphical_retirement_reconciles_only_its_journaled_route(self):
+        i=Path('/unused')
+        cfg={'apps':[{'id':'music'},provider.APP_ROWS['soulseek']]}
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/'.private-serve.json').write_text('{}')
+            with patch.object(provider,'env',return_value={'COMPOSE_PROFILES':'music'}), \
+                    patch('service_lifecycle.record',return_value=cfg), \
+                    patch.object(provider,'eligible',return_value=True), \
+                    patch.object(provider,'state',return_value=None), \
+                    patch.object(provider,'overlay',return_value={
+                        'services':{name:{} for name in PROVIDERS['soulseek']}}), \
+                    patch.object(provider,'disabled',return_value=set()), \
+                    patch.object(provider.retained,'read',return_value={}), \
+                    patch('service_routes.transition',return_value={'state':'retired'}) as transition, \
+                    patch.object(provider,'_power') as power:
+                result=provider.handle(i,{'action':'retire-service','group':'soulseek','consent':True})
+        self.assertEqual(result,{'state':'retired'})
+        args=transition.call_args.args
+        self.assertEqual(args[:5],(i,{'COMPOSE_PROFILES':'music'},cfg,'soulseek',False))
+        self.assertEqual(args[5],[provider.APP_ROWS['soulseek']])
+        self.assertTrue(callable(args[6]))
+        self.assertTrue(callable(args[7]))
+        power.assert_not_called()

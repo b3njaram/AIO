@@ -16,6 +16,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(s['slskd']['build']['dockerfile'],'Dockerfile.slskd')
         self.assertIn('/shares:ro',s['slskd']['volumes'][1])
         self.assertEqual(s['jobbi-music']['environment']['SLSKD_API_KEY'],a['api_key'])
+    def test_owner_supplied_network_credentials_are_kept_separate_from_ui_secrets(self):
+        network={'username':'owner_name','password':'network-secret'}
+        c=credentials(network)
+        s=soulseek(Path('/srv/jobbi-data/laptop-test'),1000,1000,c)
+        self.assertEqual(s['slskd']['environment']['SLSKD_SLSK_USERNAME'],'owner_name')
+        self.assertEqual(s['slskd']['environment']['SLSKD_SLSK_PASSWORD'],'network-secret')
+        self.assertNotEqual(c['api_key'],network['password'])
+        self.assertEqual(s['slskd']['environment']['SLSKD_PASSWORD'],c['ui_password'])
     @unittest.skipUnless(shutil.which('node'), 'Node is required to run the exact container probe')
     def test_soulseek_requires_authenticated_server_state(self):
         for connected, authenticated in ((True, False), (False, True), (True, True)):

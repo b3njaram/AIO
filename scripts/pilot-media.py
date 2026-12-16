@@ -24,7 +24,7 @@ def main():
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
         apply_provider(i,e,a,public)
 
-def apply_provider(i,e,a,public):
+def apply_provider(i,e,a,public,network_credentials=None):
     # Call only under the original operator's exclusive appliance lock.
     overlay=i/'deployment/pilot-media.json';state=i/'data/pilot-media';ctl=['bash',str(ROOT/'scripts/ctl.sh'),str(i)]
     config=existing_media(overlay,state,a.soulseek,bool(a.invidious_manifest))
@@ -32,7 +32,7 @@ def apply_provider(i,e,a,public):
     services=[]
     if a.soulseek:
         for folder in ('slskd','shares','downloads','incomplete'):(state/folder).mkdir(mode=0o700)
-        c=credentials();atomic_write(state/'soulseek.json',json.dumps(c).encode(),0o600)
+        c=credentials(network_credentials);atomic_write(state/'soulseek.json',json.dumps(c).encode(),0o600)
         merge_services(config,soulseek(i,int(e['OWNER_UID']),int(e['OWNER_GID']),c))
         target=i/'sources/navidrome/jobbi-music/server/index.js'
         module=target.with_name('jobbi-local-transfers.mjs')
