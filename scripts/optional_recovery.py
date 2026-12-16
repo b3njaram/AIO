@@ -14,11 +14,12 @@ def read(i,name,limit=65536):
     return json.loads(p.read_text())
 def present(i,name):
     return (i/name).exists() or (i/name).is_symlink()
-def validate(i,source=None):
+def validate(i,source=None,provider_pending=False):
     """Compare against generated schema; do not accept arbitrary Compose mounts."""
     source=Path(source or i)
     e=dict(x.split('=',1) for x in (i/'.env').read_text().splitlines() if '=' in x)
-    if present(i,'.pilot-dns-native-pending') or present(i,'.owner-tmdb-pending') or present(i,'.service-install-pending.json'):raise ValueError('Incomplete provider or credential transaction')
+    if present(i,'.pilot-dns-native-pending') or present(i,'.owner-tmdb-pending') or present(i,'.service-install-pending.json') or present(i,'.service-route-pending.json') or present(i,'.service-config-pending.json'):raise ValueError('Incomplete provider or credential transaction')
+    if not provider_pending and present(i,'.service-provider-pending.json'):raise ValueError('Incomplete optional provider transaction')
     if present(i,DNS) or present(i,'data/pilot-pihole'):
         raise ValueError('Legacy experimental DNS requires migration to native Pi-hole')
     if not present(i,MEDIA):

@@ -104,7 +104,7 @@ mapfile -t RUNNING <<< "$SERVICES"
 PYTHONPATH="$ROOT/scripts" python3 - "$INSTANCE" "${RUNNING[@]}" <<'PY_GUARD'
 import sys
 from pathlib import Path
-from service_disabled import read, GROUPS
+from service_disabled import read, ALL_GROUPS as GROUPS
 if any(GROUPS[group] & set(sys.argv[2:]) for group in read(Path(sys.argv[1]))):
     sys.exit('Disabled application still running; reconcile disable before backup')
 PY_GUARD

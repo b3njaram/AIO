@@ -239,7 +239,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
         lock(source,stack);lock(target,stack)
         mark=private_json(target/MARK)
         if mark.get('source')!=source.name or mark.get('state')!='ready':raise ValueError('Select a completed restored candidate')
-        if any(member_exists(x/n) for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending','.service-install-pending.json')) or member_exists(target/'.upgrade-hold.json'):raise ValueError('Resolve existing maintenance')
+        if any(member_exists(x/n) for x in (source,target) for n in ('.backup-running-services',HOLD,'.owner-tmdb-pending','.pilot-dns-native-pending','.service-install-pending.json','.service-route-pending.json','.service-config-pending.json','.service-provider-pending.json')) or member_exists(target/'.upgrade-hold.json'):raise ValueError('Resolve existing maintenance')
         if retained(source)!=retained(target):raise ValueError('Backup retained service image inventory differs from production')
         if disabled(source)!=disabled(target):raise ValueError('Backup disabled profile selection differs from production')
         update=update_rows is not None

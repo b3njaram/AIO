@@ -23,7 +23,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=()=>{es=!es;render()};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceConfigure').reset();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -220,7 +220,7 @@ $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
  buildBulkAccounts();
- const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma',soulseek:'Soulseek',invidious:'Invidious'};
  const groups=(managementCaps.installed_apps||[]).filter(id=>Object.hasOwn(appNames,id));
  $('appPowerGroup').replaceChildren(...groups.map(id=>new Option(appNames[id],id)));$('appPower').hidden=!groups.length;
  $('appPowerState').textContent='';
@@ -619,45 +619,51 @@ function renderServiceLifecycle(){
  ['serviceDnsLabel','New Pi-hole admin password','Nueva contraseña de Pi-hole'],
  ['serviceInstall','Install','Instalar'],['serviceResume','Resume installation','Reanudar instalación'],
  ['servicePause','Stop interrupted installation','Detener instalación interrumpida'],
+ ['serviceTest','Test connection','Probar conexión'],['serviceDnsRotateLabel','New Pi-hole password','Nueva contraseña de Pi-hole'],['serviceDnsRotateButton','Verify and apply password','Verificar y aplicar contraseña'],
  ['serviceUninstall','Uninstall (keep data)','Desinstalar (conservar datos)'],['serviceReinstall','Reinstall retained application','Reinstalar aplicación conservada'],
  ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
  ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
  ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
  const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
- const blocked=!!serviceCatalog?.blocked, existingBlocked=blocked&&!serviceCatalog?.existing_allowed, pending=serviceCatalog?.pending;
+ const blocked=!!serviceCatalog?.blocked, existingBlocked=row?.provider?!row.provider_allowed:blocked&&!serviceCatalog?.existing_allowed, pending=serviceCatalog?.pending;
  $('serviceCatalogRefresh').disabled=busy;
- $('serviceInstall').disabled=busy||blocked||!row||row.installed||!!pending;
- $('serviceResume').disabled=busy||blocked||!row||pending!==row.id;
+ $('serviceInstall').disabled=busy||(row?.provider?!row.provider_allowed:blocked)||!row||row.installed||!!pending;
+ $('serviceResume').disabled=busy||!row||(row.provider?!row.provider_pending:(blocked||pending!==row.id));
  $('servicePause').disabled=busy||blocked||!row||pending!==row.id;
  $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
  $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
  $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
  $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
+ $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
+ $('serviceDnsSettings').hidden=busy||blocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
  $('serviceDnsRow').hidden=!row?.dns_password_needed;
  $('serviceConfigure').hidden=existingBlocked||!!pending||!row?.installed||!row.listed||row.disabled||!row.configurable||row.account!=='pending';
  $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
  $('serviceConfigureButton').disabled=busy;
  if(!busy)showServiceProgress(serviceCatalog?.phase);
- $('serviceCatalogState').textContent=blocked&&!serviceCatalog?.existing_allowed?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+ $('serviceCatalogState').textContent=row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
 }
 async function refreshServiceCatalog(){
  const old=$('serviceGroup').value;
  serviceCatalog=await managementApi({action:'service-catalog'});
- const names={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ const names={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma',soulseek:'Soulseek',invidious:'Invidious'};
  $('serviceGroup').replaceChildren(...serviceCatalog.services.map(r=>new Option(names[r.id],r.id)));
  if(serviceCatalog.pending)$('serviceGroup').value=serviceCatalog.pending;
  else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
  renderServiceLifecycle();
 }
-$('serviceGroup').onchange=()=>{$('serviceDns').value='';$('serviceConfigure').reset();renderServiceLifecycle()};
+$('serviceGroup').onchange=()=>{$('serviceDns').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
 $('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
 function showServiceProgress(phase){
- const labels={prepared:tr('Plan saved; preparing images and containers.','Plan guardado; preparando imágenes y contenedores.'),created:tr('Containers created; initializing storage.','Contenedores creados; inicializando almacenamiento.'),initialized:tr('Storage ready; starting services.','Almacenamiento listo; iniciando servicios.'),started:tr('Services started; verifying health and launcher.','Servicios iniciados; verificando estado y acceso.')};
+ const labels={review:tr('Provider setup interrupted; review or resume the validated configuration.','Configuración del proveedor interrumpida; revisa o reanuda la configuración validada.'),prepared:tr('Plan saved; preparing images and containers.','Plan guardado; preparando imágenes y contenedores.'),created:tr('Containers created; initializing storage.','Contenedores creados; inicializando almacenamiento.'),initialized:tr('Storage ready; starting services.','Almacenamiento listo; iniciando servicios.'),started:tr('Services started; verifying health and launcher.','Servicios iniciados; verificando estado y acceso.')};
  $('serviceProgress').textContent=labels[phase]||'';
 }
 function lifecycleOperation(operation,extras={}){
  const group=$('serviceGroup').value;
- if(!group||!confirm(tr('Apply this service operation? Data is retained.','¿Aplicar esta operación? Los datos se conservan.')))return;
+ if(!group)return;
+ const provider=group==='soulseek'||group==='invidious';
+ const prompt=provider&&operation==='install-service'?tr('Install the isolated provider? This can interrupt Jobbi Music. For Soulseek use only authorized files and approve its independent network account. No public route will be created.','¿Instalar el proveedor aislado? Puede interrumpir Jobbi Music. Para Soulseek usa solo archivos autorizados y aprueba su cuenta de red independiente. No se creará una ruta pública.'):tr('Apply this service operation? Data is retained.','¿Aplicar esta operación? Los datos se conservan.');
+ if(!confirm(prompt))return;
  action(async()=>{
   $('serviceLifecycleResult').textContent=tr('Operation in progress. Do not retry.','Operación en curso. No reintentes.');
   let poll=null, finished=false;
@@ -670,10 +676,10 @@ function lifecycleOperation(operation,extras={}){
   if(['install-service','resume-service-install','pause-service-install'].includes(operation))poll=setInterval(checkProgress,1500);
   try{
    const result=await managementApi({action:operation,group,consent:true,...extras});
-   const states={uninstalled:tr('Uninstalled; application data and images retained.','Desinstalado; datos e imágenes conservados.'),reinstalled:tr('Reinstalled; enable to start.','Reinstalado; habilita para iniciar.'),paused:tr('Stopped; data retained. Resume installation to finish recovery.','Detenido; datos conservados. Reanuda la instalación para completar la recuperación.'),installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):tr('Installed; DNS remains local.','Instalado; DNS permanece local.'),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
+   const states={reachable:tr('Application is reachable.','La aplicación responde.'),'login-required':tr('Application responds; login required.','La aplicación responde; inicia sesión.'),unreachable:tr('Connection test failed.','Falló la prueba de conexión.'),'settings-saved':tr('Settings applied and verified.','Configuración aplicada y verificada.'),uninstalled:tr('Uninstalled; application data and images retained.','Desinstalado; datos e imágenes conservados.'),reinstalled:tr('Reinstalled; enable to start.','Reinstalado; habilita para iniciar.'),paused:tr('Stopped; data retained. Resume installation to finish recovery.','Detenido; datos conservados. Reanuda la instalación para completar la recuperación.'),installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):(['soulseek','invidious'].includes(result.group)?tr('Provider installed; test connection.','Proveedor instalado; prueba la conexión.'):tr('Installed; DNS remains local.','Instalado; DNS permanece local.')),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
    $('serviceLifecycleResult').textContent=states[result.state]||tr('Operation completed.','Operación completada.');
   }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
-  finally{finished=true;if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceConfigure').reset();try{await refreshServiceCatalog()}catch{}}
+  finally{finished=true;if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
   try{await loadManagement()}catch{}
  });
 }
@@ -681,6 +687,8 @@ $('serviceInstall').onclick=()=>lifecycleOperation('install-service',{dns_passwo
 $('serviceResume').onclick=()=>lifecycleOperation('resume-service-install',{dns_password:$('serviceDns').value});
 $('servicePause').onclick=()=>lifecycleOperation('pause-service-install');
 $('serviceRetire').onclick=()=>lifecycleOperation('retire-service');
+$('serviceTest').onclick=()=>lifecycleOperation('test-service-connection');
+$('serviceDnsSettings').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-dns-password',{password:$('serviceDnsRotate').value})};
 $('serviceUninstall').onclick=()=>lifecycleOperation('uninstall-service');
 $('serviceReinstall').onclick=()=>lifecycleOperation('reinstall-service');
 $('serviceRestore').onclick=()=>lifecycleOperation('restore-service');

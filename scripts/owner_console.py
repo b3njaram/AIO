@@ -158,11 +158,15 @@ def operate(i,data):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json','.app-update-intent.json','.service-install-pending.json')):raise ValueError('Maintenance in progress')
+            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json','.app-update-intent.json','.service-provider-pending.json','.service-config-pending.json','.service-route-pending.json','.service-install-pending.json')):raise ValueError('Maintenance in progress')
             return handle(client(i,environment(i)),data['request'])
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json','.service-config-pending.json','.service-route-pending.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if (i/'.service-provider-pending.json').exists() or (i/'.service-provider-pending.json').is_symlink():
+            q=data.get('request',{})
+            if action!='management' or not isinstance(q,dict) or not (q=={'action':'service-catalog'} or (q.get('action')=='resume-service-install' and q.get('group') in ('soulseek','invidious'))):
+                raise ValueError('Resume or review the provider installation first')
         if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
             if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install'):
                 raise ValueError('Resume the interrupted service installation first')

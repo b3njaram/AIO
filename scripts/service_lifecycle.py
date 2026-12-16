@@ -120,6 +120,16 @@ def existing_native_allowed(i,e,cfg):
     return e.get('MUSIC_HTTPS')=='false' and e.get('MOVIE_HTTPS')=='false'
 
 
+def existing_routed_allowed(i,e,cfg):
+    # Only the instance's already approved, exact Tailscale route journal.
+    if e.get('BIND_IP')!='127.0.0.1' or not (i/'.private-serve.json').is_file():return False
+    try:
+        from service_routes import check
+        check(i,e,cfg)
+        return True
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):return False
+
+
 def context(i):
     e = env(i)
     cfg = record(i, 'dashboard.json')
@@ -130,6 +140,9 @@ def context(i):
 def progress(i):
     # Only non-secret journal fields are returned; safe during an active lock.
     state = pending(i)
+    if not state:
+        from service_provider import state as provider_state
+        state=provider_state(i)
     return {'group': state['group'], 'phase': state['phase']} if state else {'group': None, 'phase': None}
 
 
@@ -141,14 +154,16 @@ def catalog(i):
     accounts = account_status(i)
     stopped = disabled(i)
     removed = retained.read(i)
-    return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg), 'pending': state['group'] if state else None,
+    from service_provider import catalog as provider_catalog
+    providers=provider_catalog(i,e,cfg)
+    return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
             'phase': state['phase'] if state else None,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
                           'dns_password_needed': k == 'dns' and k not in installed}
-                         for k in GROUPS]}
+                         for k in GROUPS]+providers}
 
 
 def checked_call(i, *args, timeout=120):
@@ -446,6 +461,17 @@ def visibility(i, group, e, cfg, show):
     if not members <= current.keys():
         raise ValueError('Missing existing containers; review locally')
     dependency_check(definitions(i), members, current, show)
+    if (i/'.private-serve.json').exists():
+        from service_routes import transition
+        def power(start):
+            if start:execute(i,'start',*sorted(members),timeout=180)
+            else:execute(i,'stop','--timeout','20',*sorted(members),timeout=180)
+            after=rows(i)
+            if any(n not in after or after[n]['id']!=current[n]['id'] or after[n]['running']!=start for n in members):
+                raise ValueError('Application state differs')
+        if any(current[n]['running']==show for n in members):
+            raise ValueError('Require coherent prior running state')
+        return transition(i,e,cfg,group,show,entries(group,e),power,lambda value:publish(i,value))
     # Record disable before stopping any service; a crash cannot allow a
     # subsequent ordinary Compose start to silently re-enable the group.
     prior = disabled(i)
@@ -465,22 +491,34 @@ def visibility(i, group, e, cfg, show):
         apps = [a for a in cfg['apps'] if a['id'] not in ids(group)]
         publish(i, {**cfg, 'apps': apps + (entries(group, e) if show else [])})
     except (OSError, ValueError, subprocess.SubprocessError):
-        # On failed enable retain disable intent and stop any partially
-        # started members. A failed disable retains intent for explicit retry.
-        set_disabled(i, prior | {group})
-        execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
+        # Restore a coherent previously active group after a failed retirement.
+        # If recovery itself fails, fail closed with the durable disable guard.
+        if not show and group not in prior and all(current[n]['running'] for n in members):
+            try:
+                set_disabled(i, prior)
+                execute(i, 'start', *sorted(members), timeout=180)
+                after=rows(i)
+                if any(after[n]['id']!=current[n]['id'] or not after[n]['running'] for n in members):
+                    raise ValueError('Retirement rollback could not be verified')
+            except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+                set_disabled(i, prior | {group})
+                execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
+                raise
+        else:
+            set_disabled(i, prior | {group})
+            execute(i, 'stop', '--timeout', '20', *sorted(members), timeout=180)
         raise
     return {'state': 'restored' if show else 'retired', 'group': group}
 
 
-def uninstall(i, group, cfg):
+def uninstall(i, group, cfg, members=None):
     # Require explicit retirement first: no application writes, no route
     # activation, and launcher hidden before the first container is removed.
     if group not in disabled(i) or ids(group) & {app['id'] for app in cfg['apps']}:
         raise ValueError('Disable the application before uninstalling')
     current = rows(i)
     state = retained.read(i)
-    members = GROUPS[group]
+    members = GROUPS[group] if members is None else members
     dependency_check(definitions(i), members, current, False)
     if any(current[n]['running'] for n in members & current.keys()):
         raise ValueError('Application must be stopped before uninstall')
@@ -495,11 +533,11 @@ def uninstall(i, group, cfg):
     return {'state': 'uninstalled', 'group': group}
 
 
-def reinstall(i, group, e, cfg):
+def reinstall(i, group, e, cfg, members=None):
     state = retained.read(i)
     if group not in state:
         raise ValueError('No retained application to reinstall')
-    members = GROUPS[group]
+    members = GROUPS[group] if members is None else members
     before = rows(i)
     if any(before[n]['running'] for n in members & before.keys()):
         raise ValueError('Unexpected running retained container')
@@ -561,17 +599,22 @@ def handle(i, request):
         return catalog(i)
     action = request.get('action')
     group = request.get('group')
+    from service_disabled import PROVIDERS
+    if isinstance(group,str) and group in PROVIDERS:
+        from service_provider import handle as provider_handle
+        return provider_handle(i,request)
     fields = {'action', 'group', 'consent'}
     if action in ('install-service', 'resume-service-install'):
         fields.add('dns_password')
+    if action == 'configure-dns-password':fields.add('password')
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'configure-dns-password') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     e, cfg, release, reason = context(i)
-    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service') and existing_native_allowed(i,e,cfg)):
+    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     state = pending(i)
     if action in ('install-service', 'resume-service-install'):
@@ -591,6 +634,14 @@ def handle(i, request):
         return reinstall(i, group, e, cfg)
     if group in retained.read(i):
         raise ValueError('Reinstall the application before managing it')
+    if action == 'test-service-connection':
+        if group in disabled(i):raise ValueError('Enable the application before connection testing')
+        from service_configuration import test
+        return test(e,group)
+    if action == 'configure-dns-password':
+        if group!='dns' or group in disabled(i):raise ValueError('Enable native DNS before password rotation')
+        from service_configuration import rotate_dns
+        return rotate_dns(i,e,request['password'],execute)
     if action == 'configure-service':
         if group in disabled(i):raise ValueError('Enable the application before configuration')
         if not all(isinstance(request[k], str) for k in ('username', 'email', 'password')):

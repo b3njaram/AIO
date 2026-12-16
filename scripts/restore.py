@@ -119,8 +119,9 @@ def main():
     from optional_recovery import validate as validate_optional, relocate, adapters
     config=validate_optional(dest,source)
     if bool(config)!=optional:raise ValueError('Optional recovery metadata mismatch')
-    from service_disabled import read as disabled
-    if not disabled(dest) <= set(env['COMPOSE_PROFILES'].split(',')):
+    from service_disabled import read as disabled, PROVIDERS
+    available_profiles=set(env['COMPOSE_PROFILES'].split(','))|{k for k,v in PROVIDERS.items() if config and v<=config['services'].keys()}
+    if not disabled(dest) <= available_profiles:
         raise ValueError('Disabled service state does not match archived profiles')
     from service_retained import read as retained, remove_stopped
     retained_groups=retained(dest)

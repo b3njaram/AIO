@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 from recovery_fs import read_record, atomic_record
-from service_disabled import GROUPS, read as disabled
+from service_disabled import ALL_GROUPS as GROUPS, read as disabled
 
 NAME = '.service-uninstalled.json'
 ID = re.compile(r'sha256:[a-f0-9]{64}')

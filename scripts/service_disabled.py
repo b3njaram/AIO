@@ -20,6 +20,8 @@ GROUPS = {
     'monitor': {'uptime-kuma'},
 }
 
+PROVIDERS={'soulseek':{'slskd'},'invidious':{'invidious','invidious-db','invidious-companion'}}
+ALL_GROUPS={**GROUPS,**PROVIDERS}
 
 def read(i):
     try:
@@ -28,14 +30,14 @@ def read(i):
         return set()
     if (not isinstance(data, dict) or set(data) != {'schema', 'groups'} or
             data['schema'] != 1 or not isinstance(data['groups'], list) or
-            not all(isinstance(g, str) and g in GROUPS for g in data['groups']) or
+            not all(isinstance(g, str) and g in ALL_GROUPS for g in data['groups']) or
             len(set(data['groups'])) != len(data['groups'])):
         raise ValueError('Invalid disabled service record')
     return set(data['groups'])
 
 
 def write(i, groups):
-    if not groups <= GROUPS.keys():
+    if not groups <= ALL_GROUPS.keys():
         raise ValueError('Invalid disabled service group')
     if groups:
         atomic_record(i / NAME, json.dumps({'schema': 1, 'groups': sorted(groups)}).encode(), 0o600)
@@ -44,7 +46,7 @@ def write(i, groups):
 
 
 def denied_services(i):
-    return {service for group in read(i) for service in GROUPS[group]}
+    return {service for group in read(i) for service in ALL_GROUPS[group]}
 
 
 def ready(i, rows, health=True):
