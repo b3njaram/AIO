@@ -12,13 +12,17 @@ def main():
             page.route('http://jobbi.test/',lambda route:route.fulfill(content_type='text/html',body=html))
             page.route('**/api/config',lambda route:route.fulfill(json={'name':'Jobbi Home · Demo','apps':[{'id':'music','name':'Jobbi Music','en':'Personal music','es':'Música personal','port':18081},{'id':'passwords','name':'Vaultwarden','en':'Password manager','es':'Gestor de contraseñas','url':'https://demo.example.ts.net:19449','note':'HTTPS required','noteEs':'Requiere HTTPS'},{'id':'remote','name':'Tailscale','en':'Private access','es':'Acceso privado'}]}))
             page.route('**/api/status',lambda route:route.fulfill(json={'disk':{'free':4000000000,'total':8000000000,'used':4000000000},'apps':[{'id':'music','state':'reachable'},{'id':'passwords','state':'unavailable'},{'id':'remote','state':'manual'}]}))
+            prefix='https://github.com/b3njaram/jobbi-music/releases/download/home-mobile-42-1/'
+            page.route('**/api/mobile-releases',lambda route:route.fulfill(json={'state':'available','tag':'home-mobile-42-1','android':{'version':'2.0.2','url':prefix+'Jobbi-Home-Music-Android-2.0.2-PREVIEW.apk'},'ios':{'version':'1.2.1','url':prefix+'Jobbi-Home-Music-iOS-1.2.1-UNSIGNED.ipa'},'checksum':prefix+'SHA256SUMS.txt'}))
             from datetime import datetime,timezone
             page.route('**/api/health',lambda route:route.fulfill(json={'at':datetime.now(timezone.utc).isoformat(),'data_free_percent':50,'docker_free_percent':60,'temperature_c':[42],'drives':[{'state':'passed'}],'backup':{'state':'verified'},'updates':{'state':'current'},'monitoring':{'at':datetime.now(timezone.utc).isoformat(),'state':'available','monitors':{'music':{'success_percent':75,'avg_ms':21,'recent':[1,0,1,1]}}},'onboarding':['music'],'power':{'state':'on_battery','charge_percent':80},'notifications':{'active':['raid_degraded','backup_overdue','ups_on_battery']},'storage':{'total_bytes':8000000000000,'free_bytes':4000000000000,'redundancy':{'level':'raid1','state':'degraded','expected':2}}}))
             page.goto('http://jobbi.test/')
             expect(page.locator('#apps .app')).to_have_count(3)
             expect(page.locator('#apps .badge').first).to_contain_text('Reachable')
             expect(page.locator('#statusPage')).to_be_hidden()
-            expect(page.locator('#apps a').nth(1)).to_have_attribute('href','https://demo.example.ts.net:19449')
+            expect(page.locator('[data-app=passwords] a').first).to_have_attribute('href','https://demo.example.ts.net:19449')
+            expect(page.get_by_role('link',name='Android APK 2.0.2 (preview)')).to_have_attribute('href',prefix+'Jobbi-Home-Music-Android-2.0.2-PREVIEW.apk')
+            expect(page.get_by_role('link',name='iPhone IPA 1.2.1 (unsigned)')).to_have_attribute('href',prefix+'Jobbi-Home-Music-iOS-1.2.1-UNSIGNED.ipa')
             page.locator('#appSearch').fill('Vaultwarden')
             expect(page.locator('#apps .app:visible')).to_have_count(1)
             page.locator('#appSearch').fill('')
@@ -51,6 +55,7 @@ def main():
             expect(page.locator('#statusLabel')).to_have_text('Estado del servidor')
             page.locator('#appsTab').click()
             expect(page.locator('#apps .badge').first).to_contain_text('Disponible')
+            expect(page.get_by_role('link',name='IPA iPhone 1.2.1 (sin firmar)')).to_be_visible()
             assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1')
             assert not errors,errors
             page.close()

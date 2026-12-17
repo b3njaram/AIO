@@ -15,3 +15,10 @@ Test both native builds on real devices: login against the customer's HTTPS orig
 ## Owner decision
 
 Official signing and app-store deployment are not planned. Native source remains optional; see CLIENTS.md for the supported browser and compatible third-party client plan. Do not promise unsigned APK/IPA installation or paid developer account services.
+
+
+## Current Home-specific previews
+
+The customer's Jobbi Home dashboard now checks public release metadata from the official `b3njaram/jobbi-music` repository and lists the Android APK, unsigned iPhone IPA, version numbers and SHA-256 checksums on the Music card. It refreshes every five minutes, chooses the newest complete successful native preview release, and does not fall back to old personal builds or expiring Actions artifacts. If either platform has not built, no incomplete release is advertised. No GitHub account or token is needed.
+
+The upstream workflow uses separate Home preview identifiers and a placeholder HTTPS origin under the reserved `.invalid` domain. Customers enter their own approved private music HTTPS address. Android previews are debug-signed and can require reinstalling if the signing cache changes; iOS is unsigned and needs independent signing/provisioning. These are opt-in previews, not certified or production-signed native apps. The supported browser client is unchanged.

@@ -2,6 +2,9 @@ import concurrent.futures
 import json
 import os
 import stat
+import re
+import threading
+import time
 import shutil
 from urllib.parse import urlsplit
 import urllib.request
@@ -55,6 +58,65 @@ def monitoring_status():
     try:
         return read_snapshot(Path('/storage/monitoring.json'),32768)
     except (OSError,ValueError):return {}
+
+# Public metadata only. Never proxy binaries, accept arbitrary repositories,
+# forward credentials, or perform downloads on behalf of the appliance.
+MOBILE_API='https://api.github.com/repos/b3njaram/jobbi-music/releases?per_page=30'
+MOBILE_REPO='https://github.com/b3njaram/jobbi-music/releases'
+_mobile_cache=(0,{'state':'unavailable'})
+_mobile_lock=threading.Lock()
+class NoMobileRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
+def select_mobile_release(releases):
+    if not isinstance(releases,list):return {'state':'unavailable'}
+    candidates=[]
+    for release in releases:
+        if not isinstance(release,dict) or release.get('draft') is not False or release.get('prerelease') is not True:continue
+        tag=release.get('tag_name')
+        if not isinstance(tag,str):continue
+        match=re.fullmatch(r'home-mobile-(\d{1,12})-(\d{1,6})',tag)
+        if not match:continue
+        assets=release.get('assets')
+        if not isinstance(assets,list):continue
+        selected={}
+        prefix=f'{MOBILE_REPO}/download/{tag}/'
+        for asset in assets:
+            if not isinstance(asset,dict) or asset.get('state')!='uploaded':continue
+            name=asset.get('name')
+            if not isinstance(name,str) or asset.get('browser_download_url')!=prefix+name:continue
+            size=asset.get('size')
+            if type(size) is not int or not 0<size<=1024**3:continue
+            a=re.fullmatch(r'Jobbi-Home-Music-Android-(\d{1,5}\.\d{1,5}\.\d{1,5})-PREVIEW\.apk',name)
+            i=re.fullmatch(r'Jobbi-Home-Music-iOS-(\d{1,5}\.\d{1,5}\.\d{1,5})-UNSIGNED\.ipa',name)
+            if a:selected['android']={'version':a.group(1),'url':prefix+name}
+            if i:selected['ios']={'version':i.group(1),'url':prefix+name}
+            if name=='SHA256SUMS.txt':selected['checksum']=prefix+name
+        if not all(k in selected for k in ('android','ios','checksum')):continue
+        candidates.append((tuple(map(int,match.groups())),{'state':'available','tag':tag,**selected}))
+    return max(candidates,key=lambda c:c[0])[1] if candidates else {'state':'not_published'}
+
+def current_mobile_release():
+    global _mobile_cache
+    # One bounded request per five minutes; a two-minute backoff on failure.
+    with _mobile_lock:
+        now=time.monotonic()
+        expiry,result=_mobile_cache
+        if expiry>now:return result
+        try:
+            req=urllib.request.Request(MOBILE_API,headers={'Accept':'application/vnd.github+json','User-Agent':'Jobbi-Home-Mobile-Release'})
+            opener=urllib.request.build_opener(NoMobileRedirect())
+            with opener.open(req,timeout=5) as resp:
+                raw=resp.read(512*1024+1)
+            if len(raw)>512*1024:raise ValueError('Release metadata too large')
+            result=select_mobile_release(json.loads(raw))
+            _mobile_cache=(time.monotonic()+300,result)
+        except (OSError,ValueError,RecursionError,TypeError):
+            result={'state':'unavailable'}
+            _mobile_cache=(time.monotonic()+120,result)
+        return result
+
 class Handler(BaseHTTPRequestHandler):
     def send(self, data, mime, status=200):
         self.send_response(status)
@@ -76,6 +138,10 @@ class Handler(BaseHTTPRequestHandler):
             if isinstance(CONFIG.get('owner_url'),str):safe['owner_url']=CONFIG['owner_url']
             if isinstance(CONFIG.get('prowlarr_url'),str):safe['prowlarr_url']=CONFIG['prowlarr_url']
             self.send(json.dumps(safe).encode(), 'application/json')
+        elif self.path == '/api/mobile-releases':
+            enabled=any(a.get('id') in ('music','navidrome') for a in CONFIG['apps'])
+            result=current_mobile_release() if enabled else {'state':'disabled'}
+            self.send(json.dumps(result).encode(),'application/json')
         elif self.path == '/api/status':
             with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
                 states = list(pool.map(probe, CONFIG['apps']))
