@@ -28,6 +28,42 @@ class Tests(unittest.TestCase):
         self.assertIn('dpkg --compare-versions "$2" ge "$installed"',block)
         self.assertIn('--no-remove',block)
         subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
+    def test_exact_bookworm_database_and_monitor_security_floors(self):
+        db=(PATCHES/'Dockerfile.postgres').read_text()
+        monitor=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
+        block=db.split('# December 16 exact-image report:',1)[1].split('USER postgres',1)[0]
+        # Common floors apply to both Invidious and Immich PostgreSQL images
+        # without changing their pinned vendor versions or overlay schema.
+        for floor in ('bsdutils=1:2.38.1-5+deb12u4','libblkid1=2.38.1-5+deb12u4',
+                      'libmount1=2.38.1-5+deb12u4','libsmartcols1=2.38.1-5+deb12u4',
+                      'libuuid1=2.38.1-5+deb12u4','mount=2.38.1-5+deb12u4',
+                      'util-linux=2.38.1-5+deb12u4','util-linux-extra=2.38.1-5+deb12u4',
+                      'libc6=2.36-9+deb12u15','libc-bin=2.36-9+deb12u15',
+                      'login=1:4.13.1+dfsg1-0+deb12u1','passwd=1:4.13.1+dfsg1-0+deb12u1'):
+            self.assertIn(floor,block)
+            self.assertIn(floor,monitor)
+        self.assertIn('libfdisk1=2.38.1-5+deb12u4',block)
+        self.assertIn('libc-l10n=2.36-9+deb12u15',block)
+        self.assertIn('locales=2.36-9+deb12u15',block)
+        self.assertIn('test "$DEBIAN_CODENAME" = bookworm',block)
+        shell=block.split('    set -eu;',1)[1]
+        subprocess.run(['sh','-n'],input='set -eu;'+shell,text=True,check=True)
+        for floor in ('dbus=1.14.10-1~deb12u2','libdbus-1-3=1.14.10-1~deb12u2',
+                      'libtiff6=4.5.0-6+deb12u5','nscd=2.36-9+deb12u15',
+                      'python3-oauthlib=3.2.2-1+deb12u1'):
+            self.assertIn(floor,monitor)
+        self.assertIn('bookworm-updates main',monitor)
+        self.assertIn('APT::Update::Error-Mode=any',monitor)
+
+    def test_slskd_keeps_update_install_and_cleanup_in_one_layer(self):
+        recipe=(PATCHES/'Dockerfile.slskd').read_text()
+        block=recipe.split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        self.assertIn('export DEBIAN_FRONTEND=noninteractive',block)
+        self.assertIn('apt-get "$@" update',block)
+        self.assertIn('apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends',block)
+        self.assertIn('trap ',block)
+        self.assertIn('rm -rf /var/lib/apt/lists/* /tmp/jobbi-slskd.list',block)
+
     def test_alpine_build_ignores_runtime_only_tmpdir(self):
         script=(PATCHES/'alpine-patch.sh').read_text()
         # Exercise exact workspace setup and cleanup with a missing inherited TMPDIR.

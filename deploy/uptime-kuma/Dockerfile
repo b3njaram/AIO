@@ -29,8 +29,11 @@ RUN set -eu; \
     chromium_floor='156.0.8078.108-1~deb12u1'; \
     pam_floor='1.5.2-6+deb12u3'; \
     . /etc/os-release; test "$ID" = debian; test "$VERSION_CODENAME" = bookworm; \
-    printf '%s\n' 'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian-security bookworm-security main' > /tmp/jobbi-security.list; \
-    aptget() { apt-get -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=4 "$@"; }; \
+    printf '%s\n' \
+      'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian bookworm main' \
+      'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian bookworm-updates main' \
+      'deb [signed-by=/usr/share/keyrings/debian-archive-keyring.gpg] https://deb.debian.org/debian-security bookworm-security main' > /tmp/jobbi-security.list; \
+    aptget() { apt-get -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- -o Acquire::Retries=4 -o APT::Update::Error-Mode=any "$@"; }; \
     aptget update; \
     candidate() { apt-cache -o Dir::Etc::sourcelist=/tmp/jobbi-security.list -o Dir::Etc::sourceparts=- policy "$1" | awk '$1=="Candidate:" {print $2}'; }; \
     check_version() { \
@@ -53,7 +56,7 @@ RUN set -eu; \
         set -- "$@" "$pkg=$pam"; \
       fi; \
     done; \
-    for spec in libcups2=2.4.2-3+deb12u10 libdbi-perl=1.643-4+deb12u4 libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1; do \
+    for spec in libcups2=2.4.2-3+deb12u10 libdbi-perl=1.643-4+deb12u4 libzstd1=1.5.4+dfsg2-5+deb12u1 zlib1g=1:1.2.13.dfsg-1+deb12u1 bsdutils=1:2.38.1-5+deb12u4 libblkid1=2.38.1-5+deb12u4 libfdisk1=2.38.1-5+deb12u4 libmount1=2.38.1-5+deb12u4 libsmartcols1=2.38.1-5+deb12u4 libuuid1=2.38.1-5+deb12u4 mount=2.38.1-5+deb12u4 util-linux=2.38.1-5+deb12u4 util-linux-extra=2.38.1-5+deb12u4 libc6=2.36-9+deb12u15 libc-bin=2.36-9+deb12u15 nscd=2.36-9+deb12u15 login=1:4.13.1+dfsg1-0+deb12u1 passwd=1:4.13.1+dfsg1-0+deb12u1 dbus=1.14.10-1~deb12u2 dbus-bin=1.14.10-1~deb12u2 dbus-daemon=1.14.10-1~deb12u2 dbus-session-bus-common=1.14.10-1~deb12u2 dbus-system-bus-common=1.14.10-1~deb12u2 dbus-user-session=1.14.10-1~deb12u2 libdbus-1-3=1.14.10-1~deb12u2 libtiff6=4.5.0-6+deb12u5 python3-oauthlib=3.2.2-1+deb12u1; do \
       pkg="${spec%%=*}"; floor="${spec#*=}"; \
       test "$(dpkg-query -W -f='${db:Status-Status}' "$pkg")" = installed; \
       resolved="$(candidate "$pkg")"; check_version "$pkg" "$resolved" "$floor"; \

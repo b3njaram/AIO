@@ -24,6 +24,19 @@ ARG PACKAGE_FLOORS
 RUN --mount=type=bind,from=build,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/jobbi-build-ca.pem,ro \
     --mount=type=bind,source=debian-patch.sh,target=/tmp/jobbi-patch.sh,ro \
     sh /tmp/jobbi-patch.sh "$DEBIAN_CODENAME" "$PACKAGE_FLOORS"
+
+# December 16 exact-image report: both Bookworm database runtimes retain
+# unfixed util-linux packages. Refresh the coherent signed package family,
+# glibc and shadow even when a previously supplied floor is lower.
+RUN --mount=type=bind,from=build,source=/etc/ssl/certs/ca-certificates.crt,target=/tmp/jobbi-build-ca.pem,ro \
+    --mount=type=bind,source=debian-patch.sh,target=/tmp/jobbi-patch.sh,ro \
+    set -eu; \
+    test "$DEBIAN_CODENAME" = bookworm; \
+    floors='bsdutils=1:2.38.1-5+deb12u4 libblkid1=2.38.1-5+deb12u4 libmount1=2.38.1-5+deb12u4 libsmartcols1=2.38.1-5+deb12u4 libuuid1=2.38.1-5+deb12u4 mount=2.38.1-5+deb12u4 util-linux=2.38.1-5+deb12u4 util-linux-extra=2.38.1-5+deb12u4 libc6=2.36-9+deb12u15 libc-bin=2.36-9+deb12u15 libc-l10n=2.36-9+deb12u15 locales=2.36-9+deb12u15 login=1:4.13.1+dfsg1-0+deb12u1 passwd=1:4.13.1+dfsg1-0+deb12u1'; \
+    if [ "$(dpkg-query -W -f='${db:Status-Status}' libfdisk1 2>/dev/null || true)" = installed ]; then \
+      floors="$floors libfdisk1=2.38.1-5+deb12u4"; \
+    fi; \
+    sh /tmp/jobbi-patch.sh "$DEBIAN_CODENAME" "$floors"
 USER postgres
 
 FROM runtime AS alpine_patched

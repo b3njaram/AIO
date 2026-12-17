@@ -6,6 +6,8 @@ FROM ${BASE_IMAGE}
 # throughout the upgrade, keeping the existing slskd entrypoint and service.
 RUN <<'SH'
 set -eu
+export DEBIAN_FRONTEND=noninteractive
+trap 'rm -rf /var/lib/apt/lists/* /tmp/jobbi-slskd.list' EXIT
 . /etc/os-release
 test "$ID" = ubuntu && test "$VERSION_CODENAME" = noble
 key=/usr/share/keyrings/ubuntu-archive-keyring.gpg
@@ -31,7 +33,7 @@ done
 packages=
 for spec in $floors; do packages="$packages ${spec%%=*}"; done
 # Intentional splitting of fixed package names from the recipe above.
-DEBIAN_FRONTEND=noninteractive apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends $packages
+apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends $packages
 for spec in $floors; do
     name="${spec%%=*}"; minimum="${spec#*=}"
     actual=$(dpkg-query -W -f='${Version}' "$name")
