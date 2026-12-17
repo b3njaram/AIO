@@ -211,4 +211,19 @@ class Tests(unittest.TestCase):
             self.assertIn('context: ./security-patches',block)
             self.assertRegex(block,r"BASE_IMAGE: '[^']+@sha256:[0-9a-f]{64}'")
             self.assertRegex(block,r"PACKAGE_FLOORS: '[^']+=[^']+'")
+    def test_exact_release_scan_drives_additional_signed_package_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        for service,floors in {
+            'nextcloud':('apache2=2.4.72-1~deb13u1','libssl3t64=3.5.10-1~deb13u1','libc6=2.41-12+deb13u6'),
+            'immich-server':('libssl3t64=3.5.10-1~deb13u1',),
+            'immich-machine-learning':('openssl=3.5.10-1~deb13u1',),
+            'navidrome':('sqlite=3.49.2-r2','dbus-libs=1.16.6-r0'),
+            'prowlarr':('sqlite-libs=3.54.1-r1','krb5-libs=1.22.4-r0'),
+            'pihole':('krb5-libs=1.22.4-r0',)
+        }.items():
+            block=re.search(r'^  '+service+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            for floor in floors:self.assertIn(floor,block)
+        self.assertIn('sqlite-libs>=3.54.1-r1',(ROOT/'deploy/dashboard/Dockerfile').read_text())
+        self.assertIn('krb5-libs=1.22.4-r0',(PATCHES/'Dockerfile.postgres').read_text())
+
 if __name__=='__main__':unittest.main()

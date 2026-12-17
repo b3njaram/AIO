@@ -235,6 +235,10 @@ def main():
         monitor(instance,env,fixture,True)
         print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')
     dns(instance,env,recover)
+    if recover:
+        from service_configuration import dns_preferences
+        assert dns_preferences(instance)==fixture['dns_preferences']
+        print('PASS native DNS preferences retained after exact backup and recovery')
     if not recover:
         # Graphical settings use the exact real pinned Pi-hole API. Confirm
         # both the new credential and an existing block rule survive recreation.
@@ -245,6 +249,15 @@ def main():
         assert dns_authenticated(env,new) and not dns_authenticated(env,old)
         dns(instance,{**env,'DNS_PASSWORD':new},True)
         print('PASS owner DNS credential rotation, revocation and retained DNS block rule')
+        q={'action':'read-service-settings','group':'dns','consent':True}
+        before=handle(instance,q)['settings']
+        privacy=1 if before['privacy']!=1 else 2
+        expected={'dnssec':before['dnssec'],'privacy':privacy}
+        assert handle(instance,{'action':'configure-dns-preferences','group':'dns','consent':True,**expected})['state']=='settings-saved'
+        assert handle(instance,q)['settings']==expected
+        dns(instance,{**env,'DNS_PASSWORD':new},True)
+        fixture['dns_preferences']=expected
+        print('PASS Pi-hole native preferences, local resolver validation and retained DNS block rule')
         with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as out:json.dump(fixture,out)
 
 

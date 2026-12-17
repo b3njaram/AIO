@@ -46,7 +46,7 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'provider_pending':'soulseek' if provider_pending_fixture else None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':provider_pending_fixture},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'provider_pending':'soulseek' if provider_pending_fixture else None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':provider_pending_fixture},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False},{'id':'dns','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False}]}
         elif q['action']=='recover-service-configuration':
             assert q=={'action':'recover-service-configuration','consent':True}
             config_pending=False;payload={'state':'recovered','group':'dns'}
@@ -56,6 +56,15 @@ def route(r):
         elif q['action']=='pause-service-install':
             assert q=={'action':'pause-service-install','group':'soulseek','consent':True}
             payload={'state':'paused','group':'soulseek'}
+        elif q['action']=='inspect-service-settings':
+            assert q=={'action':'inspect-service-settings','group':'photos','consent':True}
+            payload={'state':'settings','group':'photos','settings':{'local_machine_learning':True,'unrecognized':'must not render'}}
+        elif q['action']=='read-service-settings' and q['group']=='dns':
+            assert q=={'action':'read-service-settings','group':'dns','consent':True}
+            payload={'state':'settings','group':'dns','settings':{'dnssec':False,'privacy':0}}
+        elif q['action']=='configure-dns-preferences':
+            assert q=={'action':'configure-dns-preferences','group':'dns','consent':True,'dnssec':True,'privacy':2}
+            payload={'state':'settings-saved','group':'dns'}
         elif q['action']=='read-service-settings':
             assert q=={'action':'read-service-settings','group':'files','consent':True}
             payload={'state':'settings','group':'files','settings':{'default_language':'de','default_phone_region':None,'default_locale':'de_DE'}}
@@ -193,6 +202,21 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#serviceValidate').click()
     expect(page.locator('#serviceLifecycleResult')).to_contain_text('Configuration validated')
     assert {'action':'management','request':{'action':'validate-service-configuration','group':'photos','consent':True}} in calls
+    page.locator('#serviceInspectSettings').click()
+    expect(page.locator('#serviceSettingsSummary')).to_contain_text('Local machine learning')
+    assert 'must not render' not in page.locator('#serviceSettingsSummary').inner_text()
+    page.locator('#serviceGroup').select_option('dns')
+    expect(page.locator('#serviceSettingsSummary')).to_be_empty()
+    expect(page.locator('#serviceDnsPreferencesApply')).to_be_disabled()
+    page.locator('#serviceDnsPreferencesRead').click()
+    expect(page.locator('#serviceDnssec')).to_have_value('false')
+    expect(page.locator('#serviceDnsPrivacy')).to_have_value('0')
+    page.locator('#serviceDnssec').select_option('true')
+    page.locator('#serviceDnsPrivacy').select_option('2')
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceDnsPreferencesApply').click()
+    expect(page.locator('#serviceLifecycleResult')).to_have_text('Settings applied and verified.')
+    expect(page.locator('#serviceDnsPreferencesApply')).to_be_disabled()
+    page.locator('#serviceGroup').select_option('photos')
     validation_review=True
     page.locator('#lang').click()
     expect(page.locator('#serviceValidate')).to_have_text('Validar configuración')

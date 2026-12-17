@@ -104,17 +104,22 @@ def read(instance, request):
             or type(limit) is not int or limit not in LIMITS):
         raise ValueError('Invalid log selection')
     config = env(instance)
+    # Build selectable arguments from fixed sets instead of copying strings
+    # from the incoming request to the process invocation.
+    time_arg={value:str(value)+' minutes ago' for value in WINDOWS}[minutes]
+    docker_time={value:str(value)+'m' for value in WINDOWS}[minutes]
+    line_arg={value:str(value) for value in LIMITS}[limit]
     if name in HOST_UNITS:
         # No sudo, journal group changes or unrestricted unit names.
         command = ['journalctl', '--no-pager', '--quiet', '--output=short-iso-precise',
-                   '--since', str(minutes)+' minutes ago', '--lines', str(limit),
+                   '--since', time_arg, '--lines', line_arg,
                    '--unit', HOST_UNITS[name]]
     else:
         container = next((row['id'] for row in snapshot(instance) if row['service'] == name), None)
         if not isinstance(container, str) or not CONTAINER.fullmatch(container):
             raise ValueError('Service not installed')
-        command = ['docker', 'logs', '--timestamps', '--since', str(minutes)+'m',
-                   '--tail', str(limit), container]
+        command = ['docker', 'logs', '--timestamps', '--since', docker_time,
+                   '--tail', line_arg, '--', bytes.fromhex(container).hex()]
     raw, truncated = capture(command)
     secrets = tuple(v for k,v in config.items() if SECRET_ENV.search(k) and 4 <= len(v) <= 4096)
     return {'entries': rows(raw, secrets, limit), 'truncated': truncated,

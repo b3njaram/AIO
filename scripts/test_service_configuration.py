@@ -227,3 +227,43 @@ class ConfigurationTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'changed outside'):
                 config.apply_tmdb(i,{'schema':1,'group':'movies','old':old,'new':new},execute,restore=True)
             execute.assert_not_called()
+
+
+class NativePreferenceTests(unittest.TestCase):
+    def test_all_apps_return_only_fixed_boolean_values(self):
+        from service_disabled import GROUPS,PROVIDERS
+        for group in {*GROUPS,*PROVIDERS}:
+            result=config.application_settings(group,{})
+            self.assertTrue(result)
+            self.assertTrue(all(type(v) is bool for v in result.values()))
+        services={'backend':{'environment':{'TMDB_API_KEY':'sensitive-credential',
+                                           'PROWLARR_API_KEY':'other-secret'}}}
+        result=config.application_settings('movies',services)
+        self.assertEqual(result,{'tmdb_configured':True,'indexer_configured':True,'private_https':False})
+        self.assertNotIn('secret',str(result))
+
+    def test_dns_preferences_validate_and_rollback(self):
+        old={'dnssec':False,'privacy':0}
+        new={'dnssec':True,'privacy':2}
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            with patch('service_lifecycle.definitions',return_value={'pihole':{}}),patch.object(config,'verify_dns'),patch.object(config,'dns_preferences',side_effect=[old,new]),patch.object(config,'apply_dns_preferences',side_effect=[ValueError('partial'),None]) as apply,patch('active_instance.env',return_value={'DNS_PASSWORD':'private'}):
+                with self.assertRaisesRegex(ValueError,'partial'):
+                    config.rotate_dns_preferences(i,{'DNS_PASSWORD':'private'},new)
+                self.assertEqual(apply.call_args.args[-1],old)
+                self.assertFalse((i/config.PENDING).exists())
+            for bad in ({'dnssec':True,'privacy':True},{'dnssec':'true','privacy':2},{'dnssec':True,'privacy':4},{'dnssec':True,'privacy':0,'path':'/etc/passwd'}):
+                self.assertFalse(config.valid_dns_preferences(bad))
+
+    def test_dns_recovery_refuses_unrelated_change(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);record={'schema':1,'group':'dns-preferences','before':{'dnssec':False,'privacy':0},'after':{'dnssec':True,'privacy':2}}
+            config.atomic_write(i/config.PENDING,json.dumps(record).encode(),0o600)
+            with patch.object(config,'dns_preferences',return_value={'dnssec':True,'privacy':3}),patch.object(config,'apply_dns_preferences') as apply:
+                with self.assertRaises(ValueError):config.recover_dns_preferences(i,record)
+                apply.assert_not_called()
+            self.assertTrue((i/config.PENDING).exists())
+
+    def test_dns_reads_only_two_typed_preferences(self):
+        with patch('owner_management.call',return_value='[dns]\ndnssec=true\n[misc]\nprivacylevel=1\n[webserver.api]\npwhash="secret"\n'):
+            self.assertEqual(config.dns_preferences(Path('/unused')),{'dnssec':True,'privacy':1})

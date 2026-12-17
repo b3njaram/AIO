@@ -510,7 +510,7 @@ def handle(i,q):
     else:
         network_credentials=None
     if group not in PROVIDERS or q['consent'] is not True or action not in (
-            'install-service','resume-service-install','pause-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek') or q.get('dns_password','')!='':
+            'install-service','resume-service-install','pause-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek','inspect-service-settings') or q.get('dns_password','')!='':
         raise ValueError('Explicit provider consent required')
     e=env(i);cfg=record(i,'dashboard.json')
     if action=='pause-service-install':
@@ -538,6 +538,9 @@ def handle(i,q):
     if action=='test-service-connection':
         if group in stopped:raise ValueError('Enable provider before testing')
         return {'state':'reachable' if probe(i,group) else 'unreachable','group':group}
+    if action=='inspect-service-settings':
+        from service_configuration import inspect_settings
+        return inspect_settings(i,group)
     if action=='validate-service-configuration':
         from service_configuration import validate
         return validate(i,e,group)

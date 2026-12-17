@@ -23,7 +23,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=async()=>{es=!es;render();if(managementPage&&token&&!$('tools').hidden){try{await refreshDiagnostics()}catch{text('managementNotice','Diagnostics unavailable.','Diagnósticos no disponibles.')}}};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -624,6 +624,12 @@ function renderServiceLifecycle(){
  ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
  ['serviceRouteRecover','Recover interrupted private route','Recuperar ruta privada interrumpida'],
  ['serviceConfigRecover','Recover interrupted configuration','Recuperar configuración interrumpida'],
+ ['serviceInspectSettings','Read application configuration','Consultar configuración de la aplicación'],
+ ['serviceDnssecLabel','DNSSEC validation','Validación DNSSEC'],['serviceDnssecSelect','Select after reading configuration','Selecciona después de consultar'],
+ ['serviceDnssecOn','Enabled','Activado'],['serviceDnssecOff','Disabled','Desactivado'],
+ ['serviceDnsPrivacyLabel','DNS statistics privacy','Privacidad de estadísticas DNS'],['serviceDnsPrivacySelect','Select after reading configuration','Selecciona después de consultar'],
+ ['servicePrivacy0','Full statistics','Estadísticas completas'],['servicePrivacy1','Hide domains','Ocultar dominios'],['servicePrivacy2','Hide domains and clients','Ocultar dominios y clientes'],['servicePrivacy3','Anonymize all; no query history','Anonimizar; sin historial de consultas'],
+ ['serviceDnsPreferencesRead','Read current DNS settings','Consultar configuración DNS actual'],['serviceDnsPreferencesApply','Apply DNS preferences','Aplicar preferencias DNS'],
  ['serviceNextcloudLanguageLabel','Default language','Idioma predeterminado'],
  ['serviceNextcloudRegionLabel','Default phone region','Región telefónica predeterminada'],
  ['serviceNextcloudApply','Apply Nextcloud defaults','Aplicar valores de Nextcloud'],
@@ -654,6 +660,8 @@ function renderServiceLifecycle(){
  $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
  $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
  $('serviceValidate').disabled=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
+ $('serviceSettingsPanel').hidden=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
+ $('serviceDnsPreferences').hidden=busy||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||row.uninstalled||!!pending;
  $('serviceDnsSettings').hidden=busy||routePending||configPending||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
  $('serviceDnsRow').hidden=!row?.dns_password_needed;
  const soulseekEditable=row?.id==='soulseek'&&row.provider_allowed&&!row.disabled&&!row.uninstalled&&!row.provider_pending&&!existingBlocked&&!pending;
@@ -678,7 +686,7 @@ async function refreshServiceCatalog(){
  else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
  renderServiceLifecycle();
 }
-$('serviceGroup').onchange=()=>{$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
+$('serviceGroup').onchange=()=>{$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
 $('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
 $('serviceRouteRecover').onclick=()=>{
  if(!confirm(tr('Restore the previously approved private route and application state? This will not create a new public route.','¿Restaurar la ruta privada y el estado de aplicación aprobados anteriormente? No se creará una ruta pública.')))return;
@@ -721,7 +729,7 @@ function lifecycleOperation(operation,extras={}){
    const issueLabels={'non-loopback-instance':tr('instance binding is not loopback','el enlace del servidor no es local'),'missing-service-definition':tr('a required service definition is missing','falta una definición de servicio'),'missing-container':tr('a required container is missing','falta un contenedor requerido'),'non-loopback-port':tr('a service port is not loopback-only','un puerto de servicio no está limitado a la interfaz local'),'security-setting':tr('a required security setting differs','un ajuste de seguridad no coincide'),'provider-credentials':tr('provider credentials are incomplete','faltan credenciales del proveedor'),'https-setting':tr('the HTTPS setting differs','el ajuste HTTPS no coincide'),'origin-setting':tr('the canonical application URL differs','la URL canónica no coincide'),'disabled-service-running':tr('a disabled service is running','hay un servicio deshabilitado en ejecución'),'service-not-running':tr('a required service is stopped','hay un servicio requerido detenido'),'service-unhealthy':tr('a service health check is failing','falla la comprobación de salud'),'restart-policy':tr('a service restart policy differs','la política de reinicio no coincide')};
    $('serviceLifecycleResult').textContent=result.state==='needs-review'?states[result.state]+(result.issues||[]).map(x=>issueLabels[x]||tr('unknown configuration issue','problema de configuración desconocido')).join('; '):states[result.state]||tr('Operation completed.','Operación completada.');
   }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
-  finally{finished=true;if(operation==='configure-nextcloud'){$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent=''}if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
+  finally{finished=true;if(operation==='configure-dns-preferences')clearServiceSettings();if(operation==='configure-nextcloud'){$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent=''}if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
   try{await loadManagement()}catch{}
  });
 }
@@ -738,6 +746,56 @@ $('serviceConfigRecover').onclick=()=>{
   try{await managementApi({action:'recover-service-configuration',consent:true});$('serviceLifecycleResult').textContent=tr('Previous configuration restored.','Configuración anterior restaurada.')}
   finally{await refreshServiceCatalog()}
  });
+};
+function clearServiceSettings(){
+ $('serviceSettingsSummary').replaceChildren();
+ $('serviceDnsPreferences').reset();
+ $('serviceDnsPreferencesApply').disabled=true;
+}
+const appSettingLabels={
+ catalog_scan_hourly:['Hourly library scan','Escaneo de biblioteca cada hora'],
+ native_account_management_closed:['Alternate account management closed','Gestión alternativa de cuentas cerrada'],
+ soulseek_connected:['Soulseek integration configured','Integración Soulseek configurada'],
+ invidious_connected:['Invidious integration configured','Integración Invidious configurada'],
+ tmdb_configured:['TMDB key configured','Clave TMDB configurada'],
+ indexer_configured:['Prowlarr key configured','Clave Prowlarr configurada'],
+ private_https:['Private HTTPS enabled','HTTPS privado activado'],
+ local_machine_learning:['Local machine learning','Aprendizaje automático local'],
+ local_database:['Local database','Base de datos local'],
+ registration_closed:['Public registration closed','Registro público cerrado'],
+ admin_disabled:['Vault administration disabled','Administración de bóveda desactivada'],
+ dhcp_disabled:['DHCP disabled','DHCP desactivado'],
+ local_sqlite:['Local SQLite storage','Almacenamiento SQLite local'],
+ network_account_configured:['Network account configured','Cuenta de red configurada'],
+ remote_configuration_closed:['Remote configuration closed','Configuración remota cerrada'],
+ statistics_disabled:['Statistics disabled','Estadísticas desactivadas'],
+ companion_read_only:['Companion filesystem read-only','Sistema de archivos del companion de solo lectura']
+};
+$('serviceInspectSettings').onclick=()=>action(async()=>{
+ const group=$('serviceGroup').value;
+ const result=await managementApi({action:'inspect-service-settings',group,consent:true});
+ if(result.state!=='settings'||result.group!==group||!result.settings)throw Error('Settings unavailable');
+ if(group!==$('serviceGroup').value)return;
+ $('serviceSettingsSummary').replaceChildren();
+ for(const [key,value] of Object.entries(result.settings)){
+  if(!Object.hasOwn(appSettingLabels,key)||typeof value!=='boolean')continue;
+  const term=document.createElement('dt'),detail=document.createElement('dd');
+  term.textContent=tr(...appSettingLabels[key]);detail.textContent=value?tr('Yes','Sí'):tr('No','No');
+  $('serviceSettingsSummary').append(term,detail);
+ }
+});
+$('serviceDnsPreferencesRead').onclick=()=>action(async()=>{
+ const result=await managementApi({action:'read-service-settings',group:'dns',consent:true});
+ if(result.state!=='settings'||result.group!=='dns'||typeof result.settings?.dnssec!=='boolean'||![0,1,2,3].includes(result.settings.privacy))throw Error('Settings unavailable');
+ if($('serviceGroup').value!=='dns')return;
+ $('serviceDnssec').value=String(result.settings.dnssec);
+ $('serviceDnsPrivacy').value=String(result.settings.privacy);
+ $('serviceDnsPreferencesApply').disabled=false;
+});
+$('serviceDnsPreferences').onsubmit=e=>{
+ e.preventDefault();
+ if($('serviceDnsPreferencesApply').disabled||$('serviceGroup').value!=='dns'||!$('serviceDnsPreferences').reportValidity())return;
+ lifecycleOperation('configure-dns-preferences',{dnssec:$('serviceDnssec').value==='true',privacy:Number($('serviceDnsPrivacy').value)});
 };
 $('serviceNextcloudRead').onclick=()=>action(async()=>{
  const result=await managementApi({action:'read-service-settings',group:'files',consent:true});

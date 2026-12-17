@@ -41,6 +41,11 @@ def operate(instance, request):
         raise ValueError('Private vault binding changed')
     headers = {'Origin':f'http://127.0.0.1:{port}'}
     def exchange(method, path, body=None):
+        identity=r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}'
+        if (method,path) not in {('POST','/admin/'),('GET','/admin/users'),('POST','/admin/invite')} and not (
+                (method=='GET' and re.fullmatch(r'/admin/users/'+identity,path)) or
+                (method=='POST' and re.fullmatch(r'/admin/users/'+identity+r'/(enable|disable)',path))):
+            raise ValueError('Invalid native vault endpoint')
         conn = http.client.HTTPConnection('127.0.0.1',port,timeout=15)
         try:
             conn.request(method,path,body,headers)

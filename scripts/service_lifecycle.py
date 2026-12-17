@@ -781,13 +781,14 @@ def handle(i, request):
     if action in ('install-service', 'resume-service-install'):
         fields.add('dns_password')
     if action == 'configure-dns-password':fields.add('password')
+    if action == 'configure-dns-preferences':fields.update(('dnssec','privacy'))
     if action == 'configure-nextcloud':
         fields.update(('language','phone_region'))
         if 'locale' in request:fields.add('locale')
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud','read-service-settings') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud','read-service-settings','inspect-service-settings','configure-dns-preferences') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     state = pending(i)
@@ -798,7 +799,7 @@ def handle(i, request):
     e, cfg, release, reason = context(i)
     routed_new=action in ('install-service','resume-service-install','pause-service-install') and (
         routed_install_allowed(i,e,cfg,release,group) or bool(state and state.get('routed') and state['group']==group))
-    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password','read-service-settings') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password','read-service-settings','inspect-service-settings','configure-dns-preferences') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     if action in ('install-service', 'resume-service-install'):
         if (action == 'install-service') != (state is None):
@@ -856,7 +857,17 @@ def handle(i, request):
         if group!='dns' or group in disabled(i):raise ValueError('Enable native DNS before password rotation')
         from service_configuration import rotate_dns
         return rotate_dns(i,e,request['password'],execute)
+    if action=='inspect-service-settings':
+        from service_configuration import inspect_settings
+        return inspect_settings(i,group)
+    if action=='configure-dns-preferences':
+        if group!='dns' or group in disabled(i):raise ValueError('Enable Pi-hole first')
+        from service_configuration import rotate_dns_preferences
+        return rotate_dns_preferences(i,e,{'dnssec':request['dnssec'],'privacy':request['privacy']})
     if action=='read-service-settings':
+        if group=='dns' and group not in disabled(i):
+            from service_configuration import dns_preferences
+            return {'state':'settings','group':'dns','settings':dns_preferences(i)}
         if group!='files' or group in disabled(i):raise ValueError('Enable Nextcloud first')
         from service_configuration import nextcloud_values
         return {'state':'settings','group':'files','settings':nextcloud_values(i)}

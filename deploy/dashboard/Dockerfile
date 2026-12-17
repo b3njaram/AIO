@@ -4,9 +4,9 @@ RUN set -eu; \
     . /etc/os-release; test "$ID" = alpine; \
     if grep -Eq '(^|/)edge(/|$)' /etc/apk/repositories; then exit 1; fi; \
     before="$(awk '/^P:/ {print substr($0,3)}' /lib/apk/db/installed | sort -u)"; \
-    apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'zlib>=1.4-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32'; \
+    apk add --no-cache --upgrade 'libcrypto3>=3.5.9-r2' 'libssl3>=3.5.9-r2' 'zlib>=1.4-r0' 'busybox>=1.37.0-r32' 'busybox-binsh>=1.37.0-r32' 'ssl_client>=1.37.0-r32' 'sqlite-libs>=3.54.1-r1'; \
     for pkg in $before; do apk info -e "$pkg" >/dev/null; done; \
-    for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do \
+    for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32 sqlite-libs=3.54.1-r1; do \
         pkg="${spec%%=*}"; floor="${spec#*=}"; \
         actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; \
         test -n "$actual"; \

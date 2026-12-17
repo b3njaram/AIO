@@ -34,6 +34,9 @@ def operate(instance, request):
         raise ValueError('Private music binding changed')
     headers={'Content-Type':'application/json','Accept':'application/json'}
     def exchange(method,path,data=None):
+        if (method,path) not in {('POST','/auth/login'),('GET','/api/user'),('POST','/api/user')} and not (
+                method in ('GET','PUT','DELETE') and re.fullmatch(r'/api/user/[A-Za-z0-9_-]{1,80}',path)):
+            raise ValueError('Invalid native music endpoint')
         connection=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
         try:
             connection.request(method,path,json.dumps(data) if data is not None else None,headers)

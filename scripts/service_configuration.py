@@ -1,4 +1,4 @@
-"""Fixed native application connection checks and transactional DNS settings."""
+"""Fixed native application connection checks, settings and recoverable configuration."""
 import json
 import re
 import subprocess
@@ -413,6 +413,8 @@ def recover_pending(i):
         if state.get('group')=='soulseek':
             from service_provider import recover_credentials
             return recover_credentials(i,state)
+        if state.get('group')=='dns-preferences':
+            return recover_dns_preferences(i,state)
         if state.get('group')=='dns':
             apply_routed_dns(i,state,execute,restore=True)
             (i/PENDING).unlink()
@@ -503,3 +505,158 @@ def recover_nextcloud(i,state):
     nextcloud_apply(i,before)
     (i/PENDING).unlink()
     return {'state':'recovered','group':'files'}
+
+
+# Owner-facing observations are deliberately finite enums/booleans; never
+# return compose environment values, authentication tokens or provider URLs.
+def application_settings(group, services):
+    def setting(service, key):
+        return _environment(services.get(service, {})).get(key)
+    def has(service, key):
+        return bool(setting(service,key))
+    def fixed(service, key, expected):
+        return setting(service,key)==expected
+    if group=='music':
+        return {'catalog_scan_hourly':fixed('navidrome','ND_SCANSCHEDULE','1h'),
+                'native_account_management_closed':fixed('jobbi-music','ENABLE_ACCOUNT_MANAGEMENT','false'),
+                'soulseek_connected':has('jobbi-music','SLSKD_URL'),
+                'invidious_connected':setting('jobbi-music','INVIDIOUS_URL') not in (None,'','disabled')}
+    if group=='movies':
+        return {'tmdb_configured':has('backend','TMDB_API_KEY'),
+                'indexer_configured':has('backend','PROWLARR_API_KEY'),
+                'private_https':fixed('backend','JOBBI_PRIVATE_HTTPS','true')}
+    if group=='photos':
+        return {'local_machine_learning':fixed('immich-server','IMMICH_MACHINE_LEARNING_URL','http://immich-machine-learning:3003')}
+    if group=='files':
+        return {'local_database':fixed('nextcloud','POSTGRES_HOST','nextcloud-db')}
+    if group=='passwords':
+        return {'registration_closed':fixed('vaultwarden','SIGNUPS_ALLOWED','false'),
+                'admin_disabled':not has('vaultwarden','ADMIN_TOKEN')}
+    if group=='tasks':
+        return {'registration_closed':fixed('vikunja','VIKUNJA_SERVICE_ENABLEREGISTRATION','false'),
+                'local_database':fixed('vikunja','VIKUNJA_DATABASE_HOST','vikunja-db')}
+    if group=='dns':
+        return {'dhcp_disabled':fixed('pihole','FTLCONF_dhcp_active','false')}
+    if group=='monitor':
+        return {'local_sqlite':fixed('uptime-kuma','UPTIME_KUMA_DB_TYPE','sqlite')}
+    if group=='soulseek':
+        return {'network_account_configured':has('slskd','SLSKD_SLSK_USERNAME') and has('slskd','SLSKD_SLSK_PASSWORD'),
+                'remote_configuration_closed':fixed('slskd','SLSKD_REMOTE_CONFIGURATION','false')}
+    if group=='invidious':
+        try:
+            config=json.loads(setting('invidious','INVIDIOUS_CONFIG') or '{}')
+        except (TypeError,ValueError):
+            config={}
+        if not isinstance(config,dict):config={}
+        return {'registration_closed':config.get('registration_enabled') is False,
+                'statistics_disabled':config.get('statistics_enabled') is False,
+                'companion_read_only':services.get('invidious-companion',{}).get('read_only') is True}
+    raise ValueError('Unsupported application settings')
+
+
+def inspect_settings(i,group):
+    from service_lifecycle import definitions
+    services=definitions(i)
+    members=GROUPS.get(group,PROVIDERS.get(group))
+    if members is None or not members<=services.keys():
+        raise ValueError('Required application configuration unavailable')
+    return {'state':'settings','group':group,'settings':application_settings(group,services)}
+
+
+DNS_PREFERENCES={'dnssec':{True,False},'privacy':{0,1,2,3}}
+
+
+def valid_dns_preferences(values):
+    return (isinstance(values,dict) and set(values)==set(DNS_PREFERENCES)
+            and type(values['dnssec']) is bool and type(values['privacy']) is int
+            and values['privacy'] in DNS_PREFERENCES['privacy'])
+
+
+def dns_preferences(i):
+    import tomllib
+    from owner_management import call
+    # Query the native persisted config inside the selected container.
+    # Only two nonsecret, typed values are returned to the browser.
+    state=tomllib.loads(call(i,['exec','-T','pihole','cat','/etc/pihole/pihole.toml']))
+    values={'dnssec':state['dns']['dnssec'],'privacy':state['misc']['privacylevel']}
+    if not valid_dns_preferences(values):raise ValueError('Unsupported Pi-hole preferences')
+    return values
+
+
+
+def verify_dns_listener(e):
+    """Check the actual local resolver, not just HTTP; no public queries."""
+    import secrets
+    import socket
+    import struct
+    port=int(e['DNS_LISTEN_PORT'])
+    if e.get('BIND_IP')!='127.0.0.1' or not 1<=port<=65535:
+        raise ValueError('Private DNS listener required')
+    ident=secrets.randbits(16)
+    query=struct.pack('!6H',ident,0x100,1,0,0,0)+b'\x09localhost\x00'+struct.pack('!HH',1,1)
+    for attempt in range(15):
+        try:
+            with socket.socket(socket.AF_INET,socket.SOCK_DGRAM) as sock:
+                sock.settimeout(2)
+                sock.connect(('127.0.0.1',port))
+                sock.send(query)
+                response=sock.recv(4096)
+            if len(response)>=12:
+                received,flags,questions,answers,_,_=struct.unpack('!6H',response[:12])
+                if received==ident and flags&0x8000 and not flags&0x020f and questions==1 and answers>0:return
+        except OSError:pass
+        if attempt<14:time.sleep(2)
+    raise ValueError('Private DNS resolver did not answer the local test')
+
+def apply_dns_preferences(i,e,values):
+    from service_lifecycle import execute
+    from owner_management import call
+    if not valid_dns_preferences(values):raise ValueError('Invalid Pi-hole preferences')
+    current=dns_preferences(i)
+    if values['dnssec']!=current['dnssec']:
+        call(i,['exec','-T','pihole','pihole-FTL','--config','dns.dnssec',
+                'true' if values['dnssec'] else 'false'])
+    if values['privacy']!=current['privacy']:
+        call(i,['exec','-T','pihole','pihole-FTL','--config','misc.privacylevel',str(values['privacy'])])
+    # Also restart after a partially applied journal so the observed
+    # persisted settings are applied by the live resolver.
+    execute(i,'restart','pihole',timeout=120)
+    verify_dns(e,e['DNS_PASSWORD'])
+    verify_dns_listener(e)
+    if dns_preferences(i)!=values:raise ValueError('Pi-hole preferences could not be verified')
+
+
+def rotate_dns_preferences(i,e,values):
+    from service_lifecycle import definitions
+    if not valid_dns_preferences(values):raise ValueError('Select valid DNS preferences')
+    settings=_environment(definitions(i)['pihole'])
+    if any(k in settings for k in ('FTLCONF_dns_dnssec','FTLCONF_misc_privacylevel')):
+        raise ValueError('Pi-hole preferences are managed by the deployment')
+    journal=i/PENDING
+    if journal.exists() or journal.is_symlink():raise ValueError('Existing configuration transaction')
+    before=dns_preferences(i)
+    if before==values:return {'state':'settings-saved','group':'dns'}
+    verify_dns(e,e['DNS_PASSWORD'])
+    record={'schema':1,'group':'dns-preferences','before':before,'after':values}
+    atomic_write(journal,json.dumps(record).encode(),0o600)
+    try:
+        apply_dns_preferences(i,e,values)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        recover_dns_preferences(i,record)
+        raise
+    journal.unlink()
+    return {'state':'settings-saved','group':'dns'}
+
+
+def recover_dns_preferences(i,record):
+    from active_instance import env
+    if (set(record)!={'schema','group','before','after'} or record['schema']!=1 or
+            record['group']!='dns-preferences' or not valid_dns_preferences(record['before'])
+            or not valid_dns_preferences(record['after'])):
+        raise ValueError('Invalid DNS preference recovery record')
+    current=dns_preferences(i)
+    if any(current[k] not in (record['before'][k],record['after'][k]) for k in current):
+        raise ValueError('DNS preferences changed outside the transaction')
+    apply_dns_preferences(i,env(i),record['before'])
+    (i/PENDING).unlink()
+    return {'state':'recovered','group':'dns'}
