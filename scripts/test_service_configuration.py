@@ -168,3 +168,51 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual(apply.call_count,2)
             self.assertEqual(apply.call_args.kwargs,{'restore':True})
             self.assertFalse((i/config.PENDING).exists())
+
+    def test_tmdb_routed_key_rollback_restores_both_private_baselines(self):
+        import json
+        from unittest.mock import Mock
+        import service_routes as route
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/route.ORIGINS).mkdir()
+            old='COMPOSE_PROFILES=movies\nTMDB_API_KEY=\nMOVIE_HTTPS=true\n'
+            base=old.replace('MOVIE_HTTPS=true','MOVIE_HTTPS=false')
+            new=old.replace('TMDB_API_KEY=','TMDB_API_KEY='+'a'*32)
+            new_base=base.replace('TMDB_API_KEY=','TMDB_API_KEY='+'a'*32)
+            for path,value in ((i/'.env',old),(i/route.ORIGINS/'.env',base)):
+                path.write_text(value);path.chmod(0o600)
+            (i/'dashboard.json').write_text('{"apps":[{"id":"movies"}]}')
+            manifest={'.env':route.digest(old.encode()),'dashboard.json':route.digest((i/'dashboard.json').read_bytes())}
+            route.write(i/route.ORIGINS,'manifest.json',manifest)
+            plan={'movies':{'url':'https://fixture.example.ts.net:20443'}}
+            journal={'instance':str(i),'host':'fixture.example.ts.net','routes':plan}
+            route.write(i,route.JOURNAL,journal)
+            a=Mock();a.output.return_value=json.dumps({'BackendState':'Running','Self':{'DNSName':journal['host']}});a.hostname.return_value=journal['host']
+            current={'COMPOSE_PROFILES':'movies','TMDB_API_KEY':'','MOVIE_HTTPS':'true'}
+            execute=Mock()
+            def verify(_i,_e,key):
+                if key=='a'*32:
+                    self.assertEqual((i/'.env').read_text(),new)
+                    self.assertEqual((i/route.ORIGINS/'.env').read_text(),new_base)
+                    raise ValueError('injected backend failure')
+            with patch.object(route,'check',return_value=(a,journal,manifest,{})),patch.object(route,'adapter',return_value=a),patch.object(route,'route_plan',return_value=plan),patch.object(route,'serve_status',return_value={}),patch.object(config,'verify_tmdb_runtime',side_effect=verify):
+                with self.assertRaisesRegex(ValueError,'injected backend failure'):
+                    config.rotate_tmdb(i,current,'a'*32,execute)
+            self.assertEqual((i/'.env').read_text(),old)
+            self.assertEqual((i/route.ORIGINS/'.env').read_text(),base)
+            self.assertEqual(route.read(i/route.ORIGINS,'manifest.json'),manifest)
+            self.assertEqual(route.read(i,route.JOURNAL),journal)
+            self.assertEqual(execute.call_count,2)
+            self.assertFalse((i/config.PENDING).exists())
+
+    def test_tmdb_recovery_rejects_unrelated_env_edits(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            old='COMPOSE_PROFILES=movies\nTMDB_API_KEY=\nOTHER=original\n'
+            new=old.replace('TMDB_API_KEY=','TMDB_API_KEY='+'a'*32)
+            (i/'.env').write_text(new.replace('OTHER=original','OTHER=changed'));(i/'.env').chmod(0o600)
+            execute=Mock()
+            with self.assertRaisesRegex(ValueError,'changed outside'):
+                config.apply_tmdb(i,{'schema':1,'group':'movies','old':old,'new':new},execute,restore=True)
+            execute.assert_not_called()

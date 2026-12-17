@@ -67,27 +67,12 @@ def update_tmdb(i,key):
     if 'movies' not in e['COMPOSE_PROFILES'].split(','):raise ValueError('StreamHub not installed')
     from service_disabled import read as disabled
     if 'movies' in disabled(i):raise ValueError('Enable StreamHub before configuring its key')
-    path=i/'.env';before=path.read_bytes();after=tmdb_env(before,key)
     verify_key(key)
-    journal=i/'.owner-tmdb-pending'
-    if journal.exists() or journal.is_symlink():raise ValueError('Previous change requires review')
-    atomic_write(journal,before,0o600)
-    command=ctl(i,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','backend')
-    try:
-        atomic_write(path,after,0o600)
-        quiet(command)
-        ids=subprocess.check_output(ctl(i,'ps','-q','backend'),text=True).split()
-        if len(ids)!=1:raise ValueError('StreamHub backend missing')
-        details=json.loads(subprocess.check_output(['docker','inspect',ids[0]],text=True))[0]
-        if not details['State']['Running'] or 'TMDB_API_KEY='+key not in details['Config']['Env']:raise ValueError('New key not loaded')
-        journal.unlink()
-    except BaseException:
-        atomic_write(path,before,0o600)
-        try:
-            quiet(command)
-            journal.unlink()
-        except (OSError,subprocess.SubprocessError):pass
-        raise ValueError('TMDB change failed; previous settings restored or retained for review') from None
+    if (i/'.owner-tmdb-pending').exists() or (i/'.owner-tmdb-pending').is_symlink():
+        raise ValueError('Previous change requires review')
+    from service_configuration import rotate_tmdb
+    from service_lifecycle import execute
+    rotate_tmdb(i,e,key,execute)
 def refresh_images(i):
     # This installation is digest-pinned. Do NOT silently substitute mutable
     # tags, rebuild application sources, or migrate customer databases.

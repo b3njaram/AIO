@@ -307,6 +307,102 @@ def recover_dns(i,before,execute):
     return {'state':'recovered','group':'dns'}
 
 
+def tmdb_record(i,e,key):
+    from owner_console import tmdb_env
+    old=read_record(i/'.env',private=True).decode()
+    state={'schema':1,'group':'movies','old':old,'new':tmdb_env(old.encode(),key).decode()}
+    if (i/'.private-origins').exists() or (i/'.private-origins').is_symlink():
+        from service_routes import check,ORIGINS,_env_lines
+        cfg=json.loads(read_record(i/'dashboard.json'))
+        _,journal,manifest,_=check(i,e,cfg)
+        if 'movies' not in journal['routes']:raise ValueError('Movie private route unavailable')
+        base=read_record(i/ORIGINS/'.env',private=True).decode()
+        if _env_lines(base).get('TMDB_API_KEY')!=e.get('TMDB_API_KEY'):
+            raise ValueError('Movie origin key baseline differs')
+        state.update(base=base,new_base=tmdb_env(base.encode(),key).decode(),manifest=manifest)
+    return state
+
+
+def verify_tmdb_runtime(i,e,key):
+    from service_lifecycle import rows
+    for attempt in range(30):
+        row=rows(i).get('backend')
+        if row and row['running']:
+            details=json.loads(subprocess.check_output(['docker','inspect',row['id']],text=True,stderr=subprocess.DEVNULL,timeout=30))[0]
+            if 'TMDB_API_KEY='+key in details['Config']['Env']:
+                try:
+                    with opener().open(local_url(e,'MOVIE_PORT','/api/auth/me'),timeout=5) as response:
+                        if response.status==200:return
+                except urllib.error.HTTPError as exc:
+                    if exc.code==401:
+                        exc.close()
+                        return
+                    exc.close()
+                except OSError:pass
+        if attempt<29:time.sleep(2)
+    raise ValueError('StreamHub backend configuration or readiness differs')
+
+
+def apply_tmdb(i,state,execute,restore=False):
+    from service_routes import _env_lines
+    from owner_console import tmdb_env
+    fields={'schema','group','old','new'}
+    routed_fields={'base','new_base','manifest'}
+    if (set(state) not in (fields,fields|routed_fields) or state['schema']!=1 or
+            state['group']!='movies' or 'movies' in disabled(i)):
+        raise ValueError('Invalid StreamHub configuration transaction')
+    old,new=state['old'],state['new']
+    prior,updated=map(_env_lines,(old,new))
+    key=updated['TMDB_API_KEY']
+    if ('movies' not in prior['COMPOSE_PROFILES'].split(',') or
+            tmdb_env(old.encode(),key).decode()!=new or
+            read_record(i/'.env',private=True).decode() not in (old,new)):
+        raise ValueError('StreamHub settings changed outside the transaction')
+    value=old if restore else new
+    if routed_fields<=state.keys():
+        from service_routes import adapter,read,write,digest,route_plan,serve_status,ORIGINS,JOURNAL
+        base,new_base,manifest=(state[x] for x in ('base','new_base','manifest'))
+        target={**manifest,'.env':digest(new.encode())}
+        if (_env_lines(base).get('TMDB_API_KEY')!=prior['TMDB_API_KEY'] or
+                tmdb_env(base.encode(),key).decode()!=new_base or
+                set(manifest)!={'.env','dashboard.json'} or
+                manifest['.env']!=digest(old.encode()) or
+                manifest['dashboard.json']!=digest(read_record(i/'dashboard.json')) or
+                read_record(i/ORIGINS/'.env',private=True).decode() not in (base,new_base) or
+                read(i/ORIGINS,'manifest.json') not in (manifest,target)):
+            raise ValueError('StreamHub origin state changed outside the transaction')
+        a=adapter();journal=read(i,JOURNAL)
+        cfg=json.loads(read_record(i/'dashboard.json'));plan=route_plan(i,prior,cfg,journal,a)
+        host=json.loads(a.output('tailscale','status','--json'))
+        if (plan!=journal['routes'] or 'movies' not in plan or host.get('BackendState')!='Running' or
+                a.hostname(host['Self']['DNSName'])!=journal['host']):
+            raise ValueError('StreamHub private route changed')
+        a.verify_config(serve_status(),plan,journal['host'])
+        atomic_write(i/'.env',value.encode(),0o600)
+        atomic_write(i/ORIGINS/'.env',(base if restore else new_base).encode(),0o600)
+        write(i/ORIGINS,'manifest.json',manifest if restore else target)
+    else:
+        if (i/'.private-origins').exists() or (i/'.private-origins').is_symlink():
+            raise ValueError('StreamHub private origin appeared during configuration')
+        atomic_write(i/'.env',value.encode(),0o600)
+    execute(i,'up','-d','--no-deps','--force-recreate','--no-build','--pull','never','backend',timeout=180)
+    verify_tmdb_runtime(i,prior,_env_lines(value)['TMDB_API_KEY'])
+
+
+def rotate_tmdb(i,e,key,execute):
+    if (i/PENDING).exists() or (i/PENDING).is_symlink():raise ValueError('Previous configuration requires recovery')
+    state=tmdb_record(i,e,key)
+    verify_tmdb_runtime(i,e,e['TMDB_API_KEY'])
+    atomic_write(i/PENDING,json.dumps(state).encode(),0o600)
+    try:apply_tmdb(i,state,execute)
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        apply_tmdb(i,state,execute,restore=True)
+        (i/PENDING).unlink()
+        raise
+    (i/PENDING).unlink()
+    return {'state':'settings-saved','group':'movies'}
+
+
 def recover_pending(i):
     from service_lifecycle import execute
     previous=read_record(i/PENDING,private=True)
@@ -323,6 +419,10 @@ def recover_pending(i):
             return {'state':'recovered','group':'dns'}
         if state.get('group')=='files':
             return recover_nextcloud(i,state)
+        if state.get('group')=='movies':
+            apply_tmdb(i,state,execute,restore=True)
+            (i/PENDING).unlink()
+            return {'state':'recovered','group':'movies'}
         raise ValueError('Unknown configuration recovery group')
     return recover_dns(i,previous,execute)
 
