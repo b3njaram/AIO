@@ -427,7 +427,18 @@ def recover_pending(i):
     return recover_dns(i,previous,execute)
 
 
-NEXTCLOUD_SETTINGS={'default_language':{'en','es'},'default_phone_region':{'MX','US'}}
+NEXTCLOUD_SETTINGS={'default_language':{'en','es'},'default_phone_region':{'MX','US'},
+                    'default_locale':{'en_US','es_MX','es_ES','en_GB'}}
+NEXTCLOUD_LEGACY={'default_language','default_phone_region'}
+
+
+def nextcloud_keys(keys):
+    # Accept previously persisted two-key transactions as well.
+    return set(keys) in (NEXTCLOUD_LEGACY,set(NEXTCLOUD_SETTINGS))
+
+
+def nextcloud_safe(value):
+    return value is None or isinstance(value,str) and re.fullmatch('[A-Za-z_ -]{1,32}',value) is not None
 
 
 def nextcloud_values(i):
@@ -436,10 +447,9 @@ def nextcloud_values(i):
     if status.get('installed') is not True or status.get('maintenance') is True:
         raise ValueError('Nextcloud must be installed and operational')
     system=json.loads(occ(i,'config:list','system'))['system']
-    # Read only the two nonsecret settings; unknown old values are retained for
-    # rollback but never exposed, and cannot be supplied through the dashboard.
+    # Select only nonsecret defaults. Other config values never leave the backend.
     result={key:system.get(key) for key in NEXTCLOUD_SETTINGS}
-    if any(v is not None and (not isinstance(v,str) or not re.fullmatch('[A-Za-z_ -]{1,32}',v)) for v in result.values()):
+    if any(not nextcloud_safe(v) for v in result.values()):
         raise ValueError('Unsupported existing Nextcloud preference')
     return result
 
@@ -447,22 +457,27 @@ def nextcloud_values(i):
 def nextcloud_apply(i,values):
     from nextcloud_origin import occ
     current=nextcloud_values(i)
-    for key in NEXTCLOUD_SETTINGS:
+    if not nextcloud_keys(values):raise ValueError('Invalid Nextcloud preference keys')
+    for key in values:
         value=values[key]
         if current[key]==value:continue
         if value is None:occ(i,'config:system:delete',key)
         else:occ(i,'config:system:set',key,'--value='+value)
-    if nextcloud_values(i)!=values:
+    actual=nextcloud_values(i)
+    if {key:actual[key] for key in values}!=values:
         raise ValueError('Nextcloud preferences could not be verified')
 
 
 def rotate_nextcloud(i,values):
-    if set(values)!=set(NEXTCLOUD_SETTINGS) or any(
-            not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[key] for key,v in values.items()):
-        raise ValueError('Select supported Nextcloud language and phone region')
+    if not nextcloud_keys(values) or any(
+            not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[key]|{''} for key,v in values.items()):
+        raise ValueError('Select supported Nextcloud language, region and locale')
     pending=i/PENDING
     if pending.exists() or pending.is_symlink():raise ValueError('Existing configuration transaction')
-    before=nextcloud_values(i)
+    current=nextcloud_values(i)
+    before={k:current[k] for k in values}
+    values={k:v if v else before[k] for k,v in values.items()}
+    if values==before:return {'state':'settings-saved','group':'files'}
     atomic_write(pending,json.dumps({'schema':1,'group':'files','before':before,'after':values}).encode(),0o600)
     try:nextcloud_apply(i,values)
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):
@@ -478,9 +493,9 @@ def recover_nextcloud(i,state):
         raise ValueError('Invalid Nextcloud recovery journal')
     before=state['before'];after=state['after']
     if (not isinstance(before,dict) or not isinstance(after,dict) or
-            set(before)!=set(NEXTCLOUD_SETTINGS) or set(after)!=set(NEXTCLOUD_SETTINGS)
-            or any(v is not None and (not isinstance(v,str) or not re.fullmatch('[A-Za-z_ -]{1,32}',v)) for v in before.values())
-            or any(not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[k] for k,v in after.items())):
+            not nextcloud_keys(before) or set(after)!=set(before)
+            or any(not nextcloud_safe(v) for v in before.values())
+            or any(v!=before[k] and (not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[k]) for k,v in after.items())):
         raise ValueError('Invalid Nextcloud recovery settings')
     now=nextcloud_values(i)
     if any(now[k] not in (before[k],after[k]) for k in before):

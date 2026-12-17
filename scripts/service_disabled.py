@@ -72,37 +72,47 @@ def enabled_targets(i, config):
     return sorted(active)
 
 
-def guard(i, args):
-    groups = read(i)
-    if not groups:
-        return
-    denied = denied_services(i)
-    # Only fixed, known argument forms are accepted when there are disabled
-    # services. In particular, an empty target list would target all profiles.
-    args = list(args)
-    while len(args) >= 2 and args[0] == '--profile':
-        args = args[2:]
-    if not args:
-        raise ValueError('Compose command required')
-    command, *tail = args
-    if command in ('config', 'ps', 'logs', 'images', 'stop', 'create', 'pull', 'build', 'down', 'rm', 'exec'):
-        return
-    if command not in ('up', 'start', 'restart'):
-        raise ValueError('Command requires service lifecycle review')
-    options = {'-d', '--detach', '--no-recreate', '--no-build', '--no-deps', '--force-recreate'}
-    targets = []
+def scoped_start(args):
+    """Return explicitly selected start targets, or None for non-start commands."""
+    args=list(args)
+    while len(args)>=2 and args[0]=='--profile':
+        args=args[2:]
+    if not args:raise ValueError('Compose command required')
+    command,*tail=args
+    if command not in ('up','start','restart'):return None
+    options={'-d','--detach','--no-recreate','--no-build','--no-deps','--force-recreate'}
+    targets=[]
     while tail:
-        arg = tail.pop(0)
-        if arg in options:
-            continue
-        if arg in ('--timeout', '--pull') and tail:
-            value = tail.pop(0)
-            if (arg == '--timeout' and value.isdigit()) or (arg == '--pull' and value in ('always', 'missing', 'never')):
+        arg=tail.pop(0)
+        if arg in options:continue
+        if arg in ('--timeout','--pull') and tail:
+            value=tail.pop(0)
+            if (arg=='--timeout' and value.isdigit()) or (arg=='--pull' and value in ('always','missing','never')):
                 continue
-        if arg.startswith('-'):
+        if not __import__('re').fullmatch('[a-z0-9][a-z0-9_-]*',arg):
             raise ValueError('Unreviewed Compose start option')
         targets.append(arg)
-    if not targets or set(targets) & denied:
+    return targets
+
+
+def pending_start_guard(args):
+    targets=scoped_start(args)
+    if targets==[]:
+        raise ValueError('Interrupted application transaction requires explicit targets')
+
+
+def guard(i, args):
+    groups=read(i)
+    if not groups:return
+    denied=denied_services(i)
+    args=list(args)
+    while len(args)>=2 and args[0]=='--profile':args=args[2:]
+    if not args:raise ValueError('Compose command required')
+    if args[0] in ('config','ps','logs','images','stop','create','pull','build','down','rm','exec'):
+        return
+    targets=scoped_start(args)
+    if targets is None:raise ValueError('Command requires service lifecycle review')
+    if not targets or set(targets)&denied:
         raise ValueError('Disabled services must be explicitly enabled before starting')
 
 
@@ -110,6 +120,8 @@ if __name__ == '__main__':
     try:
         if sys.argv[2:] == ['--enabled-targets']:
             print('\n'.join(enabled_targets(Path(sys.argv[1]), json.load(sys.stdin))))
+        elif sys.argv[2:3]==['--pending-start-guard']:
+            pending_start_guard(sys.argv[3:])
         else:
             guard(Path(sys.argv[1]), sys.argv[2:])
     except (OSError, ValueError, TypeError):

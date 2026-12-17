@@ -49,6 +49,36 @@ class ServiceLifecycleTests(unittest.TestCase):
         power.assert_called_once_with(i, {'action': 'stop-application', 'group': 'monitor', 'consent': True})
         publish.assert_called_once_with(i, {'apps': [{'id': 'files'}]})
 
+    def test_native_management_with_valid_provider_overlay(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);(i/'deployment').mkdir();(i/'deployment/pilot-media.json').touch()
+            e={'BIND_IP':'127.0.0.1','MUSIC_HTTPS':'false','MOVIE_HTTPS':'false'}
+            cfg={'apps':[]}
+            release={'aio_commit':'a'*40,'customer_patch_version':life.VERSION,'source_pins':{}}
+            with patch('optional_recovery.validate',return_value={'services':{}}) as validate:
+                self.assertIsNone(life.blocked(i,e,cfg,release))
+                self.assertTrue(life.existing_native_allowed(i,e,cfg))
+                validate.assert_called_with(i,native_pending=True)
+            with patch('optional_recovery.validate',side_effect=ValueError('invalid overlay')):
+                self.assertIsNotNone(life.blocked(i,e,cfg,release))
+                self.assertFalse(life.existing_native_allowed(i,e,cfg))
+
+    def test_routed_native_install_allowed_with_valid_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);(i/'deployment').mkdir();(i/'deployment/pilot-media.json').touch()
+            release={'aio_commit':'a'*40,'customer_patch_version':life.VERSION,'source_pins':{}}
+            with patch.object(life,'existing_routed_allowed',return_value=True):
+                self.assertTrue(life.routed_install_allowed(i,{}, {},release,'photos'))
+                (i/'deployment/recovery-images.json').touch()
+                self.assertFalse(life.routed_install_allowed(i,{}, {},release,'photos'))
+
+    def test_music_cannot_be_disabled_while_optional_provider_runs(self):
+        current={name:{'running':True,'id':'a'*64} for name in life.GROUPS['music']|{'slskd'}}
+        with patch.object(life,'rows',return_value=current),patch.object(life,'definitions',return_value={}),patch.object(life,'set_disabled') as disable:
+            with self.assertRaisesRegex(ValueError,'Disable active optional music providers first'):
+                life.visibility(Path('/unused'),'music',{}, {'apps':[]},False)
+            disable.assert_not_called()
+
     def test_pending_install_cannot_be_replaced(self):
         with patch.object(life, 'context', return_value=({}, {}, {}, None)), \
                 patch.object(life, 'pending', return_value={'group': 'photos'}), \

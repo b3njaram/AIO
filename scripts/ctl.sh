@@ -51,6 +51,19 @@ PY
     *) echo 'Source held for an update; use recovery-center.py rollback after reconciliation' >&2; exit 1 ;;
   esac
 fi
+# A wholesale start during an interrupted lifecycle may recreate the new
+# service before its origin, credentials or retained image can be verified.
+# Reconciliation uses explicitly targeted commands. Keep read/stop and the
+# owner recovery tools available; never implicitly complete a transaction.
+for journal in .service-install-pending.json .service-provider-pending.json .service-route-pending.json .service-config-pending.json; do
+  if [[ -e "$INSTANCE/$journal" || -L "$INSTANCE/$journal" ]]; then
+    python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --pending-start-guard "$@" || {
+      echo 'Interrupted application transaction; resume or recover through owner tools before whole-stack startup' >&2
+      exit 1
+    }
+    break
+  fi
+done
 # Prevent a shell variable from accidentally overriding the customer configuration.
 while IFS= read -r line; do
   key="$(printf '%s' "$line" | cut -d= -f1)"

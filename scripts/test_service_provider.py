@@ -43,6 +43,20 @@ class ProviderTests(unittest.TestCase):
             provider.write(i,'invidious','review')
             self.assertEqual(provider.state(i),{'group':'invidious','phase':'review'})
             self.assertEqual((i/provider.PENDING).stat().st_mode&0o777,0o600)
+    def test_existing_provider_only_after_active_local_cutover(self):
+        import json
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/'deployment').mkdir();(i/'deployment/recovery-images.json').touch()
+            for name,state in (('.cutover-candidate.json','active'),('.optional-recovery.json','production-active')):
+                (i/name).write_text(json.dumps({'state':state}));(i/name).chmod(0o600)
+            e={'BIND_IP':'127.0.0.1','OWNER_UID':'1000','COMPOSE_PROFILES':'music','MUSIC_HTTPS':'false','INSTANCE_DIR':str(i)}
+            with patch.object(provider.os,'geteuid',return_value=1000),patch.object(provider.os,'getuid',return_value=1000):
+                self.assertFalse(provider.eligible(i,e,{'apps':[]}))
+                self.assertTrue(provider.eligible(i,e,{'apps':[]},existing=True))
+                self.assertFalse(provider.eligible(i,e,{'apps':[{'url':'https://host.example'}]},existing=True))
+                (i/'.optional-recovery.json').write_text(json.dumps({'state':'stopped-awaiting-approval'}))
+                self.assertFalse(provider.eligible(i,e,{'apps':[]},existing=True))
+
     def test_public_or_recovery_bindings_are_rejected(self):
         e={'BIND_IP':'0.0.0.0','OWNER_UID':'1000','COMPOSE_PROFILES':'music'}
         self.assertFalse(provider.eligible(Path('/unused'),e,{'apps':[]}))

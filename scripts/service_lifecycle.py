@@ -97,16 +97,41 @@ def entries(group, e):
     return result
 
 
+def valid_media(i):
+    # Existing optional media must be generated, not arbitrary Compose.
+    # Permit the native lifecycle journal only within this operation;
+    # ordinary backup/recovery remains fail-closed.
+    from optional_recovery import validate
+    try:
+        if any((i/n).exists() or (i/n).is_symlink() for n in
+               ('deployment/pilot-media.json','data/pilot-media')):
+            validate(i,native_pending=True)
+        return True
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        return False
+
+
+def active_local_recovery(i):
+    try:
+        return (record(i,'.cutover-candidate.json').get('state')=='active' and
+                record(i,'.optional-recovery.json').get('state')=='production-active' and
+                (i/'deployment/recovery-images.json').is_file() and
+                not (i/'deployment/recovery-images.json').is_symlink())
+    except (OSError,ValueError,KeyError,TypeError):
+        return False
+
+
 def blocked(i, e, cfg, release):
     if e['BIND_IP'] != '127.0.0.1':
         return 'private-binding'
     if (any((i / name).exists() or (i / name).is_symlink() for name in
             ('.private-origins', '.private-serve.json', '.pilot-lan-client.json',
              '.nextcloud-origin.json', 'deployment/recovery-images.json',
-             'deployment/pilot-media.json', 'deployment/pilot-network.json',
+             'deployment/pilot-network.json',
              '.optional-recovery.json', '.cutover-candidate.json')) or
             any(a.get('url') for a in cfg['apps']) or cfg.get('prowlarr_url')):
         return 'reviewed-network-or-recovery-required'
+    if not valid_media(i):return 'reviewed-network-or-recovery-required'
     if (set(release) != {'aio_commit', 'customer_patch_version', 'source_pins'} or
             release['customer_patch_version'] != VERSION or
             not re.fullmatch('[a-f0-9]{40}', release['aio_commit'])):
@@ -121,8 +146,11 @@ def existing_native_allowed(i,e,cfg):
         return False
     if any((i/n).exists() or (i/n).is_symlink() for n in (
         '.private-origins','.private-serve.json','.pilot-lan-client.json','.nextcloud-origin.json',
-        'deployment/pilot-media.json','deployment/pilot-network.json','.optional-recovery.json','.production-hold.json')):
+        'deployment/pilot-network.json','.production-hold.json')):
         return False
+    optional=i/'.optional-recovery.json'
+    if (optional.exists() or optional.is_symlink()) and not active_local_recovery(i):return False
+    if not valid_media(i):return False
     marker=i/'.cutover-candidate.json'
     if marker.exists() or marker.is_symlink():
         if record(i,'.cutover-candidate.json').get('state')!='active':
@@ -145,7 +173,7 @@ def routed_install_allowed(i,e,cfg,release,group):
     if group not in ROUTED_NEW_GROUPS or set(release)!={'aio_commit','customer_patch_version','source_pins'} or release.get('customer_patch_version')!=VERSION or not re.fullmatch('[a-f0-9]{40}',release.get('aio_commit','')):
         return False
     if any((i/n).exists() or (i/n).is_symlink() for n in (
-            'deployment/recovery-images.json','deployment/pilot-media.json',
+            'deployment/recovery-images.json',
             '.optional-recovery.json','.cutover-candidate.json','.production-hold.json')):
         return False
     return existing_routed_allowed(i,e,cfg)
@@ -594,6 +622,9 @@ def visibility(i, group, e, cfg, show):
     if not members <= current.keys():
         raise ValueError('Missing existing containers; review locally')
     dependency_check(definitions(i), members, current, show)
+    if group=='music' and not show and any(
+            current.get(name,{}).get('running') for provider in PROVIDERS.values() for name in provider):
+        raise ValueError('Disable active optional music providers first')
     if (i/'.private-serve.json').exists():
         from service_routes import transition
         def power(start):
@@ -748,11 +779,13 @@ def handle(i, request):
     if action in ('install-service', 'resume-service-install'):
         fields.add('dns_password')
     if action == 'configure-dns-password':fields.add('password')
-    if action == 'configure-nextcloud':fields.update(('language','phone_region'))
+    if action == 'configure-nextcloud':
+        fields.update(('language','phone_region'))
+        if 'locale' in request:fields.add('locale')
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud','read-service-settings') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     state = pending(i)
@@ -763,7 +796,7 @@ def handle(i, request):
     e, cfg, release, reason = context(i)
     routed_new=action in ('install-service','resume-service-install','pause-service-install') and (
         routed_install_allowed(i,e,cfg,release,group) or bool(state and state.get('routed') and state['group']==group))
-    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password','read-service-settings') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     if action in ('install-service', 'resume-service-install'):
         if (action == 'install-service') != (state is None):
@@ -821,10 +854,16 @@ def handle(i, request):
         if group!='dns' or group in disabled(i):raise ValueError('Enable native DNS before password rotation')
         from service_configuration import rotate_dns
         return rotate_dns(i,e,request['password'],execute)
+    if action=='read-service-settings':
+        if group!='files' or group in disabled(i):raise ValueError('Enable Nextcloud first')
+        from service_configuration import nextcloud_values
+        return {'state':'settings','group':'files','settings':nextcloud_values(i)}
     if action=='configure-nextcloud':
         if group!='files' or group in disabled(i):raise ValueError('Enable Nextcloud first')
         from service_configuration import rotate_nextcloud
-        return rotate_nextcloud(i,{'default_language':request['language'],'default_phone_region':request['phone_region']})
+        values={'default_language':request['language'],'default_phone_region':request['phone_region']}
+        if 'locale' in request:values['default_locale']=request['locale']
+        return rotate_nextcloud(i,values)
     if action == 'configure-service':
         if group in disabled(i):raise ValueError('Enable the application before configuration')
         if not all(isinstance(request[k], str) for k in ('username', 'email', 'password')):

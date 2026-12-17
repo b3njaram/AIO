@@ -135,7 +135,7 @@ def stop_pending_provider(i,group):
         raise ValueError('Failed provider containers could not be stopped')
 
 
-def eligible(i,e,cfg):
+def eligible(i,e,cfg,existing=False):
     # Dedicated loopback appliance, original operator and approved music
     # profile. A previously approved exact Serve journal is also eligible.
     routed=(i/'.private-serve.json').is_file() and not (i/'.private-serve.json').is_symlink()
@@ -151,10 +151,17 @@ def eligible(i,e,cfg):
             check(i,e,cfg)
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
             return False
-    return not any((i/n).exists() or (i/n).is_symlink() for n in
-                   ('.pilot-lan-client.json','deployment/recovery-images.json',
-                    'deployment/pilot-network.json','.optional-recovery.json',
-                    '.production-hold.json','.service-install-pending.json'))
+    if any((i/n).exists() or (i/n).is_symlink() for n in
+           ('.pilot-lan-client.json','deployment/pilot-network.json',
+            '.production-hold.json','.service-install-pending.json')):
+        return False
+    if any((i/n).exists() or (i/n).is_symlink() for n in
+           ('deployment/recovery-images.json','.optional-recovery.json','.cutover-candidate.json')):
+        # Changing builds or credentials invalidates an exact recovery
+        # image set. Existing providers may be managed after local cutover.
+        from service_lifecycle import active_local_recovery
+        return existing and not routed and active_local_recovery(i)
+    return True
 
 
 def overlay(i,allow_pending=False):
@@ -169,10 +176,11 @@ def catalog(i,e,cfg):
     try:
         services=overlay(i,allow_pending=True)['services']
         allowed=eligible(i,e,cfg) and pending is None
+        existing_allowed=eligible(i,e,cfg,existing=True) and pending is None
     except (OSError,ValueError,KeyError,TypeError):
-        services={};allowed=False
+        services={};allowed=False;existing_allowed=False
     stopped=disabled(i);removed=retained.read(i)
-    return [{'id':group,'provider':True,'provider_allowed':allowed,
+    return [{'id':group,'provider':True,'provider_allowed':allowed,'provider_existing_allowed':existing_allowed,
              'installed':members<=services.keys(),'listed':members<=services.keys() and group not in stopped,
              'disabled':group in stopped,'uninstalled':group in removed,'account':'native','configurable':False,
              'dns_password_needed':False,'provider_pending':bool(pending and pending['group']==group)}
@@ -460,7 +468,8 @@ def handle(i,q):
             'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek') or q.get('dns_password','')!='':
         raise ValueError('Explicit provider consent required')
     e=env(i);cfg=record(i,'dashboard.json')
-    if not eligible(i,e,cfg):raise ValueError('Provider requires isolated reviewed appliance state')
+    existing=action not in ('install-service','resume-service-install','configure-soulseek')
+    if not eligible(i,e,cfg,existing=existing):raise ValueError('Provider requires isolated reviewed appliance state')
     if action=='resume-service-install':return resume(i,e,group)
     if state(i):raise ValueError('Resolve interrupted provider first')
     config=overlay(i);members=PROVIDERS[group]

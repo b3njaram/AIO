@@ -6,6 +6,24 @@ import unittest
 from pathlib import Path
 from pilot_media import SOULSEEK_LOGIN_PROBE,SLSKD,credentials,soulseek,invidious,invidious_credentials,pinned,existing_media,merge_services,local_transfer_source
 class Tests(unittest.TestCase):
+    def test_native_pending_overlay_validation_is_explicit_and_backup_still_refuses(self):
+        from optional_recovery import validate
+        from service_lifecycle import save,PENDING
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);state=i/'data/pilot-media';state.mkdir(parents=True);(i/'deployment').mkdir()
+            (i/'.env').write_text('COMPOSE_PROFILES=music\nOWNER_UID=1000\nOWNER_GID=1000\n')
+            for name in ('slskd','shares','downloads','incomplete'):(state/name).mkdir()
+            (state/'soulseek-adapter.before').write_text('fixture')
+            c=credentials();(state/'soulseek.json').write_text(json.dumps(c))
+            media={'services':soulseek(i,1000,1000,c)}
+            (i/'deployment/pilot-media.json').write_text(json.dumps(media))
+            self.assertEqual(validate(i),media)
+            save(i,PENDING,{'group':'photos','phase':'prepared','profiles':['music'],'existing':{'dashboard':'a'*64},'pin':None})
+            with self.assertRaises(ValueError):validate(i)
+            self.assertEqual(validate(i,native_pending=True),media)
+            save(i,PENDING,{'group':'photos','phase':'invalid'})
+            with self.assertRaises(ValueError):validate(i,native_pending=True)
+
     def test_per_appliance(self):
         a,b=credentials(),credentials()
         self.assertNotEqual(a['username'],b['username'])

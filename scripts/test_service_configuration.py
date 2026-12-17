@@ -139,6 +139,17 @@ class ConfigurationTests(unittest.TestCase):
             self.assertEqual([x.args[1] for x in apply.call_args_list],[new,old])
             self.assertFalse((i/config.PENDING).exists())
 
+    def test_nextcloud_locale_change_keeps_unspecified_defaults(self):
+        old={'default_language':'de','default_phone_region':None,'default_locale':'de_DE'}
+        new={'default_language':'','default_phone_region':'','default_locale':'es_MX'}
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            with patch.object(config,'nextcloud_values',return_value=old),patch.object(config,'nextcloud_apply') as apply:
+                self.assertEqual(config.rotate_nextcloud(i,new)['state'],'settings-saved')
+                apply.assert_called_once_with(i,{**old,'default_locale':'es_MX'})
+            self.assertFalse((i/config.PENDING).exists())
+            with self.assertRaises(ValueError):config.rotate_nextcloud(i,{**new,'default_locale':'../../wrong'})
+
     def test_nextcloud_recovery_refuses_unrelated_preference_changes(self):
         state={'schema':1,'group':'files','before':{'default_language':'en','default_phone_region':None},
                'after':{'default_language':'es','default_phone_region':'MX'}}

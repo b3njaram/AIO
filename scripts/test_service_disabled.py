@@ -33,6 +33,22 @@ class DisabledGuardTests(unittest.TestCase):
             services = json.loads(result.stdout)['services']
             self.assertEqual(set(services), {'dashboard', 'uptime-kuma'})
 
+    def test_ordinary_stack_start_refuses_incomplete_lifecycle(self):
+        root=Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);(i/'deployment').mkdir()
+            (i/'.env').write_text(f'INSTANCE_DIR={i}\nCOMPOSE_PROJECT_NAME=jobbi-test\nCOMPOSE_PROFILES=monitor\n')
+            for journal in ('.service-install-pending.json','.service-provider-pending.json',
+                            '.service-route-pending.json','.service-config-pending.json'):
+                marker=i/journal;marker.symlink_to(i/'missing')
+                for args in (['up','-d'],['start'],['restart'],['up','-d','--no-build','--pull','never'],['--profile','monitor','up','-d','--build'],['up','--detach']):
+                    result=subprocess.run(['bash',str(root/'scripts/ctl.sh'),str(i),*args],capture_output=True,text=True,timeout=15)
+                    self.assertNotEqual(result.returncode,0)
+                    self.assertIn('Interrupted application transaction',result.stderr)
+                marker.unlink()
+            for args in (['up','-d','--no-build','dashboard'],['start','dashboard'],['config'],['stop','dashboard']):
+                disabled.pending_start_guard(args)
+
     def test_durable_intent_and_target_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             i = Path(tmp)

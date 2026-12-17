@@ -7,6 +7,7 @@ token='a'*43
 calls=[]
 photo_installed=False
 soulseek_installed=False
+provider_recovered=False
 validation_review=False
 route_pending=False
 config_pending=False
@@ -44,13 +45,19 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False}]}
         elif q['action']=='recover-service-configuration':
             assert q=={'action':'recover-service-configuration','consent':True}
             config_pending=False;payload={'state':'recovered','group':'dns'}
         elif q['action']=='recover-service-route':
             assert q=={'action':'recover-service-route','consent':True}
             route_pending=False;payload={'state':'recovered','group':'monitor'}
+        elif q['action']=='read-service-settings':
+            assert q=={'action':'read-service-settings','group':'files','consent':True}
+            payload={'state':'settings','group':'files','settings':{'default_language':'de','default_phone_region':None,'default_locale':'de_DE'}}
+        elif q['action']=='configure-nextcloud':
+            assert q=={'action':'configure-nextcloud','group':'files','consent':True,'language':'','phone_region':'','locale':'es_MX'}
+            payload={'state':'settings-saved','group':'files'}
         elif q['action']=='install-service' and q['group']=='soulseek':
             assert q=={'action':'install-service','group':'soulseek','consent':True,'dns_password':'','network_username':'fixture_owner','network_password':'fixture-network-secret'}
             soulseek_installed=True
@@ -203,6 +210,19 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#serviceSoulseekApply').click()
     expect(page.locator('#serviceLifecycleResult')).to_contain_text('Settings applied and verified')
     expect(page.locator('#serviceSoulseekPassword')).to_have_value('')
+    provider_recovered=True
+    page.locator('#serviceCatalogRefresh').click()
+    expect(page.locator('#serviceSoulseekRow')).to_be_hidden()
+    expect(page.locator('#serviceRetire')).to_be_enabled()
+    provider_recovered=False
+    page.locator('#serviceGroup').select_option('files')
+    page.locator('#serviceNextcloudRead').click()
+    expect(page.locator('#serviceNextcloudCurrent')).to_contain_text('de_DE')
+    expect(page.locator('#serviceNextcloudLanguage')).to_have_value('')
+    expect(page.locator('#serviceNextcloudRegion')).to_have_value('')
+    page.locator('#serviceNextcloudLocale').select_option('es_MX')
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceNextcloudApply').click()
+    expect(page.locator('#serviceLifecycleResult')).to_have_text('Settings applied and verified.')
     page.locator('#serviceGroup').select_option('photos')
     route_pending=True
     page.locator('#serviceCatalogRefresh').click()

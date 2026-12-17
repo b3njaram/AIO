@@ -207,10 +207,10 @@ def check(i, e, cfg, a=None):
             '.pilot-lan-client.json',PENDING)):
         raise ValueError('Private routing needs prior lifecycle reconciliation')
     app_ids={row.get('id') for row in cfg.get('apps', [])}
-    if app_ids & {'invidious','soulseek'}:
+    if app_ids & {'invidious','soulseek'} or any((i/n).exists() or (i/n).is_symlink() for n in ('deployment/pilot-media.json','data/pilot-media')):
         from optional_recovery import validate
         from pilot_media import soulseek_ui_available
-        media=validate(i,provider_pending=(i/'.service-provider-pending.json').exists())
+        media=validate(i,provider_pending=(i/'.service-provider-pending.json').exists(),native_pending=True)
         services=(media or {}).get('services',{})
         if 'invidious' in app_ids and not {'invidious','invidious-db','invidious-companion'}<=services.keys():
             raise ValueError('Invidious route requires its complete private provider')
