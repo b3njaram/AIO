@@ -640,16 +640,16 @@ function renderServiceLifecycle(){
  $('serviceConfigRecover').disabled=busy||routePending;
  $('serviceNextcloudSettings').hidden=busy||existingBlocked||row?.id!=='files'||!row.installed||row.disabled||row.uninstalled||!!pending;
 
- $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked)||!row||row.installed||!!pending;
- $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(blocked||pending!==row.id));
- $('servicePause').disabled=busy||routePending||configPending||blocked||!row||pending!==row.id;
+ $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked&&!row?.routed_install_allowed)||!row||row.installed||!!pending;
+ $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:((blocked&&!row.routed_install_allowed)||pending!==row.id));
+ $('servicePause').disabled=busy||routePending||configPending||(blocked&&!row?.routed_install_allowed)||!row||pending!==row.id;
  $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
  $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
  $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
  $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
  $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
  $('serviceValidate').disabled=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
- $('serviceDnsSettings').hidden=busy||routePending||configPending||blocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
+ $('serviceDnsSettings').hidden=busy||routePending||configPending||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
  $('serviceDnsRow').hidden=!row?.dns_password_needed;
  const soulseekEditable=row?.id==='soulseek'&&!row.disabled&&!row.uninstalled&&!row.provider_pending&&!existingBlocked&&!pending;
  $('serviceSoulseekRow').hidden=!soulseekEditable;

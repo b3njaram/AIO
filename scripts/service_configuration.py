@@ -198,6 +198,8 @@ def rotate_dns(i,e,password,execute):
         raise ValueError('Existing credential transaction requires review')
     old=lines[matches[0]].partition('=')[2].rstrip('\n')
     if old!=e['DNS_PASSWORD']:raise ValueError('DNS settings changed')
+    if (i/'.private-serve.json').is_file():
+        return rotate_routed_dns(i,e,password,execute)
     verify_dns(e,old)
     lines[matches[0]]='DNS_PASSWORD='+password+'\n'
     atomic_write(i/PENDING,before,0o600)
@@ -213,6 +215,69 @@ def rotate_dns(i,e,password,execute):
         verify_dns(e,old)
         (i/PENDING).unlink()
         raise
+    return {'state':'settings-saved','group':'dns'}
+
+
+def routed_dns_record(i,e,password):
+    from service_routes import check,ORIGINS,_env_lines
+    cfg=json.loads(read_record(i/'dashboard.json'))
+    _,before,manifest,_=check(i,e,cfg)
+    if 'dns' not in before['routes']:raise ValueError('DNS private route unavailable')
+    old=read_record(i/'.env',private=True).decode()
+    baseline=read_record(i/ORIGINS/'.env',private=True).decode()
+    def patch(raw):
+        values=_env_lines(raw)
+        if values.get('DNS_PASSWORD')!=e['DNS_PASSWORD']:raise ValueError('DNS origin baseline differs')
+        return ''.join(k+'='+ (password if k=='DNS_PASSWORD' else v)+'\n' for k,v in values.items())
+    return {'schema':1,'group':'dns','old':old,'new':patch(old),
+            'base':baseline,'new_base':patch(baseline),'manifest':manifest}
+
+
+def apply_routed_dns(i,state,execute,restore=False):
+    from service_routes import adapter,read,write,digest,route_plan,serve_status,ORIGINS,JOURNAL,_env_lines
+    if set(state)!={'schema','group','old','new','base','new_base','manifest'} or state['schema']!=1 or state['group']!='dns':
+        raise ValueError('Invalid private DNS settings recovery record')
+    old,new,base,new_base=(state[k] for k in ('old','new','base','new_base'))
+    old_values,new_values,base_values,new_base_values=map(_env_lines,(old,new,base,new_base))
+    if (old_values.get('DNS_PASSWORD')!=base_values.get('DNS_PASSWORD') or
+            new_values.get('DNS_PASSWORD')!=new_base_values.get('DNS_PASSWORD')
+            or {**old_values,'DNS_PASSWORD':new_values['DNS_PASSWORD']}!=new_values
+            or {**base_values,'DNS_PASSWORD':new_base_values['DNS_PASSWORD']}!=new_base_values
+            or not re.fullmatch(r'[A-Za-z0-9_.!@%+\-]{12,128}',new_values['DNS_PASSWORD'])
+            or 'dns' in disabled(i)):
+        raise ValueError('Unexpected private DNS credential change')
+    manifest=state['manifest'];target={**manifest,'.env':digest(new.encode())}
+    if (set(manifest)!={'.env','dashboard.json'} or manifest['.env']!=digest(old.encode()) or
+            manifest['dashboard.json']!=digest(read_record(i/'dashboard.json')) or
+            read_record(i/'.env',private=True).decode() not in (old,new) or
+            read_record(i/ORIGINS/'.env',private=True).decode() not in (base,new_base) or
+            read(i/ORIGINS,'manifest.json') not in (manifest,target)):
+        raise ValueError('DNS configuration changed outside the route transaction')
+    a=adapter();journal=read(i,JOURNAL)
+    cfg=json.loads(read_record(i/'dashboard.json'));plan=route_plan(i,old_values,cfg,journal,a)
+    host=json.loads(a.output('tailscale','status','--json'))
+    if (plan!=journal['routes'] or 'dns' not in plan or host.get('BackendState')!='Running'
+            or a.hostname(host['Self']['DNSName'])!=journal['host']):
+        raise ValueError('Private DNS route changed')
+    a.verify_config(serve_status(),plan,journal['host'])
+    env_bytes,baseline_bytes,final_manifest=(old,base,manifest) if restore else (new,new_base,target)
+    atomic_write(i/'.env',env_bytes.encode(),0o600)
+    atomic_write(i/ORIGINS/'.env',baseline_bytes.encode(),0o600)
+    write(i/ORIGINS,'manifest.json',final_manifest)
+    execute(i,'up','-d','--no-deps','--force-recreate','--no-build','--pull','never','pihole',timeout=180)
+    verify_dns(old_values,_env_lines(env_bytes)['DNS_PASSWORD'])
+
+
+def rotate_routed_dns(i,e,password,execute):
+    state=routed_dns_record(i,e,password)
+    verify_dns(e,e['DNS_PASSWORD'])
+    atomic_write(i/PENDING,json.dumps(state).encode(),0o600)
+    try:apply_routed_dns(i,state,execute)
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        apply_routed_dns(i,state,execute,restore=True)
+        (i/PENDING).unlink()
+        raise
+    (i/PENDING).unlink()
     return {'state':'settings-saved','group':'dns'}
 
 
@@ -252,6 +317,10 @@ def recover_pending(i):
         if state.get('group')=='soulseek':
             from service_provider import recover_credentials
             return recover_credentials(i,state)
+        if state.get('group')=='dns':
+            apply_routed_dns(i,state,execute,restore=True)
+            (i/PENDING).unlink()
+            return {'state':'recovered','group':'dns'}
         if state.get('group')=='files':
             return recover_nextcloud(i,state)
         raise ValueError('Unknown configuration recovery group')

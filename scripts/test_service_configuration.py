@@ -157,3 +157,14 @@ class ConfigurationTests(unittest.TestCase):
             with patch('active_instance.env',return_value={'COMPOSE_PROFILES':'dns'}):
                 with self.assertRaises(ValueError):config.recover_dns(i,before,execute)
             execute.assert_not_called()
+
+    def test_routed_dns_rotation_rolls_back_origin_and_password_transaction(self):
+        from unittest.mock import Mock
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);state={'schema':1,'group':'dns'}
+            with patch.object(config,'routed_dns_record',return_value=state),patch.object(config,'verify_dns'),patch.object(config,'apply_routed_dns',side_effect=[ValueError('failed'),None]) as apply:
+                with self.assertRaisesRegex(ValueError,'failed'):
+                    config.rotate_routed_dns(i,{'DNS_PASSWORD':'oldpass123456'},'newpass123456',Mock())
+            self.assertEqual(apply.call_count,2)
+            self.assertEqual(apply.call_args.kwargs,{'restore':True})
+            self.assertFalse((i/config.PENDING).exists())

@@ -145,3 +145,44 @@ class RouteTests(unittest.TestCase):
                 with self.assertRaises(ValueError):route.require_onboarded(Path(root),'passwords')
             with patch('account_progress.read',return_value={'photos':'verified'}):
                 route.require_onboarded(Path(root),'photos')
+
+    def dns_env_fixture(self,i):
+        (i/route.ORIGINS).mkdir()
+        old='COMPOSE_PROFILES=monitor\nDNS_PASSWORD=old123456789\nDNS_LISTEN_PORT=53\nMUSIC_HTTPS=true\n'
+        base=old.replace('MUSIC_HTTPS=true','MUSIC_HTTPS=false')
+        values={'COMPOSE_PROFILES':'dns,monitor','DNS_PASSWORD':'new123456789','DNS_LISTEN_PORT':'1053'}
+        new=route._dns_profile_patch(old,values)
+        new_base=route._dns_profile_patch(base,values)
+        cfg={'apps':[{'id':'monitor'}]}
+        (i/'dashboard.json').write_text(json.dumps(cfg))
+        manifest={'.env':route.digest(old.encode()),'dashboard.json':route.digest((i/'dashboard.json').read_bytes())}
+        for path,value in ((i/'.env',new),(i/route.ORIGINS/'.env',base)):
+            path.write_text(value);path.chmod(0o600)
+        route.write(i/route.ORIGINS,'manifest.json',manifest)
+        before={'instance':str(i),'host':self.host,'routes':self.full}
+        route.write(i,route.JOURNAL,before)
+        state={'group':'dns','routed':True,'profiles':['monitor'],'route_env':{
+            'old':old,'new':new,'base':base,'new_base':new_base,'manifest':manifest}}
+        a=Mock();a.output.return_value=json.dumps({'BackendState':'Running','Self':{'DNSName':self.host}});a.hostname.return_value=self.host
+        return state,a,new,new_base
+
+    def test_routed_dns_profile_resume_repairs_manifest_without_overwriting_other_origins(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);state,a,new,new_base=self.dns_env_fixture(i)
+            with patch.object(route,'adapter',return_value=a),patch.object(route,'route_plan',return_value=self.full),patch.object(route,'serve_status',return_value={}),patch('service_lifecycle.save') as save:
+                route.reconcile_dns_install_env(i,state)
+            self.assertIsNone(state['route_env'])
+            self.assertEqual((i/'.env').read_text(),new)
+            self.assertEqual((i/route.ORIGINS/'.env').read_text(),new_base)
+            self.assertIn('MUSIC_HTTPS=false',new_base)
+            self.assertEqual(route.read(i/route.ORIGINS,'manifest.json')['.env'],route.digest(new.encode()))
+            save.assert_called_once()
+
+    def test_routed_dns_origin_resume_rejects_unrelated_edits(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);state,a,new,new_base=self.dns_env_fixture(i)
+            (i/'.env').write_text(new.replace('MUSIC_HTTPS=true','MUSIC_HTTPS=false'))
+            with patch.object(route,'adapter') as adapter:
+                with self.assertRaisesRegex(ValueError,'changed outside'):
+                    route.reconcile_dns_install_env(i,state)
+            adapter.assert_not_called()

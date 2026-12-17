@@ -177,7 +177,7 @@ def operate(i,data):
             if action!='management' or not isinstance(q,dict) or not (q=={'action':'service-catalog'} or q=={'action':'recover-service-route','consent':True} or (q.get('action')=='resume-service-install' and q.get('group') in ('soulseek','invidious'))):
                 raise ValueError('Resume or review the provider installation first')
         if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
-            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install'):
+            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install','recover-service-route'):
                 raise ValueError('Resume the interrupted service installation first')
         if action == 'host_update' and set(data) == {'action', 'request'}:
             from backup_drive_client import call

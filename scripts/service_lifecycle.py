@@ -42,10 +42,13 @@ def pending(i):
         state = record(i, PENDING)
     except FileNotFoundError:
         return None
-    if (not isinstance(state, dict) or set(state) !=
-            {'group', 'phase', 'profiles', 'existing', 'pin'} or
+    fields={'group','phase','profiles','existing','pin'}
+    if (not isinstance(state, dict) or set(state) not in (fields,fields|{'routed','route_env'}) or
             state['group'] not in GROUPS or state['phase'] not in PHASES):
         raise ValueError('Invalid service transaction; review locally')
+    if 'routed' in state and (state['routed'] is not True or state['group']!='dns' or
+            state['route_env'] is not None and not isinstance(state['route_env'],dict)):
+        raise ValueError('Invalid routed installation transaction')
     if (not isinstance(state['profiles'], list) or
             not set(state['profiles']) <= GROUPS.keys() or state['group'] in state['profiles'] or
             not isinstance(state['existing'], dict) or
@@ -134,6 +137,18 @@ def existing_routed_allowed(i,e,cfg):
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):return False
 
 
+def routed_install_allowed(i,e,cfg,release,group):
+    # New DNS is special: it has a validated independent password and no
+    # public-origin account bootstrap. Other native apps still require review.
+    if group!='dns' or set(release)!={'aio_commit','customer_patch_version','source_pins'} or release.get('customer_patch_version')!=VERSION or not re.fullmatch('[a-f0-9]{40}',release.get('aio_commit','')):
+        return False
+    if any((i/n).exists() or (i/n).is_symlink() for n in (
+            'deployment/recovery-images.json','deployment/pilot-media.json',
+            '.optional-recovery.json','.cutover-candidate.json','.production-hold.json')):
+        return False
+    return existing_routed_allowed(i,e,cfg)
+
+
 def context(i):
     e = env(i)
     cfg = record(i, 'dashboard.json')
@@ -164,12 +179,14 @@ def catalog(i):
     config_pending=config_marker.exists() or config_marker.is_symlink()
     from service_provider import catalog as provider_catalog
     providers=provider_catalog(i,e,cfg)
+    routed_dns=routed_install_allowed(i,e,cfg,release,'dns') or bool(state and state.get('routed'))
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
             'phase': state['phase'] if state else None,'route_pending':route_pending,'config_pending':config_pending,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
+                          'routed_install_allowed': k=='dns' and routed_dns,
                           'dns_password_needed': k == 'dns' and k not in installed}
                          for k in GROUPS]+providers}
 
@@ -380,6 +397,8 @@ def install(i, group, e, cfg, release, state, dns_password):
         if group != 'dns' and dns_password:
             raise ValueError('Unexpected DNS password')
         state = preflight(i, group, e, cfg, release)
+        if routed_install_allowed(i,e,cfg,release,group):
+            state.update(routed=True,route_env=None)
         if group == 'dns':
             # Keep the original secret if interruption occurs before profile selection.
             # DNS password is written only as part of the explicit new configuration.
@@ -391,7 +410,7 @@ def install(i, group, e, cfg, release, state, dns_password):
         if not re.fullmatch(r'[A-Za-z0-9_.!@%+\-]{12,128}', dns_password):
             raise ValueError('Re-enter the new DNS admin password to resume')
         e = {**e, 'DNS_PASSWORD': dns_password, 'DNS_LISTEN_PORT': '1053'}
-    elif dns_password:
+    elif dns_password and not (state.get('routed') and dns_password==e.get('DNS_PASSWORD')):
         raise ValueError('Do not change an existing DNS password during resume')
     selected = set(state['profiles']) | {group}
     if profiles(e) not in (set(state['profiles']), selected):
@@ -405,7 +424,14 @@ def install(i, group, e, cfg, release, state, dns_password):
             raise ValueError('Existing source pin differs')
         save(i, 'release.json', {**release, 'source_pins': {**pins, repo: state['pin']}})
     e = {**e, 'COMPOSE_PROFILES': ','.join(sorted(selected))}
-    atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
+    if state.get('routed'):
+        from service_routes import prepare_dns_install_env
+        if profiles(env(i))!=selected:
+            prepare_dns_install_env(i,e,cfg,state)
+        elif env(i)!=e:
+            raise ValueError('Routed DNS environment differs from resumed profile')
+    else:
+        atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
     members = sorted(GROUPS[group])
     if set(definitions(i)) != set(state['existing']) | set(members) | retained.rows(i).keys():
         raise ValueError('Installed profile differs from planned service set')
@@ -445,7 +471,24 @@ def install(i, group, e, cfg, release, state, dns_password):
         time.sleep(2)
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
-    publish(i, proposed)
+    if state.get('routed'):
+        from service_routes import check, transition
+        # Publication follows authenticating Pi-hole and verifying the
+        # registered private backend. If it fails the route stays removed.
+        if any(a['id']==group for a in cfg['apps']):
+            check(i,e,cfg)
+            if group in disabled(i):raise ValueError('Published DNS group is disabled')
+        else:
+            set_disabled(i,disabled(i)|{group})
+            execute(i,'stop','--timeout','20',*members,timeout=180)
+            def power(start):
+                execute(i,'start' if start else 'stop',*members,timeout=180)
+                actual=rows(i)
+                if any(n not in actual or actual[n]['id']!=after[n]['id'] or actual[n]['running']!=start for n in members):
+                    raise ValueError('DNS container state differs')
+            transition(i,e,cfg,group,True,entries(group,e),power,lambda value:publish(i,value))
+    else:
+        publish(i, proposed)
     verify_others(i, state)
     (i / PENDING).unlink()
     return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns'}
@@ -454,6 +497,8 @@ def install(i, group, e, cfg, release, state, dns_password):
 def pause_install(i, group, cfg, state):
     if state is None or state['group'] != group:
         raise ValueError('Select the interrupted installation')
+    if state.get('routed') and (state.get('route_env') is not None or any(a['id']==group for a in cfg['apps'])):
+        raise ValueError('Reconcile the committed origin transaction by resuming')
     current = verify_others(i, state)
     members = GROUPS[group] & current.keys()
     # Persist the stop before acting; normal boot cannot restart the incomplete group.
@@ -641,10 +686,16 @@ def handle(i, request):
                       'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
-    e, cfg, release, reason = context(i)
-    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
-        raise ValueError('Reviewed network/release transition required')
     state = pending(i)
+    if action=='resume-service-install' and state and state.get('routed') and state.get('route_env') is not None:
+        if state['group']!=group:raise ValueError('Select the interrupted routed install')
+        from service_routes import reconcile_dns_install_env
+        reconcile_dns_install_env(i,state)
+    e, cfg, release, reason = context(i)
+    routed_new=action in ('install-service','resume-service-install','pause-service-install') and (
+        routed_install_allowed(i,e,cfg,release,group) or bool(state and state.get('routed') and state['group']==group))
+    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+        raise ValueError('Reviewed network/release transition required')
     if action in ('install-service', 'resume-service-install'):
         if (action == 'install-service') != (state is None):
             raise ValueError('Select the pending transaction to resume')

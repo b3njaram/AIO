@@ -38,6 +38,86 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def _env_lines(raw):
+    lines=raw.splitlines(keepends=True)
+    result={}
+    for line in lines:
+        k,sep,v=line.rstrip('\n').partition('=')
+        if not sep or k in result or '\r' in v:
+            raise ValueError('Unsupported private environment format')
+        result[k]=v
+    return result
+
+
+def _dns_profile_patch(raw,values):
+    old=_env_lines(raw)
+    keys={'COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT'}
+    if not keys<=old.keys() or set(values)!=keys:
+        raise ValueError('Frozen DNS profile fields unavailable')
+    return ''.join(k+'='+values.get(k,v)+'\n' for k,v in old.items())
+
+
+def prepare_dns_install_env(i,e,cfg,state):
+    """Extend the original route rollback baseline only by native DNS fields.
+
+    The pending installation stores private before/after bytes. Ordinary
+    backup/update remains blocked until these writes and route publication finish.
+    """
+    from active_instance import env
+    from service_lifecycle import save,PENDING as INSTALL_PENDING
+    a,before,manifest,_=check(i,env(i),cfg)
+    from service_lifecycle import entries
+    desired(i,e,cfg,'dns',True,entries('dns',e),a,before)
+    old=read_record(i/'.env',private=True).decode()
+    base=read_record(i/ORIGINS/'.env',private=True).decode()
+    values={k:e[k] for k in ('COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT')}
+    new=_dns_profile_patch(old,values);new_base=_dns_profile_patch(base,values)
+    state['route_env']={'old':old,'new':new,'base':base,'new_base':new_base,'manifest':manifest}
+    save(i,INSTALL_PENDING,state)
+    reconcile_dns_install_env(i,state)
+
+
+def reconcile_dns_install_env(i,state):
+    from service_lifecycle import save,PENDING as INSTALL_PENDING
+    journal=state.get('route_env')
+    if journal is None:return
+    if state.get('group')!='dns' or state.get('routed') is not True or set(journal)!={
+            'old','new','base','new_base','manifest'}:
+        raise ValueError('Invalid routed DNS installation journal')
+    old,new,base,new_base=(journal[k] for k in ('old','new','base','new_base'))
+    if not all(isinstance(x,str) for x in (old,new,base,new_base)):
+        raise ValueError('Invalid routed DNS environment bytes')
+    values={k:_env_lines(new)[k] for k in ('COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT')}
+    if (new!=_dns_profile_patch(old,values) or new_base!=_dns_profile_patch(base,values)
+            or set(values['COMPOSE_PROFILES'].split(','))!=set(state['profiles'])|{'dns'}
+            or values['DNS_LISTEN_PORT']!='1053'):
+        raise ValueError('Routed DNS environment change differs from the selected profile')
+    previous=journal['manifest']
+    if (not isinstance(previous,dict) or set(previous)!={'.env','dashboard.json'}
+            or previous['.env']!=digest(old.encode())
+            or previous['dashboard.json']!=digest(read_record(i/'dashboard.json'))):
+        raise ValueError('Routed DNS origin baseline differs')
+    target={**previous,'.env':digest(new.encode())}
+    if (read_record(i/'.env',private=True).decode() not in (old,new)
+            or read_record(i/ORIGINS/'.env',private=True).decode() not in (base,new_base)
+            or read(i/ORIGINS,'manifest.json') not in (previous,target)):
+        raise ValueError('Routed DNS files changed outside the transaction')
+    # Never resume origin writes on a different host or an altered Serve plan.
+    a=adapter();before=read(i,JOURNAL)
+    cfg=json.loads(read_record(i/'dashboard.json'))
+    plan=route_plan(i,_env_lines(new),cfg,before,a)
+    if plan!=before['routes']:raise ValueError('Private route inventory changed')
+    host=json.loads(a.output('tailscale','status','--json'))
+    if host.get('BackendState')!='Running' or a.hostname(host['Self']['DNSName'])!=before['host']:
+        raise ValueError('Private tailnet identity changed')
+    a.verify_config(serve_status(),plan,before['host'])
+    atomic_write(i/'.env',new.encode(),0o600)
+    atomic_write(i/ORIGINS/'.env',new_base.encode(),0o600)
+    write(i/ORIGINS,'manifest.json',target)
+    state['route_env']=None
+    save(i,INSTALL_PENDING,state)
+
+
 def route_plan(i, e, cfg, before, a):
     host = a.hostname(before['host'])
     base = before['routes']['dashboard']['port']
