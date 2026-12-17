@@ -85,3 +85,9 @@ class Tests(unittest.TestCase):
         self.assertIn(post+'  if(jobbiLocalTransfers.enabled())',patched)
         self.assertEqual(patched.count('legacy();'),2)
         with self.assertRaises(ValueError):local_transfer_source(patched)
+
+    def test_network_password_is_not_compose_interpolated(self):
+        from pilot_media import credentials,soulseek
+        c=credentials({'username':'customer','password':'one$two${three}'})
+        services=soulseek(Path('/tmp/fixture'),1000,1000,c)
+        self.assertEqual(services['slskd']['environment']['SLSKD_SLSK_PASSWORD'],'one$$two$${three}')

@@ -356,12 +356,19 @@ def publish(i, cfg):
         # file. Do not substitute a newly built or retagged launcher image.
         execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
         launcher_ready(i, cfg)
-        if rows(i)['dashboard']['id'] != before:
-            raise ValueError('Launcher container identity changed')
+        for attempt in range(45):
+            row=rows(i).get('dashboard',{})
+            if row.get('id')!=before:
+                raise ValueError('Launcher container identity changed')
+            if row.get('running') is True and row.get('health') in ('healthy','none'):
+                break
+            if attempt==44:raise ValueError('Launcher health not verified')
+            time.sleep(2)
     except (OSError, ValueError, subprocess.SubprocessError):
         if previous != cfg:
             save(i, 'dashboard.json', previous, 0o644)
             execute(i, 'restart', '--timeout', '20', 'dashboard', timeout=120)
+            launcher_ready(i,previous)
         raise
 
 def install(i, group, e, cfg, release, state, dns_password):

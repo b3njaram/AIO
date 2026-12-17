@@ -114,3 +114,29 @@ class ProviderTests(unittest.TestCase):
                 if group=='invidious':
                     self.assertEqual(calls[0][1],'Resume pinned companion pull')
                     self.assertEqual(calls[1][1],'Resume pinned Invidious build')
+
+    def test_network_rotation_rolls_back_both_private_files(self):
+        import json
+        from pilot_media import credentials,soulseek
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/'data/pilot-media').mkdir(parents=True);(i/'deployment').mkdir()
+            c=credentials({'username':'original_owner','password':'original-password'})
+            config={'services':soulseek(i,1000,1000,c)}
+            cred=i/'data/pilot-media/soulseek.json';media=i/'deployment/pilot-media.json'
+            for path,value in ((cred,c),(media,config)):
+                path.write_text(json.dumps(value));path.chmod(0o600)
+            old=(cred.read_bytes(),media.read_bytes())
+            row={'slskd':{'running':True,'id':'a'*64},'jobbi-music':{'running':True,'id':'b'*64}}
+            with patch.object(provider,'overlay',return_value=config),patch.object(provider,'probe',return_value=True),patch('service_lifecycle.rows',return_value=row),patch('service_lifecycle.execute') as execute,patch.object(provider.retained,'image_id',return_value='sha256:'+'c'*64),patch('pilot_options.wait_ready',side_effect=[False,True]):
+                with self.assertRaisesRegex(ValueError,'login not verified'):
+                    provider.rotate_soulseek(i,{'OWNER_UID':'1000','OWNER_GID':'1000'},{'username':'new_owner','password':'new-password'})
+            self.assertEqual((cred.read_bytes(),media.read_bytes()),old)
+            self.assertFalse((i/'.service-config-pending.json').exists())
+            self.assertEqual(execute.call_count,4)
+            self.assertEqual(execute.call_args.args[-1],'slskd')
+
+    def test_provider_power_is_idempotent_for_rollback(self):
+        row={'slskd':{'running':True,'id':'a'*64}}
+        with patch('service_lifecycle.rows',return_value=row),patch('service_lifecycle.execute') as execute:
+            provider._power(Path('/unused'),'soulseek',True)
+        execute.assert_not_called()

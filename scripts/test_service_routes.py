@@ -137,3 +137,11 @@ class RouteTests(unittest.TestCase):
             self.assertEqual(execute.call_args.args[1:4],('stop','--timeout','20'))
             publish.assert_called_once_with(i,proposed)
             self.assertEqual(reconcile.call_count,2)
+
+    def test_private_route_requires_owner_onboarding(self):
+        with tempfile.TemporaryDirectory() as root:
+            with patch('account_progress.read',return_value={}):
+                with self.assertRaises(ValueError):route.require_onboarded(Path(root),'photos')
+                with self.assertRaises(ValueError):route.require_onboarded(Path(root),'passwords')
+            with patch('account_progress.read',return_value={'photos':'verified'}):
+                route.require_onboarded(Path(root),'photos')

@@ -6,6 +6,7 @@ ROOT=Path(__file__).resolve().parent
 token='a'*43
 calls=[]
 photo_installed=False
+soulseek_installed=False
 validation_review=False
 route_pending=False
 maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
@@ -14,7 +15,7 @@ ssh_ready=True
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
-    global ssh_ready,photo_installed,validation_review,route_pending
+    global ssh_ready,photo_installed,soulseek_installed,validation_review,route_pending
     path=r.request.url.split('jobbi-fixture.test',1)[1]
     assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
@@ -42,10 +43,17 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False}]}
         elif q['action']=='recover-service-route':
             assert q=={'action':'recover-service-route','consent':True}
             route_pending=False;payload={'state':'recovered','group':'monitor'}
+        elif q['action']=='install-service' and q['group']=='soulseek':
+            assert q=={'action':'install-service','group':'soulseek','consent':True,'dns_password':'','network_username':'fixture_owner','network_password':'fixture-network-secret'}
+            soulseek_installed=True
+            payload={'state':'installed','group':'soulseek','account_setup_required':False}
+        elif q['action']=='configure-soulseek':
+            assert q=={'action':'configure-soulseek','group':'soulseek','consent':True,'network_username':'fixture_owner','network_password':'fixture-new-secret'}
+            payload={'state':'settings-saved','group':'soulseek'}
         elif q['action']=='install-service':
             assert q=={'action':'install-service','group':'photos','consent':True,'dns_password':''}
             photo_installed=True
@@ -179,6 +187,19 @@ with sync_playwright() as pw:
     page.locator('#lang').click()
     expect(page.locator('#serviceValidate')).to_have_text('Validate configuration')
     expect(page.get_by_role('button',name='Recent events',exact=True)).to_be_visible()
+    page.locator('#serviceGroup').select_option('soulseek')
+    page.locator('#serviceSoulseekUsername').fill('fixture_owner')
+    page.locator('#serviceSoulseekPassword').fill('fixture-network-secret')
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceInstall').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('Provider installed')
+    expect(page.locator('#serviceSoulseekPassword')).to_have_value('')
+    expect(page.locator('#serviceSoulseekApply')).to_be_visible()
+    page.locator('#serviceSoulseekUsername').fill('fixture_owner')
+    page.locator('#serviceSoulseekPassword').fill('fixture-new-secret')
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceSoulseekApply').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('Settings applied and verified')
+    expect(page.locator('#serviceSoulseekPassword')).to_have_value('')
+    page.locator('#serviceGroup').select_option('photos')
     route_pending=True
     page.locator('#serviceCatalogRefresh').click()
     expect(page.locator('#serviceRouteRecover')).to_be_visible()

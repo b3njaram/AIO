@@ -178,3 +178,13 @@ class ServiceLifecycleTests(unittest.TestCase):
             self.assertEqual(life.retained.read(i),retained_state)
             self.assertEqual(service_disabled.read(i),{'monitor'})
             self.assertEqual(marker.read_text(),'keep')
+
+    def test_publish_waits_for_docker_health_not_just_http(self):
+        from unittest.mock import Mock
+        i=Path('/unused');cfg={'apps':[]}
+        ready={'dashboard':{'id':'a'*64,'running':True,'health':'healthy'}}
+        starting={'dashboard':{'id':'a'*64,'running':True,'health':'starting'}}
+        with patch.object(life,'record',return_value=cfg),patch.object(life,'rows',side_effect=[ready,starting,ready]) as rows,patch.object(life,'execute'),patch.object(life,'launcher_ready'),patch.object(life.time,'sleep') as sleep:
+            life.publish(i,cfg)
+        self.assertEqual(rows.call_count,3)
+        sleep.assert_called_once_with(2)

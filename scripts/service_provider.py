@@ -109,13 +109,79 @@ def _power(i,group,start):
     from service_lifecycle import execute, rows
     before=rows(i);members=PROVIDERS[group]
     if not members<=before.keys():raise ValueError('Missing provider container')
-    if any(before[name]['running']==start for name in members):
-        raise ValueError('Require coherent prior provider state')
-    execute(i,'start' if start else 'stop',*sorted(members),timeout=180)
+    # Idempotent so a failure before the first transition can roll back.
+    if any(before[name]['running']!=start for name in members):
+        execute(i,'start' if start else 'stop',*sorted(members),timeout=180)
     after=rows(i)
     if any(name not in after or after[name]['id']!=before[name]['id'] or
            after[name]['running']!=start for name in members):
         raise ValueError('Provider state differs')
+
+
+def publish_provider_route(i,e,group):
+    from service_routes import check, transition
+    from service_lifecycle import publish, record
+    if not (i/'.private-serve.json').is_file():return
+    cfg=record(i,'dashboard.json')
+    check(i,e,cfg)
+    if any(row.get('id')==group for row in cfg['apps']):
+        # Crash after the route was committed but before clearing provider intent.
+        if group in disabled(i) or not probe(i,group):raise ValueError('Provider route state differs')
+        return
+    set_disabled(i,disabled(i)|{group})
+    _power(i,group,False)
+    transition(i,e,cfg,group,True,[APP_ROWS[group]],
+               lambda start:_power(i,group,start),lambda value:publish(i,value))
+
+
+def rotate_soulseek(i,e,credentials):
+    """Replace only network credentials; keep API/UI credentials and data."""
+    from service_lifecycle import rows, execute
+    from service_configuration import PENDING as CONFIG_PENDING
+    from pilot_media import soulseek
+    from pilot_options import wait_ready
+    from private_origins import atomic_write
+    from copy import deepcopy
+    config=overlay(i)
+    cred_path=i/'data/pilot-media/soulseek.json'
+    media_path=i/'deployment/pilot-media.json'
+    old_cred=read_record(cred_path,private=True)
+    old_media=read_record(media_path,private=True)
+    if json.loads(old_media)!=config:raise ValueError('Provider configuration changed')
+    previous=json.loads(old_cred)
+    new={**previous,**credentials}
+    updated=deepcopy(config)
+    updated['services']['slskd']=soulseek(i,int(e['OWNER_UID']),int(e['OWNER_GID']),new)['slskd']
+    now=rows(i)
+    if not now.get('slskd',{}).get('running'):raise ValueError('Enable Soulseek first')
+    original_image=retained.image_id(now['slskd']['id'])
+    old_reachable=probe(i,'soulseek')
+    pending=i/CONFIG_PENDING
+    if pending.exists() or pending.is_symlink():raise ValueError('Existing credential transaction')
+    # Private recovery data; never return it to the browser.
+    atomic_write(pending,json.dumps({'schema':1,'group':'soulseek',
+        'credentials':previous,'media':config}).encode(),0o600)
+    command=('up','-d','--no-deps','--force-recreate','--no-build','--pull','never','slskd')
+    def apply(credential_bytes,media_bytes,require_auth):
+        atomic_write(cred_path,credential_bytes,0o600)
+        atomic_write(media_path,media_bytes,0o600)
+        execute(i,'config','--quiet',timeout=120)
+        execute(i,*command,timeout=180)
+        after=rows(i)
+        if (not after.get('slskd',{}).get('running') or
+                retained.image_id(after['slskd']['id'])!=original_image or
+                any(name not in after or after[name]['id']!=row['id'] for name,row in now.items() if name!='slskd')):
+            raise ValueError('Unexpected provider container change')
+        if require_auth and not wait_ready(lambda:probe(i,'soulseek')):
+            raise ValueError('Soulseek network login not verified')
+    try:
+        apply(json.dumps(new).encode(),json.dumps(updated).encode(),True)
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+        apply(old_cred,old_media,old_reachable)
+        pending.unlink()
+        raise
+    pending.unlink()
+    return {'state':'settings-saved','group':'soulseek'}
 
 
 def install(i,e,group,network_credentials=None):
@@ -160,17 +226,7 @@ def install(i,e,group,network_credentials=None):
         after=rows(i)
         if any(n not in after or after[n]['id']!=r['id'] for n,r in before.items() if n!='jobbi-music'):
             raise ValueError('Unexpected existing container change')
-        if route_context:
-            from service_routes import transition
-            from service_lifecycle import publish
-            adapter,serve,target,cfg=route_context
-            previous=disabled(i)
-            if group in previous:raise ValueError('Provider already has disabled intent')
-            set_disabled(i,previous|{group})
-            _power(i,group,False)
-            transition(i,e,cfg,group,True,[APP_ROWS[group]],
-                       lambda start:_power(i,group,start),
-                       lambda value:publish(i,value))
+        if route_context:publish_provider_route(i,e,group)
         (i/PENDING).unlink()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
         # Preserve every credential, source file and volume. No retry creates
@@ -208,6 +264,7 @@ def resume(i,e,group):
             run_network(ctl+['build','invidious','invidious-db'],phase='Resume pinned Invidious build')
             run_network(ctl+['up','-d','--no-build',*sorted(members)],phase='Resume approved provider')
         if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
+        publish_provider_route(i,e,group)
         (i/PENDING).unlink()
     except (OSError,ValueError,subprocess.SubprocessError):
         write(i,group,'review')
@@ -225,16 +282,16 @@ def handle(i,q):
     expected={'action','group','consent'}
     if action in ('install-service','resume-service-install'):
         expected.add('dns_password')
-    if action=='install-service' and group=='soulseek':
+    if action in ('install-service','configure-soulseek') and group=='soulseek':
         expected.update(('network_username','network_password'))
     if set(q)!=expected:
         raise ValueError('Invalid provider request')
-    if action=='install-service' and group=='soulseek':
+    if action in ('install-service','configure-soulseek') and group=='soulseek':
         network_credentials=validate_network_credentials(q['network_username'],q['network_password'])
     else:
         network_credentials=None
     if group not in PROVIDERS or q['consent'] is not True or action not in (
-            'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration') or q.get('dns_password','')!='':
+            'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek') or q.get('dns_password','')!='':
         raise ValueError('Explicit provider consent required')
     e=env(i);cfg=record(i,'dashboard.json')
     if not eligible(i,e,cfg):raise ValueError('Provider requires isolated reviewed appliance state')
@@ -249,6 +306,9 @@ def handle(i,q):
     if action=='uninstall-service':return uninstall(i,group,cfg,members)
     if action=='reinstall-service':return reinstall(i,group,e,cfg,members)
     if group in retained.read(i):raise ValueError('Reinstall retained provider first')
+    if action=='configure-soulseek':
+        if group!='soulseek' or group in stopped:raise ValueError('Enable Soulseek first')
+        return rotate_soulseek(i,e,network_credentials)
     if action=='test-service-connection':
         if group in stopped:raise ValueError('Enable provider before testing')
         return {'state':'reachable' if probe(i,group) else 'unreachable','group':group}

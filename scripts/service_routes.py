@@ -144,6 +144,38 @@ def reconcile(a, host, previous, target):
         raise ValueError('Private route transition not verified')
 
 
+def require_onboarded(i,group):
+    from account_progress import read as accounts
+    from service_lifecycle import ids
+    from service_disabled import PROVIDERS
+    if group in PROVIDERS or group=='dns':return
+    statuses=accounts(i)
+    try:manual=json.loads(read_record(i/'onboarding.json'))
+    except FileNotFoundError:manual={}
+    if not isinstance(manual,dict):raise ValueError('Invalid onboarding record')
+    for app in ids(group):
+        if app=='passwords':
+            if statuses.get(app) not in ('verified','invited'):
+                raise ValueError('Vault owner invitation required before routing')
+        elif statuses.get(app)!='verified' and app not in manual:
+            raise ValueError('Complete local onboarding before restoring private route')
+
+
+def verify_selected(i,e,group,plan):
+    from service_disabled import PROVIDERS
+    if group in PROVIDERS:
+        from service_provider import probe
+        from pilot_options import wait_ready
+        if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
+    elif group=='dns':
+        from service_configuration import verify_dns
+        verify_dns(e,e['DNS_PASSWORD'])
+    if group=='passwords':verify_vault_admin_disabled(plan)
+    if group=='files':
+        import nextcloud_origin
+        nextcloud_origin.verify(i,plan['files']['url'])
+
+
 def transition(i,e,cfg,group,show,app_rows,power,publish):
     """Apply an existing-group transition with rollback to prior working state."""
     a, before, manifest, baseline = check(i,e,cfg)
@@ -157,6 +189,7 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
     # Only a coherent disabled/active group can initiate a route transaction.
     if (group in prior)!=show:
         raise ValueError('Existing application state requires reconciliation')
+    if show:require_onboarded(i,group)
     members=ALL_GROUPS[group]
     current=rows(i)
     if not members<=current.keys():
@@ -175,10 +208,7 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
         power(show)
         if show:
             verify_backends(i,plan)
-            if group=='passwords':verify_vault_admin_disabled(plan)
-            if group=='files':
-                import nextcloud_origin
-                nextcloud_origin.verify(i,plan['files']['url'])
+            verify_selected(i,e,group,plan)
             reconcile(a,host,old,plan)
         publish(proposed)
         write(i,JOURNAL,{**before,'routes':plan})

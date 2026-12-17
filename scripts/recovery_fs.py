@@ -41,7 +41,7 @@ RECORD_NAMES=(
     'release.json','image-inventory.json','recovery-images.json','SHA256SUMS',
     'soulseek.json','index.js','invidious.js','jobbi-local-transfers.mjs',
     '.pilot-options.json','.pilot-tailnet-approval.json','.nextcloud-origin.json',
-    'monitoring.json','backup-drive.json','approved.json','jobbi-backup-drive.service',
+    'monitoring.json','onboarding.json','backup-drive.json','approved.json','jobbi-backup-drive.service',
     'env.before','dashboard.before','pilot-network.json','.service-install-pending.json','.service-disabled.json','.service-uninstalled.json','.service-route-pending.json','.service-config-pending.json','.service-provider-pending.json',
 )
 def record_name(path):
