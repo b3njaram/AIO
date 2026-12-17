@@ -66,7 +66,6 @@ def main():
             assert not any(x['running'] for x in c.snapshot(source))
             assert all(x['restart']=='no' for x in c.snapshot(source))
             if not upstream:
-                from service_disabled import read as disabled
                 assert disabled(target)=={'monitor'}
                 assert not next(r for r in c.snapshot(target) if r['service']=='uptime-kuma')['running']
             inventory=json.loads((target/'image-inventory.json').read_text())['services']
