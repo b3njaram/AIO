@@ -34,6 +34,9 @@ def operate(instance, request):
         raise ValueError('Private music binding changed')
     headers={'Content-Type':'application/json','Accept':'application/json'}
     def exchange(method,path,data=None):
+        if (method,path) not in {('POST','/auth/login'),('GET','/api/user'),('POST','/api/user')} and not (
+                method in ('GET','PUT','DELETE') and re.fullmatch(r'/api/user/[A-Za-z0-9_-]{1,80}',path)):
+            raise ValueError('Invalid native music endpoint')
         connection=http.client.HTTPConnection('127.0.0.1',port,timeout=15)
         try:
             connection.request(method,path,json.dumps(data) if data is not None else None,headers)
@@ -53,7 +56,12 @@ def operate(instance, request):
         exchange('POST','/api/user',{'userName':name,'name':name,'email':request['email'],
                                      'password':request['password'],'isAdmin':False})
     else:
-        path='/api/user/'+request['id']
+        # Resolve the submitted identifier to an ordinary account from the
+        # authenticated local list; never concatenate a request into an endpoint.
+        matches=[u for u in exchange('GET','/api/user') if u.get('id')==request['id']
+                 and u.get('userName')==name and u.get('isAdmin') is False]
+        if len(matches)!=1:raise ValueError('Ordinary local music account required')
+        path='/api/user/'+matches[0]['id']
         user=exchange('GET',path)
         if user.get('id')!=request['id'] or user.get('userName')!=name or user.get('isAdmin') is not False:
             raise ValueError('Ordinary local music account required')

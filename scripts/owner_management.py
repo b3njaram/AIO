@@ -261,8 +261,17 @@ def application_power(instance, request):
 
 
 def handle(i,q):
+    if q=={'action':'recover-service-route','consent':True}:
+        from service_routes import recover_pending
+        return recover_pending(i)
+    if q=={'action':'recover-service-configuration','consent':True}:
+        from service_configuration import recover_pending
+        return recover_pending(i)
     if not isinstance(q,dict):raise ValueError('Invalid request')
     if q=={'action':'capabilities'}:return {'installed_apps':sorted(installed(i)&{'music','movies','photos','files','passwords','tasks','dns','monitor'}),'account_apps':sorted(installed(i)&{'movies','files'}),'music_accounts':'music' in installed(i),'vault_accounts':'passwords' in installed(i) and bool(env(i).get('VAULT_ADMIN_TOKEN')),'task_accounts':'tasks' in installed(i),'photo_accounts':'photos' in installed(i),'restartable':sorted(RESTARTABLE)}
+    if q.get('action') in ('service-catalog','install-service','resume-service-install','retire-service','restore-service','configure-service','service-progress','pause-service-install','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-dns-password','configure-soulseek','configure-nextcloud','read-service-settings','inspect-service-settings','configure-dns-preferences','read-app-preference','configure-app-preference'):
+        from service_lifecycle import handle as lifecycle
+        return lifecycle(i,q)
     if q.get('action') == 'create-accounts':
         return create_accounts(i, q)
     if q.get('action') in ('start-application', 'stop-application'):

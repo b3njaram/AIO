@@ -8,6 +8,19 @@ class CutoverTests(unittest.TestCase):
         i=p/name;i.mkdir();(i/'.env').write_text('INSTANCE_DIR='+str(i)+'\nCOMPOSE_PROJECT_NAME=jobbi-'+name+'\nOWNER_UID=1000\nOWNER_GID=1000\nBIND_IP=127.0.0.1\nCOMPOSE_PROFILES=monitor\nDASH_PORT='+str(port)+'\nTASK_REGISTRATION=false\n')
         (i/'dashboard.json').write_text(json.dumps({'name':'Home','apps':[{'id':'monitor','url':'https://192.168.1.5:18090/'}]}))
         return i
+    def test_cutover_requires_matching_disabled_intent_and_runtime_state(self):
+        from service_disabled import write
+        with tempfile.TemporaryDirectory() as tmp:
+            p=Path(tmp);source=self.fixture(p,'source');target=self.fixture(p,'target')
+            write(source,{'monitor'});write(target,{'monitor'})
+            stopped=[{'service':'uptime-kuma','running':False}]
+            self.assertEqual(m.verify_disabled_state(source,target,stopped),{'monitor'})
+            write(target,set())
+            with self.assertRaisesRegex(ValueError,'profile selection'):
+                m.verify_disabled_state(source,target,stopped)
+            write(target,{'monitor'})
+            with self.assertRaisesRegex(ValueError,'state differs'):
+                m.verify_disabled_state(source,target,[{'service':'uptime-kuma','running':True}])
     def test_reject_symlink_records_and_command_injection(self):
         with tempfile.TemporaryDirectory() as tmp:
             p=Path(tmp);a=self.fixture(p,'home');target=p/'outside'

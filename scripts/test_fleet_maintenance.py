@@ -139,3 +139,10 @@ class Tests(unittest.TestCase):
             report={'phase':phase,key:'c'*40}
             self.assertEqual(m.execute(root,{'operation':'host-status','target':''},Mock(return_value=report)),
                              'Host update state: '+phase+' '+'c'*40)
+
+    def test_receipt_helper_rejects_path_traversal_without_outer_validation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            for ident in ('../outside','/tmp/example','a'*31,'A'*32):
+                with self.assertRaises(ValueError):m.reserve_receipt(root,{**self.fixture(),'id':ident},'approve')
+            self.assertFalse((root/'.fleet-maintenance-receipts').exists())

@@ -22,13 +22,23 @@ def password(app):
     pw=getpass.getpass(app+' password (12+ characters): ')
     require(len(pw)>=12 and pw==getpass.getpass('Confirm password: '),'Password mismatch or too short')
     return pw
-def env_for(instance):
+def env_for(instance,app=None):
     env=dict(x.split('=',1) for x in (instance/'.env').read_text().splitlines() if '=' in x)
     require(env.get('INSTANCE_DIR')==str(instance) and env.get('BIND_IP')=='127.0.0.1' and re.fullmatch('jobbi-[a-z0-9-]+',env.get('COMPOSE_PROJECT_NAME','')),'Use a local isolated customer instance')
-    require(env.get('MUSIC_HTTPS')!='true' and env.get('MOVIE_HTTPS')!='true','Complete initial account setup before enabling private HTTPS')
+    if (env.get('MUSIC_HTTPS')=='true' or env.get('MOVIE_HTTPS')=='true'
+            or (instance/'.private-serve.json').exists()):
+        from service_lifecycle import pending,ids,record
+        from service_routes import check,ROUTED_NEW_GROUPS
+        staged=pending(instance)
+        require(app in ROUTED_NEW_GROUPS and staged and staged.get('routed') and
+                staged['group']==app and staged['phase']=='onboarding',
+                'Complete initial account setup before enabling private HTTPS')
+        cfg=record(instance,'dashboard.json')
+        _,journal,_,_=check(instance,env,cfg)
+        require(not ids(app)&journal['routes'].keys(),'Owner setup requires an unpublished application')
     return env
 def _create(instance,app,user,email,pw):
-    env=env_for(instance)
+    env=env_for(instance,app)
     selected=set(env['COMPOSE_PROFILES'].split(','))
     require(app in selected,'Application is not installed')
     require(re.fullmatch(r'[A-Za-z0-9_.-]{1,48}',user) and re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email),'Invalid owner username/email')
@@ -131,7 +141,7 @@ def create(instance,app,user,email,pw):
 def invite_vault(instance,email):
     """Send only the intended customer invitation; native client creates encryption keys."""
     import urllib.parse
-    env=env_for(instance)
+    env=env_for(instance,'passwords')
     require('passwords' in env['COMPOSE_PROFILES'].split(','),'Vaultwarden is not installed')
     require(re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email),'Invalid owner email')
     ctl=['bash',str(ROOT/'scripts/ctl.sh'),str(instance)]

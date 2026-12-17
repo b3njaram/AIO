@@ -3,6 +3,13 @@ from unittest.mock import patch
 from pathlib import Path
 import owner_management as m
 class Tests(unittest.TestCase):
+    def test_explicit_private_route_recovery_dispatch(self):
+        result={'state':'recovered','group':'monitor'}
+        with patch('service_routes.recover_pending',return_value=result) as recover:
+            self.assertEqual(m.handle(Path('/fixture'),{
+                'action':'recover-service-route','consent':True}),result)
+        recover.assert_called_once_with(Path('/fixture'))
+
     def test_photo_administration_keeps_credentials_on_stdin(self):
         request = dict(app='photos', action='create', admin_email='owner@example.invalid',
                        admin_password='admin secret', name='Fixture', email='photo@example.invalid',

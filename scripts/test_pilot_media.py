@@ -6,6 +6,25 @@ import unittest
 from pathlib import Path
 from pilot_media import SOULSEEK_LOGIN_PROBE,SLSKD,credentials,soulseek,invidious,invidious_credentials,pinned,existing_media,merge_services,local_transfer_source
 class Tests(unittest.TestCase):
+    def test_native_pending_overlay_validation_is_explicit_and_backup_still_refuses(self):
+        from optional_recovery import validate
+        from service_lifecycle import save,PENDING
+        from private_origins import atomic_write
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);state=i/'data/pilot-media';state.mkdir(parents=True);(i/'deployment').mkdir()
+            (i/'.env').write_text('COMPOSE_PROFILES=music\nOWNER_UID=1000\nOWNER_GID=1000\n')
+            for name in ('slskd','shares','downloads','incomplete'):(state/name).mkdir()
+            (state/'soulseek-adapter.before').write_text('fixture')
+            c=credentials();atomic_write(state/'soulseek.json',json.dumps(c).encode(),0o600)
+            media={'services':soulseek(i,1000,1000,c)}
+            atomic_write(i/'deployment/pilot-media.json',json.dumps(media).encode(),0o600)
+            self.assertEqual(validate(i),media)
+            save(i,PENDING,{'group':'photos','phase':'prepared','profiles':['music'],'existing':{'dashboard':'a'*64},'pin':None})
+            with self.assertRaises(ValueError):validate(i)
+            self.assertEqual(validate(i,native_pending=True),media)
+            save(i,PENDING,{'group':'photos','phase':'invalid'})
+            with self.assertRaises(ValueError):validate(i,native_pending=True)
+
     def test_per_appliance(self):
         a,b=credentials(),credentials()
         self.assertNotEqual(a['username'],b['username'])
@@ -16,6 +35,14 @@ class Tests(unittest.TestCase):
         self.assertEqual(s['slskd']['build']['dockerfile'],'Dockerfile.slskd')
         self.assertIn('/shares:ro',s['slskd']['volumes'][1])
         self.assertEqual(s['jobbi-music']['environment']['SLSKD_API_KEY'],a['api_key'])
+    def test_owner_supplied_network_credentials_are_kept_separate_from_ui_secrets(self):
+        network={'username':'owner_name','password':'network-secret'}
+        c=credentials(network)
+        s=soulseek(Path('/srv/jobbi-data/laptop-test'),1000,1000,c)
+        self.assertEqual(s['slskd']['environment']['SLSKD_SLSK_USERNAME'],'owner_name')
+        self.assertEqual(s['slskd']['environment']['SLSKD_SLSK_PASSWORD'],'network-secret')
+        self.assertNotEqual(c['api_key'],network['password'])
+        self.assertEqual(s['slskd']['environment']['SLSKD_PASSWORD'],c['ui_password'])
     @unittest.skipUnless(shutil.which('node'), 'Node is required to run the exact container probe')
     def test_soulseek_requires_authenticated_server_state(self):
         for connected, authenticated in ((True, False), (False, True), (True, True)):
@@ -77,3 +104,9 @@ class Tests(unittest.TestCase):
         self.assertIn(post+'  if(jobbiLocalTransfers.enabled())',patched)
         self.assertEqual(patched.count('legacy();'),2)
         with self.assertRaises(ValueError):local_transfer_source(patched)
+
+    def test_network_password_is_not_compose_interpolated(self):
+        from pilot_media import credentials,soulseek
+        c=credentials({'username':'customer','password':'one$two${three}'})
+        services=soulseek(Path('/tmp/fixture'),1000,1000,c)
+        self.assertEqual(services['slskd']['environment']['SLSKD_SLSK_PASSWORD'],'one$$two$${three}')

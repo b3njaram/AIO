@@ -2,7 +2,7 @@
 """Restore a trusted AIO cold backup into a NEW, loopback-only instance.
 Never points at an existing instance or starts services automatically.
 """
-import argparse,hashlib,json,os,re,shutil,subprocess,sys,tarfile
+import argparse,hashlib,json,os,re,shutil,stat,subprocess,sys,tarfile
 from pathlib import Path,PurePosixPath
 from install import PORTS, reserve, APPS
 from customer_patches import apply
@@ -12,26 +12,52 @@ ROOT=Path(__file__).resolve().parents[1]
 ALLOWED_REPOS={'navidrome','movies'}
 def run(*args):subprocess.run(args,check=True)
 def output(*args):return subprocess.check_output(args,text=True).strip()
-def checksum(p):
+def open_regular(path, *, dir_fd=None):
+    fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK,dir_fd=dir_fd)
+    try:
+        if not stat.S_ISREG(os.fstat(fd).st_mode):raise ValueError('Backup member is not a regular file')
+        return os.fdopen(fd,'rb')
+    except BaseException:
+        os.close(fd)
+        raise
+
+def stream_checksum(f):
     h=hashlib.sha256()
-    with p.open('rb') as f:
-        for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
+    for b in iter(lambda:f.read(1024*1024),b''):h.update(b)
     return h.hexdigest()
+
+def checksum(p):
+    with open_regular(p) as f:return stream_checksum(f)
+
 def verified_archives(root):
-    result={}
-    manifest = root / 'SHA256SUMS'
-    if manifest.is_symlink() or not manifest.is_file():
-        raise ValueError('Missing or invalid backup checksum list')
-    for line in manifest.read_text().splitlines():
-        m=re.fullmatch(r'([0-9a-f]{64}) [ *](?:\./)?([A-Za-z0-9_-]+\.tar\.gz)',line)
-        if not m:raise ValueError('Malformed backup checksum list')
-        name=m[2];p=root/name
-        if name in result or p.is_symlink() or not p.is_file() or checksum(p)!=m[1]:raise ValueError('Missing or invalid archive: '+name)
-        result[name]=p
-    if 'instance.tar.gz' not in result:raise ValueError('No instance archive')
-    if set(result) != {archive.name for archive in root.glob('*.tar.gz')}:
-        raise ValueError('Backup contains an archive missing from SHA256SUMS')
-    return result
+    # Resolve filenames from the approved directory, not from manifest-derived
+    # paths. Use a pinned directory descriptor and no-follow regular opens.
+    root=Path(root)
+    fd=os.open(root,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
+    try:
+        try:
+            with open_regular('SHA256SUMS',dir_fd=fd) as f:raw=f.read(1048577)
+        except (OSError,ValueError) as exc:
+            raise ValueError('Missing or invalid backup checksum list') from exc
+        if not raw or len(raw)>1048576:raise ValueError('Invalid backup checksum list')
+        expected={}
+        for line in raw.decode('ascii').splitlines():
+            m=re.fullmatch(r'([0-9a-f]{64}) [ *](?:\./)?([A-Za-z0-9_-]+\.tar\.gz)',line)
+            if not m or m[2] in expected:raise ValueError('Malformed or duplicate backup checksum')
+            expected[m[2]]=m[1]
+        if 'instance.tar.gz' not in expected:raise ValueError('No instance archive')
+        actual={n for n in os.listdir(fd) if n.endswith('.tar.gz')}
+        if actual-expected.keys():raise ValueError('Backup contains an archive missing from SHA256SUMS')
+        if expected.keys()-actual:raise ValueError('Backup archive missing')
+        result={}
+        for name in actual:
+            try:
+                with open_regular(name,dir_fd=fd) as f:
+                    if stream_checksum(f)!=expected[name]:raise ValueError('Backup archive checksum differs')
+            except OSError as exc:raise ValueError('Invalid backup archive') from exc
+            result[name]=root/name
+        return result
+    finally:os.close(fd)
 def validate_archive(path,instance=False,optional=False):
     with tarfile.open(path,'r:gz') as tar:
         seen=set()
@@ -41,7 +67,7 @@ def validate_archive(path,instance=False,optional=False):
             name=str(n)
             if name in seen:raise ValueError('Duplicate archive member')
             seen.add(name)
-            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json'):raise ValueError('Unexpected instance member')
+            if instance and n.parts and n.parts[0] not in ('.env','dashboard.json','release.json','deployment','data','onboarding.json','image-inventory.json','.pilot-options.json','.owner-console.json','.service-disabled.json','.service-uninstalled.json'):raise ValueError('Unexpected instance member')
             if instance and (n.parts[:2] in (('deployment','pilot-network.json'),('data','pilot-pihole')) or (not optional and n.parts[:2] in (('deployment','pilot-media.json'),('data','pilot-media')))):raise ValueError('Optional-service archive requires reviewed migration; no destination created')
             # Reject links escaping their own archive; no device files or FIFOs.
             if m.issym() or m.islnk():
@@ -94,7 +120,7 @@ def main():
         env['DNS_LISTEN_PORT']=str(a.base_port+11)
     if env.get('OWNER_UID')!=str(os.getuid()) or env.get('OWNER_GID')!=str(os.getgid()):p.error('Restore using the original installation UID/GID; manual ownership migration otherwise')
     version=release.get('customer_patch_version',0)
-    if version not in (0,1,2,3,4,5,6,7):p.error('Unknown customer patch version')
+    if version not in (0,1,2,3,4,5,6,7,8):p.error('Unknown customer patch version')
     pins=release.get('source_pins',{})
     if any(k not in ALLOWED_REPOS or not re.fullmatch('[0-9a-f]{40}',v) for k,v in pins.items()):p.error('Unsupported source pins')
     kit=None;kit_info=None;helper=HELPER
@@ -119,6 +145,13 @@ def main():
     from optional_recovery import validate as validate_optional, relocate, adapters
     config=validate_optional(dest,source)
     if bool(config)!=optional:raise ValueError('Optional recovery metadata mismatch')
+    from service_disabled import read as disabled, PROVIDERS
+    available_profiles=set(env['COMPOSE_PROFILES'].split(','))|{k for k,v in PROVIDERS.items() if config and v<=config['services'].keys()}
+    if not disabled(dest) <= available_profiles:
+        raise ValueError('Disabled service state does not match archived profiles')
+    from service_retained import read as retained, remove_stopped
+    retained_groups=retained(dest)
+    if retained_groups and not (dest/'image-inventory.json').is_file():raise ValueError('Retained services require exact inventory')
     relocate(dest,source,a.base_port,config)
     # Rewrite only non-secret installation identity and network values.
     oldports={int(env[k]):a.base_port+n for k,n in PORTS.items() if k in env}
@@ -159,6 +192,7 @@ def main():
     inventory=dest/'image-inventory.json'
     if kit and not inventory.is_file():raise ValueError('Offline restore requires exact image inventory')
     exact=inventory.is_file() and (image_archive is not None or a.require_exact_images)
+    if retained_groups and not exact:raise ValueError('Retained services require exact image recovery')
     if exact:
         stage(json.loads(inventory.read_text()),image_archive,dest/'deployment',bool(all_images))
     run(*ctl,'config','--quiet')
@@ -178,6 +212,7 @@ def main():
         volume=project+'_'+suffix
         if volume not in available:raise ValueError('Backup volume not defined in new project: '+suffix)
         run('docker','run','--rm',*(['--pull','never'] if kit else []),'--network','none','-v',str(backup)+':/backup:ro','-v',volume+':/dst:rw',helper,'sh','-c','find /dst -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +; tar xzf "/backup/$1" -C /dst','sh',path.name)
+    if retained_groups:remove_stopped(dest)
     if optional:print('Optional provider data and credentials restored. Explicit activation and private route handoff required; original account must be offline.')
     print('Restored into stopped project: '+project)
     print('Inspect release, image versions, ports, credentials and domains. Then explicitly start with ctl.sh INSTANCE up -d.')

@@ -31,6 +31,11 @@ def main():
         except (OSError,ValueError):pass
         time.sleep(2)
     else:raise AssertionError('Vikunja API unavailable after 180s; last HTTP status: '+last_status)
+    if i.name=='full':
+        from owner_management import handle
+        q={'action':'read-app-preference','group':'tasks','consent':True}
+        assert handle(i,{**q,'action':'configure-app-preference','value':'100'})['state']=='settings-saved'
+        assert handle(i,q)['settings']=={'preference':'100'}
     assert info.get('auth',{}).get('local',{}).get('registration_enabled') is False, 'Registration not closed or unknown API schema'
     code,_=request('/register','POST',{'username':user,'password':pw,'email':email})
     assert code in (400,403,404,405),f'Registration unexpectedly returned {code}'

@@ -15,6 +15,17 @@ on:
         type: boolean
         default: false
 jobs:
+  owner-lifecycle-browser:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/owner-console-browser.py
   isolation:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -135,7 +146,7 @@ jobs:
           fi
 
   media-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated') || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -195,7 +206,7 @@ jobs:
           rm -f /tmp/jobbi-media-fixture.json
 
   library-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated') || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -228,8 +239,43 @@ jobs:
           done
           rm -f /tmp/jobbi-library-fixture.json
 
+  optional-provider-lifecycle:
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]')) || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          mkdir -p /tmp/jobbi-provider
+          python3 scripts/install.py --name provider-fixture --data-root /tmp/jobbi-provider --base-port 19600 --apps music
+          python3 scripts/test-provider-lifecycle-pilot.py /tmp/jobbi-provider/provider-fixture
+      - if: always()
+        run: |
+          if test -f /tmp/jobbi-provider/provider-fixture/.env; then
+            bash scripts/ctl.sh /tmp/jobbi-provider/provider-fixture ps -a
+            bash scripts/ctl.sh /tmp/jobbi-provider/provider-fixture down -v
+          fi
+
+  private-lifecycle-recovery:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          mkdir -p /tmp/jobbi-private
+          python3 scripts/install.py --name private-fixture --data-root /tmp/jobbi-private --base-port 20100 --apps monitor
+          python3 scripts/test-private-lifecycle-pilot.py /tmp/jobbi-private/private-fixture
+      - if: always()
+        run: |
+          if test -f /tmp/jobbi-private/private-fixture/.env; then
+            bash scripts/ctl.sh /tmp/jobbi-private/private-fixture down -v
+          fi
+
   office-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && (github.head_ref == 'release/security-consolidated' || github.head_ref == 'feature/graphical-service-lifecycle'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -244,6 +290,17 @@ jobs:
           python3 /tmp/jobbi-nextcloud-32/scripts/install.py --name source --data-root /tmp/jobbi-office --base-port 18800 --apps files,tasks
           python3 scripts/test-files-pilot.py
           python3 scripts/test-tasks-pilot.py
+          PYTHONPATH=scripts python3 - <<'PY_SETTINGS'
+          from pathlib import Path
+          from owner_management import handle
+          from service_configuration import nextcloud_values
+          i=Path('/tmp/jobbi-office/source')
+          assert handle(i,{'action':'configure-nextcloud','group':'files','consent':True,'language':'es','phone_region':'MX'})['state']=='settings-saved'
+          assert handle(i,{'action':'configure-nextcloud','group':'files','consent':True,'language':'','phone_region':'','locale':'es_MX'})['state']=='settings-saved'
+          expected={'default_language':'es','default_phone_region':'MX','default_locale':'es_MX'}
+          assert nextcloud_values(i)==expected
+          assert handle(i,{'action':'read-service-settings','group':'files','consent':True})['settings']==expected
+          PY_SETTINGS
           bash scripts/backup.sh "$JOBBI_PILOT_INSTANCE" /tmp/jobbi-office-backups
           python3 scripts/restore.py /tmp/jobbi-office-backups/jobbi-source-* --require-exact-images --data-root /tmp/jobbi-office --name recovered --base-port 18900
           export JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/recovered
@@ -251,6 +308,11 @@ jobs:
           python3 scripts/test-reinstall-pilot.py /tmp/jobbi-office/recovered
           python3 scripts/test-files-pilot.py
           python3 scripts/test-tasks-pilot.py
+          PYTHONPATH=scripts python3 - <<'PY_RESTORED_SETTINGS'
+          from pathlib import Path
+          from service_configuration import nextcloud_values
+          assert nextcloud_values(Path('/tmp/jobbi-office/recovered'))=={'default_language':'es','default_phone_region':'MX','default_locale':'es_MX'}
+          PY_RESTORED_SETTINGS
           python3 scripts/stage-upgrade.py /tmp/jobbi-office/source /tmp/jobbi-nextcloud-upgrade \
             --from-commit "$previous" --to-commit "$GITHUB_SHA" --name trial --base-port 19400 --minimum-free-gib 1 --prepare
           bash scripts/ctl.sh /tmp/jobbi-office/trial up -d
@@ -277,7 +339,7 @@ jobs:
           if mountpoint -q /tmp/jobbi-nextcloud-upgrade; then sudo umount /tmp/jobbi-nextcloud-upgrade; fi
 
   infrastructure-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && (github.head_ref == 'release/security-consolidated' || github.head_ref == 'feature/graphical-service-lifecycle'))
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
@@ -288,7 +350,38 @@ jobs:
       - run: |
           command -v dig || (bash scripts/ci-ubuntu-packages.sh dnsutils)
           mkdir -p /tmp/jobbi-infra /tmp/jobbi-infra-backups
-          python scripts/install.py --name source --data-root /tmp/jobbi-infra --base-port 19000 --apps passwords,monitor
+          python scripts/install.py --name source --data-root /tmp/jobbi-infra --base-port 19000 --apps passwords
+          PYTHONPATH=scripts python - <<'PY'
+          from pathlib import Path
+          from owner_management import handle
+          from production_cutover import snapshot
+          i=Path('/tmp/jobbi-infra/source')
+          before={r['service']:r['id'] for r in snapshot(i)}
+          from unittest.mock import patch
+          import service_lifecycle
+          with patch.object(service_lifecycle,'publish',side_effect=ValueError('simulated publication failure')):
+              try:
+                  handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
+              except ValueError as exc:
+                  assert str(exc)=='simulated publication failure', str(exc)
+              else:
+                  raise AssertionError('Expected publication failure')
+          assert handle(i,{'action':'service-progress'})=={'group':'monitor','phase':'initialized'}
+          assert not next(r for r in snapshot(i) if r['service']=='uptime-kuma')['running']
+          from service_disabled import read as disabled
+          assert disabled(i)=={'monitor'}
+          created={r['service']:r['id'] for r in snapshot(i)}
+          assert handle(i,{'action':'pause-service-install','group':'monitor','consent':True})['state']=='paused'
+          assert not next(r for r in snapshot(i) if r['service']=='uptime-kuma')['running']
+          result=handle(i,{'action':'resume-service-install','group':'monitor','consent':True,'dns_password':''})
+          assert result['state']=='installed'
+          assert {r['service']:r['id'] for r in snapshot(i)}==created
+          assert not (i/'.service-install-pending.json').exists()
+          after={r['service']:r['id'] for r in snapshot(i)}
+          assert set(after)==set(before)|{'uptime-kuma'}
+          assert all(after[k]==v for k,v in before.items())
+          print('PASS graphical lifecycle installation and unchanged existing container identities')
+          PY
           python -c 'import sys;from pathlib import Path;print(next(x.split("=",1)[1] for x in Path(sys.argv[1]).read_text().splitlines() if x.startswith("DNS_PASSWORD=")))' /tmp/jobbi-infra/source/.env | python scripts/pilot-dns.py /tmp/jobbi-infra/source --native --local-port 19011 --apply --password-stdin
           test ! -e /tmp/jobbi-infra/source/.pilot-dns-native-pending
           python scripts/security-audit.py /tmp/jobbi-infra/source
@@ -298,11 +391,38 @@ jobs:
           bash scripts/ctl.sh /tmp/jobbi-infra/recovered up -d
           python3 scripts/test-reinstall-pilot.py /tmp/jobbi-infra/recovered
           python scripts/test-infrastructure-pilot.py /tmp/jobbi-infra/recovered
+          mkdir -p /tmp/jobbi-retained-backups
+          PYTHONPATH=scripts python - <<'PY_RETAIN'
+          from pathlib import Path
+          from owner_management import handle
+          i=Path('/tmp/jobbi-infra/source')
+          for action in ('retire-service','uninstall-service'):
+              handle(i,{'action':action,'group':'monitor','consent':True})
+          PY_RETAIN
+          bash scripts/backup.sh /tmp/jobbi-infra/source /tmp/jobbi-retained-backups
+          python scripts/restore.py /tmp/jobbi-retained-backups/jobbi-source-* --require-exact-images --data-root /tmp/jobbi-infra --name retained --base-port 19200
+          bash scripts/ctl.sh /tmp/jobbi-infra/retained up -d
+          PYTHONPATH=scripts python - <<'PY_RETAIN'
+          from pathlib import Path
+          import json,importlib.util
+          from owner_management import handle
+          from production_cutover import snapshot
+          from service_retained import read
+          from active_instance import env
+          i=Path('/tmp/jobbi-infra/retained')
+          assert 'monitor' in read(i)
+          assert not any(r['service']=='uptime-kuma' for r in snapshot(i))
+          for action in ('reinstall-service','restore-service'):
+              handle(i,{'action':action,'group':'monitor','consent':True})
+          spec=importlib.util.spec_from_file_location('infra','scripts/test-infrastructure-pilot.py')
+          module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
+          module.monitor(i,env(i),json.loads((i.parent/'fixture.json').read_text()),True)
+          PY_RETAIN
       - name: Boot pinned optional Invidious stack without published services
         run: bash scripts/test-invidious-pilot.sh
       - if: always()
         run: |
-          for n in source recovered; do
+          for n in source recovered retained; do
             if test -f "/tmp/jobbi-infra/$n/.env"; then
               bash scripts/ctl.sh "/tmp/jobbi-infra/$n" down -v
             fi

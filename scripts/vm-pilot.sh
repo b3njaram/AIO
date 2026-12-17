@@ -16,9 +16,10 @@ cleanup(){
   rm -rf -- "$WORK"
 }
 trap cleanup EXIT
-# Pinned checksum; if the official current build changes, stop for review.
+# Pin the exact dated official artifact and its published SHA256. The moving
+# /current URL changes independently of this fixture, and must not be used.
 curl --fail --location --retry 3 --max-time 600 \
-  https://cloud-images.ubuntu.com/noble/current/noble-server-cloudimg-amd64.img -o noble.img
+  https://cloud-images.ubuntu.com/releases/noble/release-20261017/ubuntu-24.04-server-cloudimg-amd64.img -o noble.img
 echo '04e8f2461a16a44e78a370284471f29616cdd9baf1893df25807b71f985b6c94  noble.img' | sha256sum -c -
 qemu-img create -f qcow2 -F qcow2 -b "$WORK/noble.img" system.qcow2 40G
 for file in data backup; do

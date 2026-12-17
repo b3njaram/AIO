@@ -119,7 +119,9 @@ def monitor(instance,env,fixture,recover):
     base='http://127.0.0.1:'+env['MONITOR_PORT']
     if not recover:
         wait(lambda:request(base+'/')[0]==200,'Kuma UI')
-        account_setup.create(instance,'monitor','pilot','pilot@example.invalid',fixture['password'])
+        from owner_management import handle
+        assert handle(instance,{'action':'configure-service','group':'monitor','consent':True,
+                                'username':'pilot','email':'pilot@example.invalid','password':fixture['password']})['state']=='configured'
     client=socketio.Client(reconnection=False)
     def connect():
         try:client.connect(base,transports=['websocket']);return True
@@ -204,8 +206,64 @@ def main():
     print('PASS actual installed dashboard Docker log retrieval (bounded, private)')
     vault(instance,env,fixture,recover)
     monitor(instance,env,fixture,recover)
-    dns(instance,env,recover)
+    from owner_management import handle
+    for group,value in (('passwords','true'),('monitor','json')):
+        q={'action':'read-app-preference','group':group,'consent':True}
+        if not recover:
+            assert handle(instance,{**q,'action':'configure-app-preference','value':value})['state']=='settings-saved'
+        assert handle(instance,q)['settings']=={'preference':value}
     if not recover:
+        from owner_management import handle
+        from production_cutover import snapshot
+        before={r['service']:r['id'] for r in snapshot(instance)}
+        assert handle(instance,{'action':'retire-service','group':'monitor','consent':True})['state']=='retired'
+        retired={r['service']:r for r in snapshot(instance)}
+        assert not retired['uptime-kuma']['running']
+        assert all(retired[k]['id']==v for k,v in before.items())
+        from service_disabled import read as disabled
+        assert disabled(instance)=={'monitor'}
+        import subprocess
+        ctl=['bash',str(Path(__file__).resolve().parent/'ctl.sh'),str(instance)]
+        for args in (['start','uptime-kuma'],):
+            assert subprocess.run(ctl+args,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL).returncode!=0
+        subprocess.run(ctl+['up','-d','--no-recreate','--no-build','--pull','never'],check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        assert not next(r for r in snapshot(instance) if r['service']=='uptime-kuma')['running']
+        assert handle(instance,{'action':'uninstall-service','group':'monitor','consent':True})['state']=='uninstalled'
+        removed={r['service']:r for r in snapshot(instance)}
+        assert 'uptime-kuma' not in removed and all(removed[k]['id']==v for k,v in before.items() if k!='uptime-kuma')
+        assert handle(instance,{'action':'reinstall-service','group':'monitor','consent':True})['state']=='reinstalled'
+        recreated={r['service']:r for r in snapshot(instance)}
+        assert not recreated['uptime-kuma']['running']
+        assert handle(instance,{'action':'restore-service','group':'monitor','consent':True})['state']=='restored'
+        after={r['service']:r for r in snapshot(instance)}
+        assert not disabled(instance)
+        assert after['uptime-kuma']['running'] and all(after[k]['id']==v for k,v in before.items() if k!='uptime-kuma')
+        monitor(instance,env,fixture,True)
+        print('PASS graphical retirement and restoration preserve authenticated monitor data and container identities')
+    dns(instance,env,recover)
+    if recover:
+        from service_configuration import dns_preferences
+        assert dns_preferences(instance)==fixture['dns_preferences']
+        print('PASS native DNS preferences retained after exact backup and recovery')
+    if not recover:
+        # Graphical settings use the exact real pinned Pi-hole API. Confirm
+        # both the new credential and an existing block rule survive recreation.
+        from owner_management import handle
+        from service_configuration import dns_authenticated
+        old=env['DNS_PASSWORD'];new=secrets.token_hex(24)
+        assert handle(instance,{'action':'configure-dns-password','group':'dns','consent':True,'password':new})['state']=='settings-saved'
+        assert dns_authenticated(env,new) and not dns_authenticated(env,old)
+        dns(instance,{**env,'DNS_PASSWORD':new},True)
+        print('PASS owner DNS credential rotation, revocation and retained DNS block rule')
+        q={'action':'read-service-settings','group':'dns','consent':True}
+        before=handle(instance,q)['settings']
+        privacy=1 if before['privacy']!=1 else 2
+        expected={'dnssec':before['dnssec'],'privacy':privacy}
+        assert handle(instance,{'action':'configure-dns-preferences','group':'dns','consent':True,**expected})['state']=='settings-saved'
+        assert handle(instance,q)['settings']==expected
+        dns(instance,{**env,'DNS_PASSWORD':new},True)
+        fixture['dns_preferences']=expected
+        print('PASS Pi-hole native preferences, local resolver validation and retained DNS block rule')
         with os.fdopen(os.open(path,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'w') as out:json.dump(fixture,out)
 
 

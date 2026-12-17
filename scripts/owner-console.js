@@ -18,12 +18,19 @@ const fleetOperationLabels={
  backup:['Create backup','Crear respaldo']
 };
 const standingFleetOperations=['backup','diagnostics','service-events','check-updates','host-status','host-verify'];
+const appPreferences={
+ music:{label:['Catalog scan schedule','Frecuencia de escaneo del catálogo'],options:[['15m','Every 15 minutes','Cada 15 minutos'],['1h','Hourly','Cada hora'],['6h','Every 6 hours','Cada 6 horas'],['24h','Daily','Diario']]},
+ photos:{label:['Photo server log level','Nivel de registros del servidor de fotos'],options:[['log','Normal','Normal'],['warn','Warnings and errors','Advertencias y errores'],['error','Errors only','Solo errores']]},
+ passwords:{label:['Server website icon downloads','Descarga de iconos web en el servidor'],options:[['false','Allow icon downloads','Permitir descargas'],['true','Disable downloads (privacy)','Desactivar descargas (privacidad)']]},
+ tasks:{label:['Maximum task API page size','Máximo de elementos por página de API de tareas'],options:[['50','50','50'],['100','100','100'],['200','200','200']]},
+ monitor:{label:['Monitoring log format','Formato de registros de monitoreo'],options:[['text','Text','Texto'],['json','JSON','JSON']]}
+};
 function render(){renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',managementPage?'Server management':updatesPage?'Application updates':'Owner tools',managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('codeLabel','Owner management code','Código de administración');text('login','Unlock','Desbloquear');text('logout','Lock owner tools','Bloquear herramientas');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;}
 async function api(data){const r=await fetch('/api/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Jobbi-Owner':'1'},body:JSON.stringify(data),cache:'no-store'});if(!r.ok)throw Error('request');return r.json();}
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
-$('lang').onclick=()=>{es=!es;render()};
+$('lang').onclick=async()=>{es=!es;render();if(managementPage&&token&&!$('tools').hidden){try{await refreshDiagnostics()}catch{text('managementNotice','Diagnostics unavailable.','Diagnósticos no disponibles.')}}};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -191,7 +198,7 @@ $('hostUpdateRefresh').onclick=()=>action(refreshHostUpdate);
 var managementCaps={account_apps:[],restartable:[]};
 const managementApi=q=>api({action:'management',request:q});
 function renderManagement(){
- renderLogsLabels();renderBulkAccounts();
+ renderLogsLabels();renderBulkAccounts();renderServiceLifecycle();
  text('appPowerTitle','Installed applications','Aplicaciones instaladas');text('appStart','Start application','Iniciar aplicación');text('appStop','Stop application','Detener aplicación');
  $('appPowerGroup').setAttribute('aria-label',tr('Application','Aplicación'));$('appStart').disabled=busy;$('appStop').disabled=busy;
  for(const [id,en,sp] of [['photoAdminLabel','Administrator email','Correo del administrador'],['photoAuthLabel','Administrator password','Contraseña del administrador'],['photoList','List photo accounts','Ver cuentas de fotos'],['photoNameLabel','New user’s full name','Nombre completo del nuevo usuario'],['photoEmailLabel','New user’s email','Correo del nuevo usuario'],['photoPasswordLabel','Initial password','Contraseña inicial'],['photoCreate','Create photo account','Crear cuenta de fotos']])text(id,en,sp);
@@ -220,7 +227,7 @@ $('accountIncludeOther').onchange=renderAccountTargets;
 async function loadManagement(){
  managementCaps=await managementApi({action:'capabilities'});
  buildBulkAccounts();
- const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma'};
+ const appNames={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma',soulseek:'Soulseek',invidious:'Invidious'};
  const groups=(managementCaps.installed_apps||[]).filter(id=>Object.hasOwn(appNames,id));
  $('appPowerGroup').replaceChildren(...groups.map(id=>new Option(appNames[id],id)));$('appPower').hidden=!groups.length;
  $('appPowerState').textContent='';
@@ -608,3 +615,229 @@ $('replacementForm').onsubmit=e=>{
   text('recoveryStatus','Restored and stopped: '+result.candidate,'Restaurada y detenida: '+result.candidate);
  });
 };
+
+
+var serviceCatalog=null;
+function renderServiceLifecycle(){
+ for(const [id,en,sp] of [
+ ['serviceLifecycleTitle','Service catalog','Catálogo de servicios'],
+ ['serviceLifecycleHelp','Install frozen native services, set up new owner accounts, or retire a service without deleting its data. Existing private routes and restored releases require review.','Instala servicios nativos fijados, configura cuentas de propietario o retira un servicio sin eliminar sus datos. Las rutas privadas y versiones restauradas requieren revisión.'],
+ ['serviceCatalogRefresh','Refresh service catalog','Actualizar catálogo'],['serviceGroupLabel','Application','Aplicación'],
+ ['serviceDnsLabel','New Pi-hole admin password','Nueva contraseña de Pi-hole'],
+ ['serviceInstall','Install','Instalar'],['serviceResume','Resume installation','Reanudar instalación'],
+ ['servicePause','Stop interrupted installation','Detener instalación interrumpida'],
+ ['serviceTest','Test connection','Probar conexión'],['serviceValidate','Validate configuration','Validar configuración'],['serviceDnsRotateLabel','New Pi-hole password','Nueva contraseña de Pi-hole'],['serviceDnsRotateButton','Verify and apply password','Verificar y aplicar contraseña'],
+ ['serviceUninstall','Uninstall (keep data)','Desinstalar (conservar datos)'],['serviceReinstall','Reinstall retained application','Reinstalar aplicación conservada'],
+ ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
+ ['serviceRouteRecover','Recover interrupted private route','Recuperar ruta privada interrumpida'],
+ ['serviceConfigRecover','Recover interrupted configuration','Recuperar configuración interrumpida'],
+ ['serviceInspectSettings','Read application configuration','Consultar configuración de la aplicación'],
+ ['serviceDnssecLabel','DNSSEC validation','Validación DNSSEC'],['serviceDnssecSelect','Select after reading configuration','Selecciona después de consultar'],
+ ['serviceDnssecOn','Enabled','Activado'],['serviceDnssecOff','Disabled','Desactivado'],
+ ['serviceDnsPrivacyLabel','DNS statistics privacy','Privacidad de estadísticas DNS'],['serviceDnsPrivacySelect','Select after reading configuration','Selecciona después de consultar'],
+ ['servicePrivacy0','Full statistics','Estadísticas completas'],['servicePrivacy1','Hide domains','Ocultar dominios'],['servicePrivacy2','Hide domains and clients','Ocultar dominios y clientes'],['servicePrivacy3','Anonymize all; no query history','Anonimizar; sin historial de consultas'],
+ ['serviceDnsPreferencesRead','Read current DNS settings','Consultar configuración DNS actual'],['serviceDnsPreferencesApply','Apply DNS preferences','Aplicar preferencias DNS'],
+ ['serviceNextcloudLanguageLabel','Default language','Idioma predeterminado'],
+ ['serviceNextcloudRegionLabel','Default phone region','Región telefónica predeterminada'],
+ ['serviceNextcloudApply','Apply Nextcloud defaults','Aplicar valores de Nextcloud'],
+ ['serviceNextcloudLocaleLabel','Default locale','Configuración regional predeterminada'],
+ ['serviceNextcloudRead','Read current defaults','Consultar valores actuales'],
+ ['serviceNextcloudKeepLanguage','Keep current','Conservar actual'],
+ ['serviceNextcloudKeepRegion','Keep current','Conservar actual'],
+ ['serviceNextcloudKeepLocale','Keep current','Conservar actual'],
+ ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
+ ['serviceSoulseekLegend','Soulseek network account','Cuenta de red Soulseek'],['serviceSoulseekHelp','Credentials are stored only in this appliance’s private provider configuration.','Las credenciales solo se guardan en la configuración privada del proveedor de este equipo.'],
+ ['serviceSoulseekApply','Verify and apply network account','Verificar y aplicar cuenta de red'],['serviceSoulseekUsernameLabel','Soulseek network username','Usuario de red Soulseek'],['serviceSoulseekPasswordLabel','Soulseek network password','Contraseña de red Soulseek'],
+ ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
+ const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
+ const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, configPending=!!serviceCatalog?.config_pending, existingBlocked=routePending||configPending||!!serviceCatalog?.provider_pending||(row?.provider?!(row.provider_existing_allowed??row.provider_allowed):blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending, providerPending=serviceCatalog?.provider_pending;
+ $('serviceCatalogRefresh').disabled=busy;
+ $('serviceRouteRecover').hidden=!routePending;
+ $('serviceRouteRecover').disabled=busy||configPending;
+ $('serviceConfigRecover').hidden=!configPending;
+ $('serviceConfigRecover').disabled=busy||routePending;
+ $('serviceNextcloudSettings').hidden=busy||existingBlocked||row?.id!=='files'||!row.installed||row.disabled||row.uninstalled||!!pending;
+
+ $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked&&!row?.routed_install_allowed)||!row||row.installed||!!pending||!!providerPending;
+ $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(!!providerPending||(blocked&&!row.routed_install_allowed)||pending!==row.id));
+ $('servicePause').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(!!providerPending||(blocked&&!row.routed_install_allowed)||pending!==row.id));
+ $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
+ $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
+ $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
+ $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
+ $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
+ $('serviceValidate').disabled=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
+ const appPreference=appPreferences[row?.id];
+ $('serviceAppPreference').hidden=busy||existingBlocked||!appPreference||row?.preference_supported===false||!row?.installed||row.disabled||row.uninstalled||!!pending;
+ if(appPreference){
+  $('serviceAppPreferenceLabel').textContent=tr(...appPreference.label);
+  $('serviceAppPreferenceRead').textContent=tr('Read current preference','Consultar preferencia actual');
+  $('serviceAppPreferenceApply').textContent=tr('Apply preference (restarts application)','Aplicar preferencia (reinicia la aplicación)');
+  const pref=$('serviceAppPreferenceValue'),old=pref.value;
+  pref.replaceChildren(new Option(tr('Read current preference first','Consulta primero la preferencia actual'),''),...appPreference.options.map(([v,en,es])=>new Option(tr(en,es),v)));
+  pref.value=appPreference.options.some(([v])=>v===old)?old:'';
+ }
+ $('serviceSettingsPanel').hidden=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
+ $('serviceDnsPreferences').hidden=busy||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||row.uninstalled||!!pending;
+ $('serviceDnsSettings').hidden=busy||routePending||configPending||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
+ $('serviceDnsRow').hidden=!row?.dns_password_needed;
+ const soulseekEditable=row?.id==='soulseek'&&row.provider_allowed&&!row.disabled&&!row.uninstalled&&!row.provider_pending&&!existingBlocked&&!pending;
+ $('serviceSoulseekRow').hidden=!soulseekEditable;
+ $('serviceSoulseekApply').hidden=!soulseekEditable||!row.installed;
+ $('serviceSoulseekApply').disabled=busy;
+ $('serviceSoulseekUsername').required=!$('serviceSoulseekRow').hidden;
+ $('serviceSoulseekPassword').required=!$('serviceSoulseekRow').hidden;
+ const stagedOwner=pending===row?.id&&serviceCatalog?.phase==='onboarding'&&row.routed_install_allowed;
+ $('serviceConfigure').hidden=existingBlocked||(!!pending&&!stagedOwner)||!row?.installed||(!row.listed&&!stagedOwner)||row.disabled||!row.configurable||row.account!=='pending';
+ $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
+ $('serviceConfigureButton').disabled=busy;
+ if(!busy)showServiceProgress(pending||providerPending?serviceCatalog?.phase:null);
+ $('serviceCatalogState').textContent=configPending?tr('Recover the interrupted application configuration before other changes.','Recupera la configuración interrumpida antes de hacer otros cambios.'):routePending?tr('An interrupted private route must be recovered before other service changes.','Debes recuperar la ruta privada interrumpida antes de cambiar otros servicios.'):row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?(serviceCatalog?.phase==='onboarding'?tr('Complete local owner setup before private HTTPS publication.','Completa la cuenta local antes de publicar HTTPS privado.'):tr('Interrupted installation: ','Instalación interrumpida: ')+pending):row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+}
+async function refreshServiceCatalog(){
+ const old=$('serviceGroup').value;
+ serviceCatalog=await managementApi({action:'service-catalog'});
+ const names={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma',soulseek:'Soulseek',invidious:'Invidious'};
+ $('serviceGroup').replaceChildren(...serviceCatalog.services.map(r=>new Option(names[r.id],r.id)));
+ if(serviceCatalog.pending||serviceCatalog.provider_pending)$('serviceGroup').value=serviceCatalog.pending||serviceCatalog.provider_pending;
+ else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
+ renderServiceLifecycle();
+}
+$('serviceGroup').onchange=()=>{$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
+$('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
+$('serviceRouteRecover').onclick=()=>{
+ if(!confirm(tr('Restore the previously approved private route and application state? This will not create a new public route.','¿Restaurar la ruta privada y el estado de aplicación aprobados anteriormente? No se creará una ruta pública.')))return;
+ action(async()=>{
+  try{
+   const result=await managementApi({action:'recover-service-route',consent:true});
+   $('serviceLifecycleResult').textContent=result.state==='recovered'
+    ?tr('Private route and application state recovered.','Se recuperaron la ruta privada y el estado de la aplicación.')
+    :tr('Private route recovery needs review.','La recuperación de la ruta privada requiere revisión.');
+   await refreshServiceCatalog();
+  }catch(e){$('serviceLifecycleResult').textContent=tr('Private route recovery failed; pending state is retained for review.','Falló la recuperación de la ruta privada; el estado pendiente se conserva para revisión.');throw e}
+ });
+};
+function showServiceProgress(phase){
+ const labels={onboarding:tr('Owner setup required; no private route published.','Se requiere configurar el propietario; no se publicó una ruta privada.'),review:tr('Provider setup interrupted; review or resume the validated configuration.','Configuración del proveedor interrumpida; revisa o reanuda la configuración validada.'),prepared:tr('Plan saved; preparing images and containers.','Plan guardado; preparando imágenes y contenedores.'),created:tr('Containers created; initializing storage.','Contenedores creados; inicializando almacenamiento.'),initialized:tr('Storage ready; starting services.','Almacenamiento listo; iniciando servicios.'),started:tr('Services started; verifying health and launcher.','Servicios iniciados; verificando estado y acceso.')};
+ $('serviceProgress').textContent=labels[phase]||'';
+}
+function lifecycleOperation(operation,extras={}){
+ const group=$('serviceGroup').value;
+ if(!group)return;
+ const provider=group==='soulseek'||group==='invidious';
+ if(['install-service','configure-soulseek'].includes(operation)&&group==='soulseek'&&
+    (!$('serviceSoulseekUsername').reportValidity()||!$('serviceSoulseekPassword').reportValidity()))return;
+ const prompt=provider&&operation==='install-service'?tr('Install the isolated provider? This can interrupt Jobbi Music. For Soulseek use only authorized files and approve its independent network account. No public route will be created.','¿Instalar el proveedor aislado? Puede interrumpir Jobbi Music. Para Soulseek usa solo archivos autorizados y aprueba su cuenta de red independiente. No se creará una ruta pública.'):tr('Apply this service operation? Data is retained.','¿Aplicar esta operación? Los datos se conservan.');
+ if(!confirm(prompt))return;
+ if(group==='soulseek'){$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value=''}
+ action(async()=>{
+  $('serviceLifecycleResult').textContent=tr('Operation in progress. Do not retry.','Operación en curso. No reintentes.');
+  let poll=null, finished=false;
+  const operationToken=token;
+  const checkProgress=async()=>{
+   try{const p=await managementApi({action:'service-progress'});
+    if(!finished&&token===operationToken&&p.group===group)showServiceProgress(p.phase);
+   }catch{}
+  };
+  if(['install-service','resume-service-install','pause-service-install'].includes(operation))poll=setInterval(checkProgress,1500);
+  try{
+   const result=await managementApi({action:operation,group,consent:true,...extras});
+   const states={'awaiting-owner':tr('Installed locally; complete owner setup to publish private HTTPS.','Instalado localmente; configura el propietario para publicar HTTPS privado.'),reachable:tr('Application is reachable.','La aplicación responde.'),'login-required':tr('Application responds; login required.','La aplicación responde; inicia sesión.'),unreachable:tr('Connection test failed.','Falló la prueba de conexión.'),'settings-saved':tr('Settings applied and verified.','Configuración aplicada y verificada.'),validated:tr('Configuration validated: settings, local bindings, and service state match this application.','Configuración validada: los ajustes, enlaces locales y el estado coinciden con esta aplicación.'),'needs-review':tr('Configuration needs review: ','La configuración requiere revisión: '),uninstalled:tr('Uninstalled; application data and images retained.','Desinstalado; datos e imágenes conservados.'),reinstalled:tr('Reinstalled; enable to start.','Reinstalado; habilita para iniciar.'),paused:tr('Stopped; data retained. Resume installation to finish recovery.','Detenido; datos conservados. Reanuda la instalación para completar la recuperación.'),installed:result.account_setup_required?tr('Installed; finish account setup.','Instalado; termina la configuración de cuenta.'):(['soulseek','invidious'].includes(result.group)?tr('Provider installed; test connection.','Proveedor instalado; prueba la conexión.'):tr('Installed; application is ready.','Instalado; la aplicación está lista.')),retired:tr('Retired; containers and data retained.','Retirado; contenedores y datos conservados.'),restored:tr('Restored to launcher.','Restaurado al inicio.'),configured:tr('Owner login verified.','Inicio de sesión del propietario verificado.'),invited:tr('Invitation sent; complete native vault setup.','Invitación enviada; completa la configuración de la bóveda.')};
+   const issueLabels={'non-loopback-instance':tr('instance binding is not loopback','el enlace del servidor no es local'),'missing-service-definition':tr('a required service definition is missing','falta una definición de servicio'),'missing-container':tr('a required container is missing','falta un contenedor requerido'),'non-loopback-port':tr('a service port is not loopback-only','un puerto de servicio no está limitado a la interfaz local'),'security-setting':tr('a required security setting differs','un ajuste de seguridad no coincide'),'provider-credentials':tr('provider credentials are incomplete','faltan credenciales del proveedor'),'https-setting':tr('the HTTPS setting differs','el ajuste HTTPS no coincide'),'origin-setting':tr('the canonical application URL differs','la URL canónica no coincide'),'disabled-service-running':tr('a disabled service is running','hay un servicio deshabilitado en ejecución'),'service-not-running':tr('a required service is stopped','hay un servicio requerido detenido'),'service-unhealthy':tr('a service health check is failing','falla la comprobación de salud'),'restart-policy':tr('a service restart policy differs','la política de reinicio no coincide')};
+   $('serviceLifecycleResult').textContent=result.state==='needs-review'?states[result.state]+(result.issues||[]).map(x=>issueLabels[x]||tr('unknown configuration issue','problema de configuración desconocido')).join('; '):states[result.state]||tr('Operation completed.','Operación completada.');
+  }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
+  finally{finished=true;if(['configure-dns-preferences','configure-app-preference'].includes(operation))clearServiceSettings();if(operation==='configure-nextcloud'){$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent=''}if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
+  try{await loadManagement()}catch{}
+ });
+}
+$('serviceInstall').onclick=()=>{const extras={dns_password:$('serviceDns').value};if($('serviceGroup').value==='soulseek'){Object.assign(extras,{network_username:$('serviceSoulseekUsername').value,network_password:$('serviceSoulseekPassword').value})}lifecycleOperation('install-service',extras)};
+$('serviceSoulseekApply').onclick=()=>lifecycleOperation('configure-soulseek',{network_username:$('serviceSoulseekUsername').value,network_password:$('serviceSoulseekPassword').value});
+$('serviceResume').onclick=()=>lifecycleOperation('resume-service-install',{dns_password:$('serviceDns').value});
+$('servicePause').onclick=()=>lifecycleOperation('pause-service-install');
+$('serviceRetire').onclick=()=>lifecycleOperation('retire-service');
+$('serviceTest').onclick=()=>lifecycleOperation('test-service-connection');
+$('serviceValidate').onclick=()=>lifecycleOperation('validate-service-configuration');
+$('serviceConfigRecover').onclick=()=>{
+ if(!confirm(tr('Restore the previously working application configuration?','¿Restaurar la configuración anterior de la aplicación?')))return;
+ action(async()=>{
+  try{await managementApi({action:'recover-service-configuration',consent:true});$('serviceLifecycleResult').textContent=tr('Previous configuration restored.','Configuración anterior restaurada.')}
+  finally{await refreshServiceCatalog()}
+ });
+};
+function clearServiceSettings(){
+ $('serviceSettingsSummary').replaceChildren();
+ $('serviceAppPreferenceValue').value='';
+ $('serviceAppPreferenceApply').disabled=true;
+ $('serviceDnsPreferences').reset();
+ $('serviceDnsPreferencesApply').disabled=true;
+}
+$('serviceAppPreferenceRead').onclick=()=>action(async()=>{
+ const group=$('serviceGroup').value;
+ const result=await managementApi({action:'read-app-preference',group,consent:true});
+ if(result.state!=='settings'||result.group!==group||!appPreferences[group]?.options.some(([v])=>v===result.settings?.preference))throw Error('Preference unavailable');
+ if(group!==$('serviceGroup').value)return;
+ $('serviceAppPreferenceValue').value=result.settings.preference;
+ $('serviceAppPreferenceApply').disabled=false;
+});
+$('serviceAppPreference').onsubmit=e=>{
+ e.preventDefault();
+ if($('serviceAppPreferenceApply').disabled||!appPreferences[$('serviceGroup').value]||!$('serviceAppPreference').reportValidity())return;
+ lifecycleOperation('configure-app-preference',{value:$('serviceAppPreferenceValue').value});
+};
+const appSettingLabels={
+ catalog_scan_hourly:['Hourly library scan','Escaneo de biblioteca cada hora'],
+ native_account_management_closed:['Alternate account management closed','Gestión alternativa de cuentas cerrada'],
+ soulseek_connected:['Soulseek integration configured','Integración Soulseek configurada'],
+ invidious_connected:['Invidious integration configured','Integración Invidious configurada'],
+ tmdb_configured:['TMDB key configured','Clave TMDB configurada'],
+ indexer_configured:['Prowlarr key configured','Clave Prowlarr configurada'],
+ private_https:['Private HTTPS enabled','HTTPS privado activado'],
+ local_machine_learning:['Local machine learning','Aprendizaje automático local'],
+ local_database:['Local database','Base de datos local'],
+ registration_closed:['Public registration closed','Registro público cerrado'],
+ admin_disabled:['Vault administration disabled','Administración de bóveda desactivada'],
+ dhcp_disabled:['DHCP disabled','DHCP desactivado'],
+ local_sqlite:['Local SQLite storage','Almacenamiento SQLite local'],
+ network_account_configured:['Network account configured','Cuenta de red configurada'],
+ remote_configuration_closed:['Remote configuration closed','Configuración remota cerrada'],
+ statistics_disabled:['Statistics disabled','Estadísticas desactivadas'],
+ companion_read_only:['Companion filesystem read-only','Sistema de archivos del companion de solo lectura']
+};
+$('serviceInspectSettings').onclick=()=>action(async()=>{
+ const group=$('serviceGroup').value;
+ const result=await managementApi({action:'inspect-service-settings',group,consent:true});
+ if(result.state!=='settings'||result.group!==group||!result.settings)throw Error('Settings unavailable');
+ if(group!==$('serviceGroup').value)return;
+ $('serviceSettingsSummary').replaceChildren();
+ for(const [key,value] of Object.entries(result.settings)){
+  if(!Object.hasOwn(appSettingLabels,key)||typeof value!=='boolean')continue;
+  const term=document.createElement('dt'),detail=document.createElement('dd');
+  term.textContent=tr(...appSettingLabels[key]);detail.textContent=value?tr('Yes','Sí'):tr('No','No');
+  $('serviceSettingsSummary').append(term,detail);
+ }
+});
+$('serviceDnsPreferencesRead').onclick=()=>action(async()=>{
+ const result=await managementApi({action:'read-service-settings',group:'dns',consent:true});
+ if(result.state!=='settings'||result.group!=='dns'||typeof result.settings?.dnssec!=='boolean'||![0,1,2,3].includes(result.settings.privacy))throw Error('Settings unavailable');
+ if($('serviceGroup').value!=='dns')return;
+ $('serviceDnssec').value=String(result.settings.dnssec);
+ $('serviceDnsPrivacy').value=String(result.settings.privacy);
+ $('serviceDnsPreferencesApply').disabled=false;
+});
+$('serviceDnsPreferences').onsubmit=e=>{
+ e.preventDefault();
+ if($('serviceDnsPreferencesApply').disabled||$('serviceGroup').value!=='dns'||!$('serviceDnsPreferences').reportValidity())return;
+ lifecycleOperation('configure-dns-preferences',{dnssec:$('serviceDnssec').value==='true',privacy:Number($('serviceDnsPrivacy').value)});
+};
+$('serviceNextcloudRead').onclick=()=>action(async()=>{
+ const result=await managementApi({action:'read-service-settings',group:'files',consent:true});
+ if(result.state!=='settings'||!result.settings)throw Error('Settings unavailable');
+ const v=result.settings,unset=tr('Automatic / unset','Automático / sin configurar');
+ $('serviceNextcloudCurrent').textContent=tr('Current: ','Actual: ')+[v.default_language||unset,v.default_phone_region||unset,v.default_locale||unset].join(' · ');
+});
+$('serviceNextcloudSettings').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-nextcloud',{language:$('serviceNextcloudLanguage').value,phone_region:$('serviceNextcloudRegion').value,locale:$('serviceNextcloudLocale').value})};
+$('serviceDnsSettings').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-dns-password',{password:$('serviceDnsRotate').value})};
+$('serviceUninstall').onclick=()=>lifecycleOperation('uninstall-service');
+$('serviceReinstall').onclick=()=>lifecycleOperation('reinstall-service');
+$('serviceRestore').onclick=()=>lifecycleOperation('restore-service');
+$('serviceConfigure').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-service',{username:$('serviceOwner').value,email:$('serviceEmail').value,password:$('servicePassword').value})};

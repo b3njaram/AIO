@@ -92,6 +92,8 @@ def request(anchor,data):
         from release_updates import pending
         if pending(anchor):raise ValueError('Reconcile the interrupted application update first')
         i=resolve(anchor)
+        if os.path.lexists(i/'.service-install-pending.json'):
+            raise ValueError('Resume interrupted service installation first')
         if op=='promote' and set(data)=={'operation','candidate','consent'}:
             b=destination(i)
             if b is None:raise ValueError('Original approved backup disk required')

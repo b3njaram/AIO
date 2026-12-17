@@ -25,7 +25,8 @@ PY
     CUTOVER=true
     set -- up -d --no-recreate --no-build --pull never
   elif [[ "$candidate_state" != active ]]; then
-    case "${1:-}" in config|ps|images|logs|create|stop) ;; *) echo 'Restored candidate is held; use production cutover' >&2; exit 1;; esac
+    case "${1:-}" in config|ps|images|logs|create|stop) ;;
+      rm) [[ "${2:-}" == -f && -f "$INSTANCE/.service-uninstalled.json" ]] || exit 1 ;; *) echo 'Restored candidate is held; use production cutover' >&2; exit 1;; esac
   fi
 elif [[ "${1:-}" == --cutover-start ]]; then
   echo 'Missing cutover candidate' >&2; exit 1
@@ -50,11 +51,25 @@ PY
     *) echo 'Source held for an update; use recovery-center.py rollback after reconciliation' >&2; exit 1 ;;
   esac
 fi
+# A wholesale start during an interrupted lifecycle may recreate the new
+# service before its origin, credentials or retained image can be verified.
+# Reconciliation uses explicitly targeted commands. Keep read/stop and the
+# owner recovery tools available; never implicitly complete a transaction.
+for journal in .service-install-pending.json .service-provider-pending.json .service-route-pending.json .service-config-pending.json; do
+  if [[ -e "$INSTANCE/$journal" || -L "$INSTANCE/$journal" ]]; then
+    python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --pending-start-guard "$@" || {
+      echo 'Interrupted application transaction; resume or recover through owner tools before whole-stack startup' >&2
+      exit 1
+    }
+    break
+  fi
+done
 # Prevent a shell variable from accidentally overriding the customer configuration.
 while IFS= read -r line; do
   key="$(printf '%s' "$line" | cut -d= -f1)"
   if [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then unset "$key"; fi
 done < "$INSTANCE/.env"
+unset JOBBI_MUSIC_SCAN_SCHEDULE JOBBI_PHOTO_LOG_LEVEL JOBBI_VAULT_DISABLE_ICONS JOBBI_TASK_PAGE_LIMIT JOBBI_MONITOR_LOG_FORMAT
 COMPOSE="$INSTANCE/deployment/compose.yaml"
 if [[ ! -f "$COMPOSE" ]]; then
   echo "Legacy pilot: using repository deployment file; freeze it before updating." >&2
@@ -62,12 +77,16 @@ if [[ ! -f "$COMPOSE" ]]; then
 fi
 FILES=(-f "$COMPOSE")
 # Explicit opt-in experimental extension, never silently used by exact recovery.
-if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
+if [[ -e "$INSTANCE/deployment/service-provider-rollback.json" || -L "$INSTANCE/deployment/service-provider-rollback.json" ]]; then
+  python3 "$ROOT/scripts/service_provider.py" --verify-rollback-overlay "$INSTANCE"
+  FILES+=(-f "$INSTANCE/deployment/service-provider-rollback.json")
+elif [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
   if [[ -e "$INSTANCE/deployment/recovery-images.json" ]]; then
     [[ -f "$INSTANCE/.optional-recovery.json" && ! -L "$INSTANCE/.optional-recovery.json" ]] || { echo "Missing exact optional recovery journal" >&2; exit 1; }
     if [[ "$CUTOVER" != true && "${candidate_state:-}" != active ]]; then
       case "${1:-}" in
         config|ps|images|logs|create|stop|down) ;;
+        rm) [[ "${2:-}" == -f && -f "$INSTANCE/.service-uninstalled.json" ]] || exit 1 ;;
         --activate-recovered)
           shift
           [[ "$#" == 3 && "$1" == up && "$2" == -d && "$3" == --no-build ]] || exit 1
@@ -86,4 +105,28 @@ fi
 if [[ -f "$INSTANCE/deployment/recovery-images.json" ]]; then
   FILES+=(-f "$INSTANCE/deployment/recovery-images.json")
 fi
-exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "$@"
+profile_list="$(sed -n 's/^COMPOSE_PROFILES=//p' "$INSTANCE/.env")"
+IFS=',' read -r -a profile_names <<< "$profile_list"
+PROFILE_ARGS=()
+for profile in "${profile_names[@]}"; do
+  [[ -z "$profile" ]] && continue
+  case "$profile" in
+    music|movies|photos|files|passwords|tasks|dns|monitor) ;;
+    *) echo "Unsupported Compose profile" >&2; exit 1 ;;
+  esac
+  PROFILE_ARGS+=(--profile "$profile")
+done
+if [[ -e "$INSTANCE/.service-disabled.json" || -L "$INSTANCE/.service-disabled.json" ]]; then
+  # The normal recovery and boot command selects only enabled services.
+  # Explicitly targeted starts still pass through the deny guard.
+  case "$*" in
+    'up -d'|'up -d --no-recreate --no-build --pull never'|'up -d --no-build --pull never'|'start')
+      enabled="$(docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "${PROFILE_ARGS[@]}" config --format json | python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --enabled-targets)"
+      mapfile -t targets <<< "$enabled"
+      [[ "${#targets[@]}" -gt 0 && -n "${targets[0]}" ]] || exit 1
+      if [[ "$1" == up ]]; then set -- "$@" --no-deps "${targets[@]}"; else set -- "$@" "${targets[@]}"; fi
+      ;;
+  esac
+  python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" "$@"
+fi
+exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "${PROFILE_ARGS[@]}" "$@"

@@ -32,7 +32,7 @@ def member(path):
 # Only application-owned record names may reach a file-open or replace sink.
 # The supplied basename is used to select a constant, never as the sink argument.
 RECORD_NAMES=(
-    '.env','dashboard.json','pilot-media.json','manifest.json',
+    '.env','compose.yaml','dashboard.json','pilot-media.json','manifest.json',
     '.production-cutover.json','.cutover-candidate.json','.production-hold.json',
     '.upgrade-hold.json','.optional-recovery.json','.owner-console.json',
     '.owner-backup.json','.owner-recovery-job.json','.owner-tmdb-pending',
@@ -41,8 +41,8 @@ RECORD_NAMES=(
     'release.json','image-inventory.json','recovery-images.json','SHA256SUMS',
     'soulseek.json','index.js','invidious.js','jobbi-local-transfers.mjs',
     '.pilot-options.json','.pilot-tailnet-approval.json','.nextcloud-origin.json',
-    'monitoring.json','backup-drive.json','approved.json','jobbi-backup-drive.service',
-    'env.before','dashboard.before','pilot-network.json',
+    'monitoring.json','onboarding.json','backup-drive.json','approved.json','jobbi-backup-drive.service',
+    'env.before','dashboard.before','pilot-network.json','.service-install-pending.json','.service-disabled.json','.service-uninstalled.json','.service-route-pending.json','.service-config-pending.json','.service-provider-pending.json','service-provider-rollback.json',
 )
 def record_name(path):
     for approved in RECORD_NAMES:

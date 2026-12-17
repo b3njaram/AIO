@@ -15,7 +15,7 @@ class Tests(unittest.TestCase):
                 with self.assertRaises(ValueError):m.read(instance,{**q,**bad})
             capture.assert_not_called()
             result=m.read(instance,q)
-            self.assertEqual(capture.call_args.args[0],['docker','logs','--timestamps','--since','30m','--tail','100','a'*64])
+            self.assertEqual(capture.call_args.args[0],['docker','logs','--timestamps','--since','30m','--tail','100','--','a'*64])
             self.assertEqual(result['entries'][0]['message'],'INFO ready')
             self.assertNotIn('fixture-secret',str(result))
             m.read(instance,{**q,'service':'host-docker'})

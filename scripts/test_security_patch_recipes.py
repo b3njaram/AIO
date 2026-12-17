@@ -28,6 +28,45 @@ class Tests(unittest.TestCase):
         self.assertIn('dpkg --compare-versions "$2" ge "$installed"',block)
         self.assertIn('--no-remove',block)
         subprocess.run(['sh','-n'],input='set -eu;'+block,text=True,check=True)
+    def test_exact_bookworm_database_and_monitor_security_floors(self):
+        db=(PATCHES/'Dockerfile.postgres').read_text()
+        monitor=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
+        block=db.split('# December 16 exact-image report:',1)[1].split('USER postgres',1)[0]
+        # Common floors apply to both Invidious and Immich PostgreSQL images
+        # without changing their pinned vendor versions or overlay schema.
+        for floor in ('bsdutils=1:2.38.1-5+deb12u4','libblkid1=2.38.1-5+deb12u4',
+                      'libmount1=2.38.1-5+deb12u4','libsmartcols1=2.38.1-5+deb12u4',
+                      'libuuid1=2.38.1-5+deb12u4','mount=2.38.1-5+deb12u4',
+                      'util-linux=2.38.1-5+deb12u4','util-linux-extra=2.38.1-5+deb12u4',
+                      'libc6=2.36-9+deb12u15','libc-bin=2.36-9+deb12u15',
+                      'login=1:4.13.1+dfsg1-0+deb12u1','passwd=1:4.13.1+dfsg1-0+deb12u1'):
+            self.assertIn(floor,block)
+            self.assertIn(floor,monitor)
+        self.assertIn('libfdisk1=2.38.1-5+deb12u4',block)
+        self.assertIn('libc-l10n=2.36-9+deb12u15',block)
+        self.assertIn('locales=2.36-9+deb12u15',block)
+        self.assertIn('test "$DEBIAN_CODENAME" = bookworm',block)
+        shell=block.split('    set -eu;',1)[1]
+        subprocess.run(['sh','-n'],input='set -eu;'+shell,text=True,check=True)
+        for floor in ('dbus=1.14.10-1~deb12u2','libdbus-1-3=1.14.10-1~deb12u2',
+                      'libtiff6=4.5.0-6+deb12u5','nscd=2.36-9+deb12u15',
+                      'python3-oauthlib=3.2.2-1+deb12u1'):
+            self.assertIn(floor,monitor)
+        self.assertIn('bookworm-updates main',monitor)
+        self.assertIn('APT::Update::Error-Mode=any',monitor)
+
+    def test_slskd_keeps_update_install_and_cleanup_in_one_layer(self):
+        recipe=(PATCHES/'Dockerfile.slskd').read_text()
+        block=recipe.split('RUN set -eu;',1)[1].split('\n\nHEALTHCHECK',1)[0]
+        block='set -eu;'+block
+        subprocess.run(['sh','-n'],input=block,text=True,check=True)
+        self.assertIn('test "$ID" = ubuntu; test "$VERSION_CODENAME" = noble;',block)
+        self.assertIn('export DEBIAN_FRONTEND=noninteractive',block)
+        self.assertIn('apt-get "$@" update',block)
+        self.assertIn('apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends',block)
+        self.assertIn('trap ',block)
+        self.assertIn('rm -rf /var/lib/apt/lists/* /tmp/jobbi-slskd.list',block)
+
     def test_alpine_build_ignores_runtime_only_tmpdir(self):
         script=(PATCHES/'alpine-patch.sh').read_text()
         # Exercise exact workspace setup and cleanup with a missing inherited TMPDIR.
@@ -157,14 +196,14 @@ class Tests(unittest.TestCase):
             for floor in floors:self.assertIn(floor,block)
         for filename in ('Dockerfile.postgres','Dockerfile.invidious'):
             self.assertIn('busybox=1.37.0-r32',(PATCHES/filename).read_text())
-        slskd=(PATCHES/'Dockerfile.slskd').read_text().split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        slskd=(PATCHES/'Dockerfile.slskd').read_text().split('RUN set -eu;',1)[1].split('\n\nHEALTHCHECK',1)[0]
         self.assertIn('libc6=2.39-0ubuntu8.12',slskd)
         self.assertIn('--only-upgrade --no-remove',slskd)
-        subprocess.run(['sh','-n'],input=slskd,text=True,check=True)
+        subprocess.run(['sh','-n'],input='set -eu;'+slskd,text=True,check=True)
     def test_postgres_gosu_patched_toolchain(self):
         recipe=(PATCHES/'Dockerfile.postgres').read_text()
-        self.assertIn('FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build',recipe)
-        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.4',recipe)
+        self.assertIn('FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build',recipe)
+        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.5',recipe)
         self.assertIn('RUN --network=none go build -mod=readonly',recipe)
         self.assertIn('COPY --from=build --chmod=0755 /out/gosu /usr/local/bin/gosu',recipe)
         self.assertIn('gosu postgres postgres --version',recipe)
@@ -175,12 +214,19 @@ class Tests(unittest.TestCase):
         self.assertIn('navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4',compose)
         kuma=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
         self.assertIn('louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e',kuma)
-        self.assertIn('golang:1.27.4-alpine@sha256:',kuma)
+        self.assertIn('golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d',kuma)
+        self.assertIn('= go1.27.5',kuma)
         script=(ROOT/'deploy/uptime-kuma/patch-npm.cjs').read_text()
         self.assertIn('semver.gte(old.version, row.to)',script)
         self.assertIn('semver.major(old.version) === semver.major(row.to)',script)
         self.assertIn("check(old.version === row.from",script)
         self.assertIn('Missing compatible upstream dependency',script)
+    def test_immich_critical_upload_security_release_pins(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        # v3.4.3 fixes the upstream critical upload vulnerability.
+        self.assertIn('ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440',compose)
+        self.assertIn('ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:a8a8c972335745250e80b45d4bbaa5f011c3d66f17729f4ecb0ce9147d07525d',compose)
+
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),10)
@@ -211,4 +257,19 @@ class Tests(unittest.TestCase):
             self.assertIn('context: ./security-patches',block)
             self.assertRegex(block,r"BASE_IMAGE: '[^']+@sha256:[0-9a-f]{64}'")
             self.assertRegex(block,r"PACKAGE_FLOORS: '[^']+=[^']+'")
+    def test_exact_release_scan_drives_additional_signed_package_floors(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        for service,floors in {
+            'nextcloud':('apache2=2.4.72-1~deb13u1','libssl3t64=3.5.10-1~deb13u1','libc6=2.41-12+deb13u6'),
+            'immich-server':('libssl3t64=3.5.10-1~deb13u1','libopenexr-3-1-30=3.2.12-1~deb13u2'),
+            'immich-machine-learning':('openssl=3.5.10-1~deb13u1',),
+            'navidrome':('sqlite=3.49.2-r2','dbus-libs=1.16.6-r0'),
+            'prowlarr':('sqlite-libs=3.54.1-r1','krb5-libs=1.22.4-r0'),
+            'pihole':('krb5-libs=1.22.4-r0',)
+        }.items():
+            block=re.search(r'^  '+service+r':\n((?:    [^\n]*\n)+)',compose,re.M).group(1)
+            for floor in floors:self.assertIn(floor,block)
+        self.assertIn('sqlite-libs>=3.54.1-r1',(ROOT/'deploy/dashboard/Dockerfile').read_text())
+        self.assertIn('krb5-libs=1.22.4-r0',(PATCHES/'Dockerfile.postgres').read_text())
+
 if __name__=='__main__':unittest.main()

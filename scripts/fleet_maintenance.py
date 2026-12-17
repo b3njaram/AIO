@@ -127,6 +127,11 @@ def sync_directory(path):
 
 def reserve_receipt(instance, approved, decision):
     ident = approved['id']
+    if not isinstance(ident,str) or not re.fullmatch('[a-f0-9]{32}',ident):
+        raise ValueError('Invalid maintenance receipt identity')
+    # Canonical hex round-trip ensures the filesystem component is a fixed
+    #-length identifier, even if this helper is called outside handle().
+    ident=bytes.fromhex(ident).hex()
     if ident in journal(instance):
         raise ValueError('Request already handled')
     directory = instance / '.fleet-maintenance-receipts'
@@ -137,10 +142,15 @@ def reserve_receipt(instance, approved, decision):
     sync_directory(instance)
     path = directory / ident
     # An interrupted or incomplete receipt still consumes the identifier.
+    dirfd=os.open(directory,os.O_RDONLY|os.O_DIRECTORY|os.O_NOFOLLOW)
     try:
-        fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+        pinned=os.fstat(dirfd)
+        if pinned.st_ino!=metadata.st_ino or pinned.st_dev!=metadata.st_dev:
+            raise ValueError('Maintenance history changed')
+        fd = os.open(ident, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600,dir_fd=dirfd)
     except FileExistsError:
         raise ValueError('Request already handled') from None
+    finally:os.close(dirfd)
     record = {**approved, 'decision': decision, 'at': dt.datetime.now(dt.timezone.utc).isoformat()}
     with os.fdopen(fd, 'w') as stream:
         json.dump({**record, 'state': 'rejecting' if decision == 'reject' else 'claiming'}, stream)

@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import release_updates as m
 import production_cutover as c
+from service_disabled import read as disabled
 from active_instance import resolve
 ROOT=Path(__file__).resolve().parents[1]
 def run(*args,**kwargs):subprocess.run(args,check=True,**kwargs)
@@ -39,10 +40,17 @@ def main():
             run('docker','build','-t','jobbi-update-fixture-dashboard','-',input=('FROM '+refs['dashboard']+'\nLABEL org.jobbi.update.fixture="new-version"\n').encode())
             images={'dashboard':push('jobbi-update-fixture-dashboard','127.0.0.1:15000/dashboard'),'uptime-kuma':push('jobbi-update-fixture-monitor' if upstream else refs['uptime-kuma'],'127.0.0.1:15000/uptime-kuma')}
             manifest={'schema':1,'tag':'jobbi-home-v1.2.3','compatible':[m.contract(json.loads((source/'release.json').read_text()))],'images':images}
+            if not upstream:
+                from owner_management import handle
+                handle(source,{'action':'retire-service','group':'monitor','consent':True})
+                assert not next(r for r in c.snapshot(source) if r['service']=='uptime-kuma')['running']
             # Production never accepts a localhost registry. This isolated
             # fixture substitutes only the trusted feed/disk checks.
             with patch.object(m,'DIGEST',re.compile(r'127\.0\.0\.1:15000/[a-z-]+@sha256:[a-f0-9]{64}')),patch.object(m,'preflight'):
-                assert m.plan(source,manifest)['state']=='available'
+                plan=m.plan(source,manifest)
+                assert plan['state']=='available',(
+                    f"Expected an available verified release plan, got {plan!r}; "
+                    f"runtime={c.snapshot(source)!r}; disabled={sorted(disabled(source))!r}")
                 if upstream:
                     # Only substitute the registry allowlist and remote discovery;
                     # real pull by digest, backup, staging, cutover and rollback.
@@ -57,6 +65,9 @@ def main():
             else:assert updated['app_image_releases']['dashboard']==manifest['tag'] and 'image_release' not in updated
             assert not any(x['running'] for x in c.snapshot(source))
             assert all(x['restart']=='no' for x in c.snapshot(source))
+            if not upstream:
+                assert disabled(target)=={'monitor'}
+                assert not next(r for r in c.snapshot(target) if r['service']=='uptime-kuma')['running']
             inventory=json.loads((target/'image-inventory.json').read_text())['services']
             if upstream:
                 assert inventory['dashboard']['id']==old
@@ -72,6 +83,7 @@ def main():
             assert resolve(source)==source and (source/'data/customer-marker').read_text()=='must survive new release'
             assert json.loads((source/'image-inventory.json').read_text())['services']['uptime-kuma']['id']==old_monitor
             ping('http://127.0.0.1:18100/healthz')
+            if not upstream:assert not next(r for r in c.snapshot(source) if r['service']=='uptime-kuma')['running']
             print('New digest installed, data and production port retained, previous image restored by rollback')
         finally:
             for i in data.iterdir():

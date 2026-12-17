@@ -41,8 +41,19 @@ def link(instance, *, run=subprocess.run, sleep=time.sleep):
     if len(slots) != 1 or env.is_symlink():
         raise ValueError('Invalid instance key configuration')
     if any((instance / n).exists() for n in
-           ('.upgrade-hold.json', '.backup-running-services', '.private-origins')):
+           ('.upgrade-hold.json', '.backup-running-services')):
         raise ValueError('Maintenance or origin transaction active')
+    staged=None
+    if (instance/'.private-origins').exists() or (instance/'.private-origins').is_symlink():
+        from service_lifecycle import pending,record
+        from service_routes import check
+        staged=pending(instance)
+        if not staged or not staged.get('routed') or staged['group']!='movies' or staged['phase']!='onboarding':
+            raise ValueError('Maintenance or origin transaction active')
+        cfg=record(instance,'dashboard.json')
+        _,journal,_,_=check(instance,settings,cfg)
+        if 'movies' in journal['routes'] or 'prowlarr' in journal['routes']:
+            raise ValueError('Existing movie route requires reviewed configuration')
     config = instance / 'data/prowlarr/config.xml'
     key = ''
     for attempt in range(20):
@@ -69,10 +80,15 @@ def link(instance, *, run=subprocess.run, sleep=time.sleep):
     if current == key and ready():
         return
     if not current:
-        lines[slots[0]] = 'PROWLARR_API_KEY=' + key + '\n'
-        atomic_write(env, ''.join(lines).encode(), 0o600)
+        if staged:
+            from service_routes import prepare_staged_env
+            prepare_staged_env(instance,{**settings,'PROWLARR_API_KEY':key},cfg,staged,'key')
+        else:
+            lines[slots[0]] = 'PROWLARR_API_KEY=' + key + '\n'
+            atomic_write(env, ''.join(lines).encode(), 0o600)
     # Reconcile an interrupted first attempt with the same retained key.
-    run(ctl + ['up', '-d', '--no-build', 'backend'], check=True, timeout=180, **quiet)
+    args=['up','-d','--no-deps','--no-build','--pull','never','backend'] if staged else ['up','-d','--no-build','backend']
+    run(ctl + args, check=True, timeout=180, **quiet)
     for attempt in range(15):
         if ready():
             return

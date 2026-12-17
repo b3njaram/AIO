@@ -25,3 +25,19 @@ class BackupManifestTests(unittest.TestCase):
             (root / 'SHA256SUMS').symlink_to(root / 'other')
             with self.assertRaisesRegex(ValueError, 'invalid backup checksum'):
                 verified_archives(root)
+
+    def test_archives_reject_link_fifo_and_path_traversal(self):
+        import os
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            target=root/'other';target.write_bytes(b'fixture')
+            archive=root/'instance.tar.gz'
+            manifest=root/'SHA256SUMS'
+            manifest.write_text(f'{checksum(target)}  instance.tar.gz\n')
+            archive.symlink_to(target)
+            with self.assertRaises(ValueError):verified_archives(root)
+            archive.unlink();os.mkfifo(archive)
+            with self.assertRaises(ValueError):verified_archives(root)
+            archive.unlink()
+            manifest.write_text(f'{checksum(target)}  ../instance.tar.gz\n')
+            with self.assertRaises(ValueError):verified_archives(root)

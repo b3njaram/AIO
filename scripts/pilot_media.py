@@ -18,15 +18,21 @@ def invidious_credentials():
     alphabet='ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
     return {'db':token(),'hmac':token(),'companion':''.join(secrets.choice(alphabet) for _ in range(16))}
 
-def credentials():
-    return {'username':'jobbi-'+secrets.token_hex(8),'password':token(),'api_key':token(),'ui_password':token()}
+def credentials(network=None):
+    network=network or {'username':'jobbi-'+secrets.token_hex(8),'password':token()}
+    return {'username':network['username'],'password':network['password'],
+            'api_key':token(),'ui_password':token()}
 def pinned(image,repo):
     if not isinstance(image,str) or not re.fullmatch(re.escape(repo)+r'(?::[A-Za-z0-9._-]+)?@sha256:[a-f0-9]{64}',image):raise ValueError('Require reviewed exact image from '+repo)
     return image
 def soulseek(i,uid,gid,c):
-    for k in ('username','password','api_key','ui_password'):
+    if not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,39}',c['username']):
+        raise ValueError('Invalid Soulseek network username')
+    if not isinstance(c['password'],str) or not 1<=len(c['password'])<=128 or any(ord(x)<32 or ord(x)==127 for x in c['password']):
+        raise ValueError('Invalid Soulseek network password')
+    for k in ('api_key','ui_password'):
         if not re.fullmatch('[a-z0-9-]{16,80}',c[k]):raise ValueError('Invalid generated provider credential')
-    return {'slskd':{'build':{'context':'./security-patches','dockerfile':'Dockerfile.slskd','args':{'BASE_IMAGE':SLSKD}},'user':str(uid)+':'+str(gid),'restart':'unless-stopped','ports':['127.0.0.1:18092:5030'],'environment':{'SLSKD_SLSK_USERNAME':c['username'],'SLSKD_SLSK_PASSWORD':c['password'],'SLSKD_API_KEY':c['api_key'],'SLSKD_USERNAME':'jobbi-local','SLSKD_PASSWORD':c['ui_password'],'SLSKD_NO_HTTPS':'true','SLSKD_REMOTE_CONFIGURATION':'false','SLSKD_SHARED_DIR':'/shares','SLSKD_DOWNLOADS_DIR':'/downloads','SLSKD_INCOMPLETE_DIR':'/incomplete'},'volumes':[str(i/'data/pilot-media/slskd')+':/app',str(i/'data/pilot-media/shares')+':/shares:ro',str(i/'data/pilot-media/downloads')+':/downloads',str(i/'data/pilot-media/incomplete')+':/incomplete'],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'mem_limit':'512m'},'jobbi-music':{'environment':{'SLSKD_URL':'http://slskd:5030','SLSKD_API_KEY':c['api_key'],'JOBBI_LOCAL_SOULSEEK':'true'}}}
+    return {'slskd':{'build':{'context':'./security-patches','dockerfile':'Dockerfile.slskd','args':{'BASE_IMAGE':SLSKD}},'user':str(uid)+':'+str(gid),'restart':'unless-stopped','ports':['127.0.0.1:18092:5030'],'environment':{'SLSKD_SLSK_USERNAME':c['username'],'SLSKD_SLSK_PASSWORD':c['password'].replace('$','$$'),'SLSKD_API_KEY':c['api_key'],'SLSKD_USERNAME':'jobbi-local','SLSKD_PASSWORD':c['ui_password'],'SLSKD_NO_HTTPS':'true','SLSKD_REMOTE_CONFIGURATION':'false','SLSKD_SHARED_DIR':'/shares','SLSKD_DOWNLOADS_DIR':'/downloads','SLSKD_INCOMPLETE_DIR':'/incomplete'},'volumes':[str(i/'data/pilot-media/slskd')+':/app',str(i/'data/pilot-media/shares')+':/shares:ro',str(i/'data/pilot-media/downloads')+':/downloads',str(i/'data/pilot-media/incomplete')+':/incomplete'],'cap_drop':['ALL'],'security_opt':['no-new-privileges:true'],'mem_limit':'512m'},'jobbi-music':{'environment':{'SLSKD_URL':'http://slskd:5030','SLSKD_API_KEY':c['api_key'],'JOBBI_LOCAL_SOULSEEK':'true'}}}
 def invidious_builds(images, context='./security-patches'):
     return {
         'invidious': {'build': {'context': context, 'dockerfile': 'Dockerfile.invidious',

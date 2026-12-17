@@ -65,27 +65,14 @@ def quiet(cmd,timeout=300):
 def update_tmdb(i,key):
     e=environment(i)
     if 'movies' not in e['COMPOSE_PROFILES'].split(','):raise ValueError('StreamHub not installed')
-    path=i/'.env';before=path.read_bytes();after=tmdb_env(before,key)
+    from service_disabled import read as disabled
+    if 'movies' in disabled(i):raise ValueError('Enable StreamHub before configuring its key')
     verify_key(key)
-    journal=i/'.owner-tmdb-pending'
-    if journal.exists() or journal.is_symlink():raise ValueError('Previous change requires review')
-    atomic_write(journal,before,0o600)
-    command=ctl(i,'up','-d','--no-deps','--no-build','--pull','never','--force-recreate','backend')
-    try:
-        atomic_write(path,after,0o600)
-        quiet(command)
-        ids=subprocess.check_output(ctl(i,'ps','-q','backend'),text=True).split()
-        if len(ids)!=1:raise ValueError('StreamHub backend missing')
-        details=json.loads(subprocess.check_output(['docker','inspect',ids[0]],text=True))[0]
-        if not details['State']['Running'] or 'TMDB_API_KEY='+key not in details['Config']['Env']:raise ValueError('New key not loaded')
-        journal.unlink()
-    except BaseException:
-        atomic_write(path,before,0o600)
-        try:
-            quiet(command)
-            journal.unlink()
-        except (OSError,subprocess.SubprocessError):pass
-        raise ValueError('TMDB change failed; previous settings restored or retained for review') from None
+    if (i/'.owner-tmdb-pending').exists() or (i/'.owner-tmdb-pending').is_symlink():
+        raise ValueError('Previous change requires review')
+    from service_configuration import rotate_tmdb
+    from service_lifecycle import execute
+    rotate_tmdb(i,e,key,execute)
 def refresh_images(i):
     # This installation is digest-pinned. Do NOT silently substitute mutable
     # tags, rebuild application sources, or migrate customer databases.
@@ -133,6 +120,9 @@ def operate(i,data):
     if action == 'host_update_verify' and set(data) in ({'action'}, {'action','expected'}):
         from host_update_status import verification
         return verification(i, data.get('expected'))
+    if data == {'action': 'management', 'request': {'action': 'service-progress'}}:
+        from service_lifecycle import progress
+        return progress(i)
     if action=='soulseek' and set(data)=={'action'}:return soulseek(i)
     if action=='status' and set(data)=={'action'}:
         import fleet_agent
@@ -153,11 +143,27 @@ def operate(i,data):
         from prowlarr_setup import client,handle
         with (i/'.backup.lock').open('a') as lock:
             fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
-            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json','.app-update-intent.json')):raise ValueError('Maintenance in progress')
+            if any((i/n).exists() for n in ('.upgrade-hold.json','.backup-running-services','.production-hold.json','.app-update-intent.json','.service-provider-pending.json','.service-config-pending.json','.service-route-pending.json','.service-install-pending.json')):raise ValueError('Maintenance in progress')
             return handle(client(i,environment(i)),data['request'])
     with (i/'.backup.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        request=data.get('request')
+        route_action=action=='management' and request in (
+            {'action':'service-catalog'},{'action':'recover-service-route','consent':True})
+        config_action=action=='management' and request in (
+            {'action':'service-catalog'},{'action':'recover-service-configuration','consent':True})
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if ((i/'.service-config-pending.json').exists() or (i/'.service-config-pending.json').is_symlink()) and not config_action:
+            raise ValueError('Recover interrupted application configuration before other changes')
+        if any((i/n).exists() or (i/n).is_symlink() for n in ('.service-route-pending.json',)) and not route_action:
+            raise ValueError('Recover the interrupted private route before other changes')
+        if (i/'.service-provider-pending.json').exists() or (i/'.service-provider-pending.json').is_symlink():
+            q=data.get('request',{})
+            if action!='management' or not isinstance(q,dict) or not (q=={'action':'service-catalog'} or q=={'action':'recover-service-route','consent':True} or (q.get('action') in ('resume-service-install','pause-service-install') and q.get('group') in ('soulseek','invidious'))):
+                raise ValueError('Resume or review the provider installation first')
+        if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
+            if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install','recover-service-route','configure-service'):
+                raise ValueError('Resume the interrupted service installation first')
         if action == 'host_update' and set(data) == {'action', 'request'}:
             from backup_drive_client import call
             request = data['request']
