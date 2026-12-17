@@ -23,7 +23,7 @@ async function api(data){const r=await fetch('/api/action',{method:'POST',header
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
 $('lang').onclick=async()=>{es=!es;render();if(managementPage&&token&&!$('tools').hidden){try{await refreshDiagnostics()}catch{text('managementNotice','Diagnostics unavailable.','Diagnósticos no disponibles.')}}};
 $('unlock').onsubmit=e=>{e.preventDefault();const code=$('code').value;$('code').value='';action(async()=>{token=code;try{const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await checkUpdates()}catch{ text('releaseInfo','Release feed unavailable.','No se pudo consultar las versiones.') }}}catch(e){token='';throw e}})};
-$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
+$('logout').onclick=()=>{token='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
 
@@ -623,25 +623,33 @@ function renderServiceLifecycle(){
  ['serviceUninstall','Uninstall (keep data)','Desinstalar (conservar datos)'],['serviceReinstall','Reinstall retained application','Reinstalar aplicación conservada'],
  ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
  ['serviceRouteRecover','Recover interrupted private route','Recuperar ruta privada interrumpida'],
+ ['serviceConfigRecover','Recover interrupted configuration','Recuperar configuración interrumpida'],
+ ['serviceNextcloudLanguageLabel','Default language','Idioma predeterminado'],
+ ['serviceNextcloudRegionLabel','Default phone region','Región telefónica predeterminada'],
+ ['serviceNextcloudApply','Apply Nextcloud defaults','Aplicar valores de Nextcloud'],
  ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
  ['serviceSoulseekLegend','Soulseek network account','Cuenta de red Soulseek'],['serviceSoulseekHelp','Credentials are stored only in this appliance’s private provider configuration.','Las credenciales solo se guardan en la configuración privada del proveedor de este equipo.'],
  ['serviceSoulseekApply','Verify and apply network account','Verificar y aplicar cuenta de red'],['serviceSoulseekUsernameLabel','Soulseek network username','Usuario de red Soulseek'],['serviceSoulseekPasswordLabel','Soulseek network password','Contraseña de red Soulseek'],
  ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
  const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
- const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, existingBlocked=routePending||(row?.provider?!row.provider_allowed:blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending;
+ const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, configPending=!!serviceCatalog?.config_pending, existingBlocked=routePending||configPending||(row?.provider?!row.provider_allowed:blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending;
  $('serviceCatalogRefresh').disabled=busy;
  $('serviceRouteRecover').hidden=!routePending;
- $('serviceRouteRecover').disabled=busy;
- $('serviceInstall').disabled=busy||(row?.provider?!row.provider_allowed:blocked)||!row||row.installed||!!pending;
- $('serviceResume').disabled=busy||!row||(row.provider?!row.provider_pending:(blocked||pending!==row.id));
- $('servicePause').disabled=busy||blocked||!row||pending!==row.id;
+ $('serviceRouteRecover').disabled=busy||configPending;
+ $('serviceConfigRecover').hidden=!configPending;
+ $('serviceConfigRecover').disabled=busy||routePending;
+ $('serviceNextcloudSettings').hidden=busy||existingBlocked||row?.id!=='files'||!row.installed||row.disabled||row.uninstalled||!!pending;
+
+ $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked)||!row||row.installed||!!pending;
+ $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(blocked||pending!==row.id));
+ $('servicePause').disabled=busy||routePending||configPending||blocked||!row||pending!==row.id;
  $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
  $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
  $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
  $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
  $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
  $('serviceValidate').disabled=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
- $('serviceDnsSettings').hidden=busy||blocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
+ $('serviceDnsSettings').hidden=busy||routePending||configPending||blocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
  $('serviceDnsRow').hidden=!row?.dns_password_needed;
  const soulseekEditable=row?.id==='soulseek'&&!row.disabled&&!row.uninstalled&&!row.provider_pending&&!existingBlocked&&!pending;
  $('serviceSoulseekRow').hidden=!soulseekEditable;
@@ -653,7 +661,7 @@ function renderServiceLifecycle(){
  $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
  $('serviceConfigureButton').disabled=busy;
  if(!busy)showServiceProgress(serviceCatalog?.phase);
- $('serviceCatalogState').textContent=routePending?tr('An interrupted private route must be recovered before other service changes.','Debes recuperar la ruta privada interrumpida antes de cambiar otros servicios.'):row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+ $('serviceCatalogState').textContent=configPending?tr('Recover the interrupted application configuration before other changes.','Recupera la configuración interrumpida antes de hacer otros cambios.'):routePending?tr('An interrupted private route must be recovered before other service changes.','Debes recuperar la ruta privada interrumpida antes de cambiar otros servicios.'):row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
 }
 async function refreshServiceCatalog(){
  const old=$('serviceGroup').value;
@@ -664,7 +672,7 @@ async function refreshServiceCatalog(){
  else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
  renderServiceLifecycle();
 }
-$('serviceGroup').onchange=()=>{$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
+$('serviceGroup').onchange=()=>{$('serviceNextcloudSettings').reset();$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
 $('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
 $('serviceRouteRecover').onclick=()=>{
  if(!confirm(tr('Restore the previously approved private route and application state? This will not create a new public route.','¿Restaurar la ruta privada y el estado de aplicación aprobados anteriormente? No se creará una ruta pública.')))return;
@@ -718,6 +726,14 @@ $('servicePause').onclick=()=>lifecycleOperation('pause-service-install');
 $('serviceRetire').onclick=()=>lifecycleOperation('retire-service');
 $('serviceTest').onclick=()=>lifecycleOperation('test-service-connection');
 $('serviceValidate').onclick=()=>lifecycleOperation('validate-service-configuration');
+$('serviceConfigRecover').onclick=()=>{
+ if(!confirm(tr('Restore the previously working application configuration?','¿Restaurar la configuración anterior de la aplicación?')))return;
+ action(async()=>{
+  try{await managementApi({action:'recover-service-configuration',consent:true});$('serviceLifecycleResult').textContent=tr('Previous configuration restored.','Configuración anterior restaurada.')}
+  finally{await refreshServiceCatalog()}
+ });
+};
+$('serviceNextcloudSettings').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-nextcloud',{language:$('serviceNextcloudLanguage').value,phone_region:$('serviceNextcloudRegion').value})};
 $('serviceDnsSettings').onsubmit=e=>{e.preventDefault();lifecycleOperation('configure-dns-password',{password:$('serviceDnsRotate').value})};
 $('serviceUninstall').onclick=()=>lifecycleOperation('uninstall-service');
 $('serviceReinstall').onclick=()=>lifecycleOperation('reinstall-service');

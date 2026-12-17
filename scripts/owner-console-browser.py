@@ -9,13 +9,14 @@ photo_installed=False
 soulseek_installed=False
 validation_review=False
 route_pending=False
+config_pending=False
 maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
 ssh_setup_fixture={'schema':1,'agent':'a'*32,'relay_client_key':'fixture-client-public','appliance_host_key':'fixture-host-public'}
 ssh_ready=True
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
-    global ssh_ready,photo_installed,soulseek_installed,validation_review,route_pending
+    global ssh_ready,photo_installed,soulseek_installed,validation_review,route_pending,config_pending
     path=r.request.url.split('jobbi-fixture.test',1)[1]
     assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
@@ -43,7 +44,10 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False}]}
+        elif q['action']=='recover-service-configuration':
+            assert q=={'action':'recover-service-configuration','consent':True}
+            config_pending=False;payload={'state':'recovered','group':'dns'}
         elif q['action']=='recover-service-route':
             assert q=={'action':'recover-service-route','consent':True}
             route_pending=False;payload={'state':'recovered','group':'monitor'}
@@ -215,6 +219,12 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#serviceRouteRecover').click()
     expect(page.locator('#serviceLifecycleResult')).to_have_text('Se recuperaron la ruta privada y el estado de la aplicación.')
     page.locator('#lang').click()
+    config_pending=True;page.locator('#serviceCatalogRefresh').click()
+    expect(page.locator('#serviceConfigRecover')).to_be_visible()
+    expect(page.locator('#serviceInstall')).to_be_disabled()
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceConfigRecover').click()
+    expect(page.locator('#serviceLifecycleResult')).to_have_text('Previous configuration restored.')
+    expect(page.locator('#serviceConfigRecover')).to_be_hidden()
     page.locator('#accountUsername').fill('fixture_both')
     page.locator('#accountPassword').fill('fixture-files-password')
     page.locator('#accountIncludeOther').check()

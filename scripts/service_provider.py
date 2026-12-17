@@ -160,7 +160,9 @@ def rotate_soulseek(i,e,credentials):
     if pending.exists() or pending.is_symlink():raise ValueError('Existing credential transaction')
     # Private recovery data; never return it to the browser.
     atomic_write(pending,json.dumps({'schema':1,'group':'soulseek',
-        'credentials':previous,'media':config}).encode(),0o600)
+        'credentials':previous,'media':config,'new_credentials':new,
+        'image':original_image,'reachable':old_reachable,
+        'containers':{name:row['id'] for name,row in now.items() if name!='slskd'}}).encode(),0o600)
     command=('up','-d','--no-deps','--force-recreate','--no-build','--pull','never','slskd')
     def apply(credential_bytes,media_bytes,require_auth):
         atomic_write(cred_path,credential_bytes,0o600)
@@ -182,6 +184,54 @@ def rotate_soulseek(i,e,credentials):
         raise
     pending.unlink()
     return {'state':'settings-saved','group':'soulseek'}
+
+
+def recover_credentials(i,state):
+    import copy
+    from service_configuration import PENDING as CONFIG_PENDING
+    from service_lifecycle import rows, execute
+    from pilot_media import soulseek
+    from pilot_options import wait_ready
+    from private_origins import atomic_write
+    required={'schema','group','credentials','media','new_credentials','image','reachable','containers'}
+    if set(state)!=required or state['group']!='soulseek' or state['schema']!=1:
+        raise ValueError('Invalid provider credential recovery record')
+    e=env(i)
+    previous,new,config=state['credentials'],state['new_credentials'],state['media']
+    if (not isinstance(previous,dict) or not isinstance(new,dict) or
+            set(previous)!=set(new) or set(previous)!={'username','password','api_key','ui_password'}
+            or any(previous[k]!=new[k] for k in ('api_key','ui_password'))
+            or not isinstance(state['reachable'],bool) or not isinstance(state['containers'],dict)
+            or not isinstance(state['image'],str) or not retained.ID.fullmatch(state['image'])):
+        raise ValueError('Invalid provider credential recovery settings')
+    for credentials in (previous,new):
+        validate_network_credentials(credentials['username'],credentials['password'])
+    old_service=soulseek(i,int(e['OWNER_UID']),int(e['OWNER_GID']),previous)['slskd']
+    if config['services'].get('slskd')!=old_service:
+        raise ValueError('Provider recovery definition differs')
+    updated=copy.deepcopy(config)
+    updated['services']['slskd']=soulseek(i,int(e['OWNER_UID']),int(e['OWNER_GID']),new)['slskd']
+    cp=i/'data/pilot-media/soulseek.json';mp=i/'deployment/pilot-media.json'
+    if (json.loads(read_record(cp,private=True)) not in (previous,new) or
+            json.loads(read_record(mp,private=True)) not in (config,updated)):
+        raise ValueError('Provider files changed outside the credential transaction')
+    current=rows(i)
+    if ('soulseek' in disabled(i) or 'slskd' not in current or
+            retained.image_id(current['slskd']['id'])!=state['image'] or
+            {name:row['id'] for name,row in current.items() if name!='slskd'}!=state['containers']):
+        raise ValueError('Provider recovery container identity differs')
+    atomic_write(cp,json.dumps(previous).encode(),0o600)
+    atomic_write(mp,json.dumps(config).encode(),0o600)
+    execute(i,'config','--quiet',timeout=120)
+    execute(i,'up','-d','--no-deps','--force-recreate','--no-build','--pull','never','slskd',timeout=180)
+    after=rows(i)
+    if (not after.get('slskd',{}).get('running') or
+            retained.image_id(after['slskd']['id'])!=state['image'] or
+            {name:row['id'] for name,row in after.items() if name!='slskd'}!=state['containers'] or
+            state['reachable'] and not wait_ready(lambda:probe(i,'soulseek'))):
+        raise ValueError('Previous provider state could not be verified')
+    (i/CONFIG_PENDING).unlink()
+    return {'state':'recovered','group':'soulseek'}
 
 
 def install(i,e,group,network_credentials=None):

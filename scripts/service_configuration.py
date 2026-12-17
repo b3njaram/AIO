@@ -214,3 +214,108 @@ def rotate_dns(i,e,password,execute):
         (i/PENDING).unlink()
         raise
     return {'state':'settings-saved','group':'dns'}
+
+
+def recover_dns(i,before,execute):
+    # Older DNS journal is the exact previous private .env; never restore it
+    # over unrelated edits. This operation runs under the owner backup lock.
+    from active_instance import env
+    current=read_record(i/'.env',private=True)
+    def parse(raw):
+        lines=raw.decode().splitlines(keepends=True)
+        matches=[n for n,line in enumerate(lines) if line.startswith('DNS_PASSWORD=')]
+        if len(matches)!=1:raise ValueError('Invalid DNS credential journal')
+        idx=matches[0]
+        password=lines[idx].partition('=')[2].rstrip('\n')
+        lines[idx]='DNS_PASSWORD=\n'
+        return lines,password
+    old_lines,old_password=parse(before)
+    new_lines,_=parse(current)
+    e=env(i)
+    if (old_lines!=new_lines or not old_password or
+            'dns' not in e['COMPOSE_PROFILES'].split(',') or 'dns' in disabled(i)):
+        raise ValueError('DNS settings changed outside the credential transaction')
+    atomic_write(i/'.env',before,0o600)
+    execute(i,'up','-d','--no-deps','--force-recreate','--no-build','--pull','never','pihole',timeout=180)
+    verify_dns(e,old_password)
+    (i/PENDING).unlink()
+    return {'state':'recovered','group':'dns'}
+
+
+def recover_pending(i):
+    from service_lifecycle import execute
+    previous=read_record(i/PENDING,private=True)
+    if previous.lstrip().startswith(b'{'):
+        state=json.loads(previous)
+        if not isinstance(state,dict) or state.get('schema')!=1:
+            raise ValueError('Invalid configuration recovery journal')
+        if state.get('group')=='soulseek':
+            from service_provider import recover_credentials
+            return recover_credentials(i,state)
+        if state.get('group')=='files':
+            return recover_nextcloud(i,state)
+        raise ValueError('Unknown configuration recovery group')
+    return recover_dns(i,previous,execute)
+
+
+NEXTCLOUD_SETTINGS={'default_language':{'en','es'},'default_phone_region':{'MX','US'}}
+
+
+def nextcloud_values(i):
+    from nextcloud_origin import occ
+    status=json.loads(occ(i,'status','--output=json'))
+    if status.get('installed') is not True or status.get('maintenance') is True:
+        raise ValueError('Nextcloud must be installed and operational')
+    system=json.loads(occ(i,'config:list','system'))['system']
+    # Read only the two nonsecret settings; unknown old values are retained for
+    # rollback but never exposed, and cannot be supplied through the dashboard.
+    result={key:system.get(key) for key in NEXTCLOUD_SETTINGS}
+    if any(v is not None and (not isinstance(v,str) or not re.fullmatch('[A-Za-z_ -]{1,32}',v)) for v in result.values()):
+        raise ValueError('Unsupported existing Nextcloud preference')
+    return result
+
+
+def nextcloud_apply(i,values):
+    from nextcloud_origin import occ
+    current=nextcloud_values(i)
+    for key in NEXTCLOUD_SETTINGS:
+        value=values[key]
+        if current[key]==value:continue
+        if value is None:occ(i,'config:system:delete',key)
+        else:occ(i,'config:system:set',key,'--value='+value)
+    if nextcloud_values(i)!=values:
+        raise ValueError('Nextcloud preferences could not be verified')
+
+
+def rotate_nextcloud(i,values):
+    if set(values)!=set(NEXTCLOUD_SETTINGS) or any(
+            not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[key] for key,v in values.items()):
+        raise ValueError('Select supported Nextcloud language and phone region')
+    pending=i/PENDING
+    if pending.exists() or pending.is_symlink():raise ValueError('Existing configuration transaction')
+    before=nextcloud_values(i)
+    atomic_write(pending,json.dumps({'schema':1,'group':'files','before':before,'after':values}).encode(),0o600)
+    try:nextcloud_apply(i,values)
+    except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+        nextcloud_apply(i,before)
+        pending.unlink()
+        raise
+    pending.unlink()
+    return {'state':'settings-saved','group':'files'}
+
+
+def recover_nextcloud(i,state):
+    if set(state)!={'schema','group','before','after'}:
+        raise ValueError('Invalid Nextcloud recovery journal')
+    before=state['before'];after=state['after']
+    if (not isinstance(before,dict) or not isinstance(after,dict) or
+            set(before)!=set(NEXTCLOUD_SETTINGS) or set(after)!=set(NEXTCLOUD_SETTINGS)
+            or any(v is not None and (not isinstance(v,str) or not re.fullmatch('[A-Za-z_ -]{1,32}',v)) for v in before.values())
+            or any(not isinstance(v,str) or v not in NEXTCLOUD_SETTINGS[k] for k,v in after.items())):
+        raise ValueError('Invalid Nextcloud recovery settings')
+    now=nextcloud_values(i)
+    if any(now[k] not in (before[k],after[k]) for k in before):
+        raise ValueError('Nextcloud preferences changed outside the transaction')
+    nextcloud_apply(i,before)
+    (i/PENDING).unlink()
+    return {'state':'recovered','group':'files'}

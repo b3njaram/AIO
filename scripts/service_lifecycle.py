@@ -160,10 +160,12 @@ def catalog(i):
     removed = retained.read(i)
     route_marker=i/'.service-route-pending.json'
     route_pending=route_marker.exists() or route_marker.is_symlink()
+    config_marker=i/'.service-config-pending.json'
+    config_pending=config_marker.exists() or config_marker.is_symlink()
     from service_provider import catalog as provider_catalog
     providers=provider_catalog(i,e,cfg)
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
-            'phase': state['phase'] if state else None,'route_pending':route_pending,
+            'phase': state['phase'] if state else None,'route_pending':route_pending,'config_pending':config_pending,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
@@ -632,14 +634,15 @@ def handle(i, request):
     if action in ('install-service', 'resume-service-install'):
         fields.add('dns_password')
     if action == 'configure-dns-password':fields.add('password')
+    if action == 'configure-nextcloud':fields.update(('language','phone_region'))
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     e, cfg, release, reason = context(i)
-    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+    if reason and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     state = pending(i)
     if action in ('install-service', 'resume-service-install'):
@@ -676,6 +679,10 @@ def handle(i, request):
         if group!='dns' or group in disabled(i):raise ValueError('Enable native DNS before password rotation')
         from service_configuration import rotate_dns
         return rotate_dns(i,e,request['password'],execute)
+    if action=='configure-nextcloud':
+        if group!='files' or group in disabled(i):raise ValueError('Enable Nextcloud first')
+        from service_configuration import rotate_nextcloud
+        return rotate_nextcloud(i,{'default_language':request['language'],'default_phone_region':request['phone_region']})
     if action == 'configure-service':
         if group in disabled(i):raise ValueError('Enable the application before configuration')
         if not all(isinstance(request[k], str) for k in ('username', 'email', 'password')):

@@ -15,6 +15,17 @@ on:
         type: boolean
         default: false
 jobs:
+  owner-lifecycle-browser:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: {python-version: '3.12'}
+      - run: python -m pip install playwright==1.51.0
+      - run: python -m playwright install --with-deps chromium
+      - run: python scripts/owner-console-browser.py
   isolation:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
@@ -229,7 +240,7 @@ jobs:
           rm -f /tmp/jobbi-library-fixture.json
 
   office-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && (github.head_ref == 'release/security-consolidated' || github.head_ref == 'feature/graphical-service-lifecycle'))
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -244,6 +255,14 @@ jobs:
           python3 /tmp/jobbi-nextcloud-32/scripts/install.py --name source --data-root /tmp/jobbi-office --base-port 18800 --apps files,tasks
           python3 scripts/test-files-pilot.py
           python3 scripts/test-tasks-pilot.py
+          PYTHONPATH=scripts python3 - <<'PY_SETTINGS'
+          from pathlib import Path
+          from owner_management import handle
+          from service_configuration import nextcloud_values
+          i=Path('/tmp/jobbi-office/source')
+          assert handle(i,{'action':'configure-nextcloud','group':'files','consent':True,'language':'es','phone_region':'MX'})['state']=='settings-saved'
+          assert nextcloud_values(i)=={'default_language':'es','default_phone_region':'MX'}
+          PY_SETTINGS
           bash scripts/backup.sh "$JOBBI_PILOT_INSTANCE" /tmp/jobbi-office-backups
           python3 scripts/restore.py /tmp/jobbi-office-backups/jobbi-source-* --require-exact-images --data-root /tmp/jobbi-office --name recovered --base-port 18900
           export JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/recovered
@@ -251,6 +270,11 @@ jobs:
           python3 scripts/test-reinstall-pilot.py /tmp/jobbi-office/recovered
           python3 scripts/test-files-pilot.py
           python3 scripts/test-tasks-pilot.py
+          PYTHONPATH=scripts python3 - <<'PY_RESTORED_SETTINGS'
+          from pathlib import Path
+          from service_configuration import nextcloud_values
+          assert nextcloud_values(Path('/tmp/jobbi-office/recovered'))=={'default_language':'es','default_phone_region':'MX'}
+          PY_RESTORED_SETTINGS
           python3 scripts/stage-upgrade.py /tmp/jobbi-office/source /tmp/jobbi-nextcloud-upgrade \
             --from-commit "$previous" --to-commit "$GITHUB_SHA" --name trial --base-port 19400 --minimum-free-gib 1 --prepare
           bash scripts/ctl.sh /tmp/jobbi-office/trial up -d

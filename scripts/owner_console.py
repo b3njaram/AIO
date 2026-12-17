@@ -165,7 +165,11 @@ def operate(i,data):
         request=data.get('request')
         route_action=action=='management' and request in (
             {'action':'service-catalog'},{'action':'recover-service-route','consent':True})
-        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json','.service-config-pending.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        config_action=action=='management' and request in (
+            {'action':'service-catalog'},{'action':'recover-service-configuration','consent':True})
+        if any((i/n).exists() or (i/n).is_symlink() for n in ('.upgrade-hold.json','.backup-running-services','.pilot-dns-native-pending','.production-hold.json','.owner-tmdb-pending','.app-update-intent.json')):raise ValueError('Resolve maintenance or recovery before making changes')
+        if ((i/'.service-config-pending.json').exists() or (i/'.service-config-pending.json').is_symlink()) and not config_action:
+            raise ValueError('Recover interrupted application configuration before other changes')
         if any((i/n).exists() or (i/n).is_symlink() for n in ('.service-route-pending.json',)) and not route_action:
             raise ValueError('Recover the interrupted private route before other changes')
         if (i/'.service-provider-pending.json').exists() or (i/'.service-provider-pending.json').is_symlink():

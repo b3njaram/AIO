@@ -128,3 +128,32 @@ class ConfigurationTests(unittest.TestCase):
         self.assertEqual(result['state'],'needs-review')
         self.assertEqual(result['issues'],['non-loopback-port','origin-setting','security-setting'])
         self.assertNotIn('secret',json.dumps(result))
+
+    def test_nextcloud_preferences_rollback_on_partial_failure(self):
+        old={'default_language':'fr','default_phone_region':None}
+        new={'default_language':'es','default_phone_region':'MX'}
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            with patch.object(config,'nextcloud_values',return_value=old),patch.object(config,'nextcloud_apply',side_effect=[ValueError('partial'),None]) as apply:
+                with self.assertRaisesRegex(ValueError,'partial'):config.rotate_nextcloud(i,new)
+            self.assertEqual([x.args[1] for x in apply.call_args_list],[new,old])
+            self.assertFalse((i/config.PENDING).exists())
+
+    def test_nextcloud_recovery_refuses_unrelated_preference_changes(self):
+        state={'schema':1,'group':'files','before':{'default_language':'en','default_phone_region':None},
+               'after':{'default_language':'es','default_phone_region':'MX'}}
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            with patch.object(config,'nextcloud_values',return_value={'default_language':'de','default_phone_region':'MX'}),patch.object(config,'nextcloud_apply') as apply:
+                with self.assertRaises(ValueError):config.recover_nextcloud(i,state)
+            apply.assert_not_called()
+
+    def test_dns_recovery_refuses_unrelated_environment_edits(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);before=b'DNS_PASSWORD=original123\nOTHER=old\n'
+            (i/'.env').write_bytes(b'DNS_PASSWORD=updated123\nOTHER=new\n');(i/'.env').chmod(0o600)
+            from unittest.mock import Mock
+            execute=Mock()
+            with patch('active_instance.env',return_value={'COMPOSE_PROFILES':'dns'}):
+                with self.assertRaises(ValueError):config.recover_dns(i,before,execute)
+            execute.assert_not_called()
