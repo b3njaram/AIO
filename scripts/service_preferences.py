@@ -124,11 +124,11 @@ def verify(i,e,group,identity,mounts,others,value):
                 if group!='music':return
                 # The music frontend is independent of the actual catalog.
                 try:
-                    with opener().open(local_url(e,'NAV_PORT','/'),timeout=5) as response:
+                    with opener().open(local_url(e,'NAV_PORT','/app/'),timeout=5) as response:
                         if response.status==200:return
                 except OSError:pass
         if attempt<29:time.sleep(2)
-    raise ValueError('Application preference or readiness could not be verified')
+    raise ValueError('Application preference or readiness could not be verified: '+service)
 
 
 def snapshot(i,e,group,value):

@@ -63,6 +63,17 @@ class PreferencesTests(unittest.TestCase):
             self.assertEqual(json.loads(journal.read_text()),state)
             self.assertEqual(journal.stat().st_mode&0o777,0o600)
 
+    def test_navidrome_direct_app_probe_avoids_root_redirect(self):
+        identity='sha256:'+'a'*64
+        row={'id':'b'*64,'running':True,'health':'healthy'}
+        response=Mock(status=200)
+        response.__enter__=Mock(return_value=response)
+        response.__exit__=Mock(return_value=False)
+        with patch.object(pref,'definitions',return_value={'navidrome':{'environment':{'ND_SCANNER_SCHEDULE':'1h'}}}),patch.object(pref,'rows',return_value={'navidrome':row}),patch.object(pref,'container_details',return_value=(row,identity,[],['ND_SCANNER_SCHEDULE=1h'])),patch.object(pref,'test',return_value={'state':'login-required'}),patch.object(pref,'opener') as make:
+            make.return_value.open.return_value=response
+            pref.verify(Path('/fixture'),{'NAV_PORT':'18602','BIND_IP':'127.0.0.1'},'music',identity,[],{},'1h')
+            make.return_value.open.assert_called_once_with('http://127.0.0.1:18602/app/',timeout=5)
+
     def test_immich_only_known_readonly_timezone_mount_can_be_retained(self):
         row={'id':'a'*64,'service':'immich-server'}
         mount={'Type':'bind','Source':'/etc/localtime','Destination':'/etc/localtime','RW':False}
