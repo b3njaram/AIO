@@ -17,7 +17,7 @@ ROOT = Path(__file__).resolve().parent
 JOURNAL = '.private-serve.json'
 PENDING = '.service-route-pending.json'
 ORIGINS = '.private-origins'
-ROUTED_NEW_GROUPS={'dns','photos','monitor','tasks','files'}
+ROUTED_NEW_GROUPS={'dns','photos','monitor','tasks','files','music','movies','passwords'}
 
 
 def adapter():
@@ -60,7 +60,7 @@ def _dns_profile_patch(raw,values):
 
 def _profile_patch(raw,values):
     old=_env_lines(raw)
-    if not values.keys()<=old.keys() or not values.keys()<={'COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT','TASK_URL','TASK_REGISTRATION'}:
+    if not values.keys()<=old.keys() or not values.keys()<={'COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT','TASK_URL','TASK_REGISTRATION','MUSIC_HTTPS','MOVIE_HTTPS','VAULT_DOMAIN','VAULT_ADMIN_TOKEN','PROWLARR_API_KEY'}:
         raise ValueError('Frozen native profile fields unavailable')
     return ''.join(k+'='+values.get(k,v)+'\n' for k,v in old.items())
 
@@ -76,27 +76,51 @@ def profile_values(group,e,target):
     return result,baseline
 
 
-def prepare_dns_install_env(i,e,cfg,state):
-    """Extend the original route baseline only by approved native profile fields.
+def staged_values(mode,group,e,target):
+    if mode=='profile':
+        return profile_values(group,e,target)
+    if mode=='key' and group=='movies':
+        import re
+        key=e['PROWLARR_API_KEY']
+        if not re.fullmatch('[A-Za-z0-9]{24,128}',key):
+            raise ValueError('Invalid local Prowlarr key')
+        return {'PROWLARR_API_KEY':key},{'PROWLARR_API_KEY':key}
+    if mode=='origin':
+        if group=='music':return {'MUSIC_HTTPS':'true'},{}
+        if group=='movies':return {'MOVIE_HTTPS':'true'},{}
+        if group=='passwords':return {'VAULT_DOMAIN':target['passwords']['url'],'VAULT_ADMIN_TOKEN':''},{}
+    raise ValueError('Unsupported staged origin transaction')
 
-    The pending installation stores private before/after bytes. Ordinary
-    backup/update remains blocked until these writes and route publication finish.
-    """
+
+def prepare_staged_env(i,e,cfg,state,mode='profile'):
+    """Journal only the selected profile's fixed private-origin fields."""
     from active_instance import env
-    from service_lifecycle import save,PENDING as INSTALL_PENDING
+    from service_lifecycle import save,PENDING as INSTALL_PENDING,entries
     a,before,manifest,_=check(i,env(i),cfg)
-    from service_lifecycle import entries
     group=state['group']
-    if group not in ROUTED_NEW_GROUPS:raise ValueError('Unsupported routed installation group')
+    if group not in ROUTED_NEW_GROUPS or ids_present(group,before):
+        raise ValueError('Unsupported or already published routed installation')
+    if mode!='profile' and state['phase']!='onboarding':
+        raise ValueError('Owner onboarding must precede origin preparation')
     _,target=desired(i,e,cfg,group,True,entries(group,e),a,before)
     old=read_record(i/'.env',private=True).decode()
     base=read_record(i/ORIGINS/'.env',private=True).decode()
-    values,baseline_values=profile_values(group,e,target)
+    values,baseline_values=staged_values(mode,group,e,target)
     new=_profile_patch(old,values);new_base=_profile_patch(base,baseline_values)
-    state['route_env']={'old':old,'new':new,'base':base,'new_base':new_base,'manifest':manifest}
+    if new==old and new_base==base:return _env_lines(new)
+    state['route_env']={'old':old,'new':new,'base':base,'new_base':new_base,'manifest':manifest,'mode':mode}
     save(i,INSTALL_PENDING,state)
     reconcile_dns_install_env(i,state)
     return _env_lines(new)
+
+
+def ids_present(group,before):
+    from service_lifecycle import ids
+    return bool(ids(group)&before['routes'].keys())
+
+
+def prepare_dns_install_env(i,e,cfg,state):
+    return prepare_staged_env(i,e,cfg,state)
 
 
 def reconcile_dns_install_env(i,state):
@@ -104,8 +128,12 @@ def reconcile_dns_install_env(i,state):
     journal=state.get('route_env')
     if journal is None:return
     group=state.get('group')
-    if group not in ROUTED_NEW_GROUPS or state.get('routed') is not True or set(journal)!={
-            'old','new','base','new_base','manifest'}:
+    fields={'old','new','base','new_base','manifest'}
+    mode=journal.get('mode','profile')
+    if (group not in ROUTED_NEW_GROUPS or state.get('routed') is not True or
+            set(journal) not in (fields,fields|{'mode'}) or
+            mode not in ('profile','key','origin') or
+            mode!='profile' and state['phase']!='onboarding'):
         raise ValueError('Invalid routed native installation journal')
     old,new,base,new_base=(journal[k] for k in ('old','new','base','new_base'))
     if not all(isinstance(x,str) for x in (old,new,base,new_base)):
@@ -127,11 +155,18 @@ def reconcile_dns_install_env(i,state):
     # Never resume origin writes on a different host or an altered Serve plan.
     a=adapter();before=read(i,JOURNAL)
     cfg=json.loads(read_record(i/'dashboard.json'))
-    if group=='tasks':
+    if group in ('tasks','passwords'):
         from service_lifecycle import entries
         _,new_plan=desired(i,environment,cfg,group,True,entries(group,environment),a,before)
     else:new_plan={}
-    values,base_values=profile_values(group,environment,new_plan)
+    if ids_present(group,before):raise ValueError('Staged application already published')
+    values,base_values=staged_values(mode,group,environment,new_plan)
+    if mode=='key' and any(_env_lines(raw).get('PROWLARR_API_KEY') not in ('',values['PROWLARR_API_KEY']) for raw in (old,base)):
+        raise ValueError('Existing Prowlarr key differs')
+    if mode=='origin':
+        from service_lifecycle import account_status
+        if account_status(i).get(group) not in (('invited','verified') if group=='passwords' else ('verified',)):
+            raise ValueError('Verify owner setup before private origin preparation')
     if new!=_profile_patch(old,values) or new_base!=_profile_patch(base,base_values):
         raise ValueError('Unexpected private profile or origin change')
     plan=route_plan(i,environment,cfg,before,a)
@@ -283,6 +318,11 @@ def verify_selected(i,e,group,plan):
     if group=='files':
         import nextcloud_origin
         nextcloud_origin.verify(i,plan['files']['url'])
+    if group not in PROVIDERS and group!='dns':
+        from service_configuration import test
+        from pilot_options import wait_ready
+        if not wait_ready(lambda:test(e,group)['state'] in ('reachable','login-required')):
+            raise ValueError('Private application connection not verified')
 
 
 def transition(i,e,cfg,group,show,app_rows,power,publish):

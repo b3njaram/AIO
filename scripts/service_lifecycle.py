@@ -273,6 +273,8 @@ def preflight(i, group, e, cfg, release):
     installed = profiles(e)
     if group in installed or ids(group) & {a['id'] for a in cfg['apps']}:
         raise ValueError('Application already installed')
+    if ids(group)&account_status(i).keys():
+        raise ValueError('Existing owner-account record retained; review locally')
     current = rows(i)
     existing = definitions(i)
     proposed = definitions(i, group)
@@ -475,17 +477,23 @@ def install(i, group, e, cfg, release, state, dns_password):
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
     if state.get('routed'):
-        if group!='dns' and account_status(i).get(group)!='verified':
+        if group!='dns':
             state['phase']='onboarding'
             save(i,PENDING,state)
-            # Running only on loopback and absent from the private launcher.
-            return {'state':'awaiting-owner','group':group,'account_setup_required':True}
+            if not staged_account_ready(i,group):
+                # Running only on loopback and absent from the private launcher.
+                return {'state':'awaiting-owner','group':group,'account_setup_required':True}
         finish_routed_install(i,group,e,cfg,state)
     else:
         publish(i, proposed)
     verify_others(i, state)
     (i / PENDING).unlink()
     return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns' and not state.get('routed')}
+
+
+def staged_account_ready(i,group):
+    status=account_status(i).get(group)
+    return status=='verified' or group=='passwords' and status=='invited'
 
 
 def finish_routed_install(i,group,e,cfg,state):
@@ -496,6 +504,29 @@ def finish_routed_install(i,group,e,cfg,state):
         return
     require_onboarded(i,group)
     _,plan=desired(i,e,cfg,group,True,entries(group,e),a,before)
+    if group in ('music','movies','passwords'):
+        from service_routes import prepare_staged_env
+        target={'music':'jobbi-music','movies':'backend','passwords':'vaultwarden'}[group]
+        e=prepare_staged_env(i,e,cfg,state,'origin')
+        # Origin changes replace only the newly installed service, never its
+        # dependencies or data. Reconcile after any interrupted recreation.
+        current=verify_others(i,state)
+        prior_image=retained.image_id(current[target]['id'])
+        image_before={n:row['id'] for n,row in current.items() if n!=target}
+        # Ensure the local image reference has not been retagged before any
+        # recreation; do not migrate customer storage to an unexpected image.
+        config=definitions(i)[target]
+        image=config.get('image')
+        if image is None:
+            image=env(i)['COMPOSE_PROJECT_NAME']+'-'+target
+        inspect=subprocess.check_output(['docker','image','inspect','--format','{{.Id}}',image],text=True,timeout=30).strip()
+        if inspect!=prior_image:
+            raise ValueError('Private origin image differs; retain the existing runtime')
+        execute(i,'up','-d','--no-deps','--no-build','--pull','never',target,timeout=180)
+        changed=verify_others(i,state)
+        if (any(changed.get(n,{}).get('id')!=ident for n,ident in image_before.items()) or
+                retained.image_id(changed[target]['id'])!=prior_image):
+            raise ValueError('Private origin reconciliation changed an unexpected container or image')
     if group=='files':
         import nextcloud_origin
         name=i/'.nextcloud-origin.json'
@@ -511,9 +542,14 @@ def finish_routed_install(i,group,e,cfg,state):
     execute(i,'stop','--timeout','20',*members,timeout=180)
     def power(start):
         execute(i,'start' if start else 'stop',*members,timeout=180)
-        actual=rows(i)
-        if any(n not in actual or actual[n]['id']!=current[n]['id'] or actual[n]['running']!=start for n in members):
-            raise ValueError('Private application container state differs')
+        for attempt in range(60 if start else 1):
+            actual=rows(i)
+            if any(n not in actual or actual[n]['id']!=current[n]['id'] or actual[n]['running']!=start for n in members):
+                raise ValueError('Private application container state differs')
+            if not start or all(actual[n]['health'] in ('none','healthy') for n in members):
+                break
+            if attempt==59:raise ValueError('Private application health not verified')
+            time.sleep(2)
     transition(i,e,cfg,group,True,entries(group,e),power,lambda value:publish(i,value))
 
 
@@ -729,7 +765,9 @@ def handle(i, request):
             return install(i, group, e, cfg, release, state, secret)
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):
             interrupted=pending(i)
-            if interrupted and interrupted['group']==group:
+            if (interrupted and interrupted['group']==group and
+                    not interrupted.get('route_env') and
+                    not (i/'.service-route-pending.json').exists()):
                 pause_install(i,group,record(i,'dashboard.json'),interrupted)
             raise
     if action == 'pause-service-install':
@@ -739,11 +777,21 @@ def handle(i, request):
         if not all(isinstance(request[k],str) for k in ('username','email','password')):
             raise ValueError('Invalid account inputs')
         if group in disabled(i):raise ValueError('Resume the installation before onboarding')
-        if account_status(i).get(group)!='verified':configure(i,group,request)
-        finish_routed_install(i,group,env(i),cfg,state)
-        verify_others(i,state)
+        if not staged_account_ready(i,group):configure(i,group,request)
+        try:
+            finish_routed_install(i,group,env(i),cfg,state)
+            verify_others(i,state)
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError):
+            # Account creation is retained, but do not leave a failed new
+            # application running or bypass a pending route/origin recovery.
+            interrupted=pending(i)
+            if (interrupted and not interrupted.get('route_env') and
+                    not (i/'.service-route-pending.json').exists() and
+                    not ids(group)&{a['id'] for a in record(i,'dashboard.json')['apps']}):
+                pause_install(i,group,record(i,'dashboard.json'),interrupted)
+            raise
         (i/PENDING).unlink()
-        return {'state':'configured','group':group}
+        return {'state':'invited' if group=='passwords' else 'configured','group':group}
     if state or group not in profiles(e):
         raise ValueError('Complete installation before managing this service')
     if action == 'uninstall-service':

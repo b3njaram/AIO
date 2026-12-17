@@ -141,7 +141,7 @@ def create(instance,app,user,email,pw):
 def invite_vault(instance,email):
     """Send only the intended customer invitation; native client creates encryption keys."""
     import urllib.parse
-    env=env_for(instance)
+    env=env_for(instance,'passwords')
     require('passwords' in env['COMPOSE_PROFILES'].split(','),'Vaultwarden is not installed')
     require(re.fullmatch(r'[^@\s]+@[^@\s]+\.[^@\s]+',email),'Invalid owner email')
     ctl=['bash',str(ROOT/'scripts/ctl.sh'),str(instance)]

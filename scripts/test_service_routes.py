@@ -205,3 +205,44 @@ class RouteTests(unittest.TestCase):
                 self.assertIn('TASK_URL=https://private.example.test:444/',actual)
                 self.assertIn('TASK_REGISTRATION=false',actual)
             else:self.assertIn('TASK_URL=http://127.0.0.1:8010/',actual)
+
+    def test_staged_origin_values_are_scoped_and_do_not_erase_rollback_credentials(self):
+        target={'passwords':{'url':'https://private.example.test:444'}}
+        self.assertEqual(route.staged_values('origin','music',{},target),({'MUSIC_HTTPS':'true'},{}))
+        self.assertEqual(route.staged_values('origin','movies',{},target),({'MOVIE_HTTPS':'true'},{}))
+        current,baseline=route.staged_values('origin','passwords',{},target)
+        self.assertEqual(current,{'VAULT_DOMAIN':target['passwords']['url'],'VAULT_ADMIN_TOKEN':''})
+        self.assertEqual(baseline,{})
+        base='VAULT_ADMIN_TOKEN=only-local-admin\nVAULT_DOMAIN=http://127.0.0.1:8000\nMUSIC_HTTPS=false\n'
+        self.assertEqual(route._profile_patch(base,baseline),base)
+        self.assertIn('VAULT_ADMIN_TOKEN=\n',route._profile_patch(base,current))
+        self.assertIn('MUSIC_HTTPS=false',route._profile_patch(base,current))
+        with self.assertRaises(ValueError):route.staged_values('origin','monitor',{},target)
+        with self.assertRaises(ValueError):route.staged_values('key','movies',{'PROWLARR_API_KEY':'invalid'},target)
+        self.assertEqual(route.staged_values('key','movies',{'PROWLARR_API_KEY':'k'*32},target),
+                         ({'PROWLARR_API_KEY':'k'*32},{'PROWLARR_API_KEY':'k'*32}))
+
+    def test_staged_music_origin_recovery_requires_account_and_preserves_baseline(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);state,a,_,_=self.dns_env_fixture(i)
+            before='COMPOSE_PROFILES=monitor,music\nMUSIC_HTTPS=false\nMOVIE_HTTPS=true\n'
+            after=before.replace('MUSIC_HTTPS=false','MUSIC_HTTPS=true')
+            base=before.replace('MOVIE_HTTPS=true','MOVIE_HTTPS=false')
+            for path,value in ((i/'.env',after),(i/route.ORIGINS/'.env',base)):
+                path.write_text(value);path.chmod(0o600)
+            manifest=route.read(i/route.ORIGINS,'manifest.json')
+            manifest['.env']=route.digest(before.encode())
+            route.write(i/route.ORIGINS,'manifest.json',manifest)
+            state.update(group='music',phase='onboarding',route_env={
+                'old':before,'new':after,'base':base,'new_base':base,
+                'manifest':manifest,'mode':'origin'})
+            with patch.object(route,'adapter',return_value=a),patch.object(route,'route_plan',return_value=self.full),patch.object(route,'serve_status',return_value={}),patch('service_lifecycle.save'),patch('service_lifecycle.account_status',return_value={}):
+                with self.assertRaisesRegex(ValueError,'Verify owner setup'):
+                    route.reconcile_dns_install_env(i,state)
+            self.assertIsNotNone(state['route_env'])
+            with patch.object(route,'adapter',return_value=a),patch.object(route,'route_plan',return_value=self.full),patch.object(route,'serve_status',return_value={}),patch('service_lifecycle.save'),patch('service_lifecycle.account_status',return_value={'music':'verified'}):
+                route.reconcile_dns_install_env(i,state)
+            self.assertIsNone(state['route_env'])
+            self.assertEqual((i/'.env').read_text(),after)
+            self.assertEqual((i/route.ORIGINS/'.env').read_text(),base)
+            self.assertEqual(route.read(i/route.ORIGINS,'manifest.json')['.env'],route.digest(after.encode()))
