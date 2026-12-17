@@ -146,7 +146,7 @@ jobs:
           fi
 
   media-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated') || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 35
     steps:
@@ -206,7 +206,7 @@ jobs:
           rm -f /tmp/jobbi-media-fixture.json
 
   library-recovery:
-    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated')
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && github.head_ref == 'release/security-consolidated') || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
@@ -238,6 +238,23 @@ jobs:
             fi
           done
           rm -f /tmp/jobbi-library-fixture.json
+
+  private-lifecycle-recovery:
+    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          mkdir -p /tmp/jobbi-private
+          python3 scripts/install.py --name private-fixture --data-root /tmp/jobbi-private --base-port 20100 --apps monitor
+          python3 scripts/test-private-lifecycle-pilot.py /tmp/jobbi-private/private-fixture
+      - if: always()
+        run: |
+          if test -f /tmp/jobbi-private/private-fixture/.env; then
+            bash scripts/ctl.sh /tmp/jobbi-private/private-fixture down -v
+          fi
 
   office-recovery:
     if: (inputs.full_stack == true) || (github.event_name == 'push' && (contains(github.event.head_commit.message, '[full-pilot]') || contains(github.event.head_commit.message, '[release-gate]'))) || (github.event_name == 'pull_request' && (github.head_ref == 'release/security-consolidated' || github.head_ref == 'feature/graphical-service-lifecycle'))
