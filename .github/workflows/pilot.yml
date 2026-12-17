@@ -239,6 +239,24 @@ jobs:
           done
           rm -f /tmp/jobbi-library-fixture.json
 
+  optional-provider-lifecycle:
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]')) || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          mkdir -p /tmp/jobbi-provider
+          python3 scripts/install.py --name provider-fixture --data-root /tmp/jobbi-provider --base-port 19600 --apps music
+          python3 scripts/test-provider-lifecycle-pilot.py /tmp/jobbi-provider/provider-fixture
+      - if: always()
+        run: |
+          if test -f /tmp/jobbi-provider/provider-fixture/.env; then
+            bash scripts/ctl.sh /tmp/jobbi-provider/provider-fixture ps -a
+            bash scripts/ctl.sh /tmp/jobbi-provider/provider-fixture down -v
+          fi
+
   private-lifecycle-recovery:
     if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
     runs-on: ubuntu-24.04
@@ -278,7 +296,10 @@ jobs:
           from service_configuration import nextcloud_values
           i=Path('/tmp/jobbi-office/source')
           assert handle(i,{'action':'configure-nextcloud','group':'files','consent':True,'language':'es','phone_region':'MX'})['state']=='settings-saved'
-          assert nextcloud_values(i)=={'default_language':'es','default_phone_region':'MX'}
+          assert handle(i,{'action':'configure-nextcloud','group':'files','consent':True,'language':'','phone_region':'','locale':'es_MX'})['state']=='settings-saved'
+          expected={'default_language':'es','default_phone_region':'MX','default_locale':'es_MX'}
+          assert nextcloud_values(i)==expected
+          assert handle(i,{'action':'read-service-settings','group':'files','consent':True})['settings']==expected
           PY_SETTINGS
           bash scripts/backup.sh "$JOBBI_PILOT_INSTANCE" /tmp/jobbi-office-backups
           python3 scripts/restore.py /tmp/jobbi-office-backups/jobbi-source-* --require-exact-images --data-root /tmp/jobbi-office --name recovered --base-port 18900
@@ -290,7 +311,7 @@ jobs:
           PYTHONPATH=scripts python3 - <<'PY_RESTORED_SETTINGS'
           from pathlib import Path
           from service_configuration import nextcloud_values
-          assert nextcloud_values(Path('/tmp/jobbi-office/recovered'))=={'default_language':'es','default_phone_region':'MX'}
+          assert nextcloud_values(Path('/tmp/jobbi-office/recovered'))=={'default_language':'es','default_phone_region':'MX','default_locale':'es_MX'}
           PY_RESTORED_SETTINGS
           python3 scripts/stage-upgrade.py /tmp/jobbi-office/source /tmp/jobbi-nextcloud-upgrade \
             --from-commit "$previous" --to-commit "$GITHUB_SHA" --name trial --base-port 19400 --minimum-free-gib 1 --prepare

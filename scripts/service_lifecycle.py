@@ -207,12 +207,14 @@ def catalog(i):
     route_pending=route_marker.exists() or route_marker.is_symlink()
     config_marker=i/'.service-config-pending.json'
     config_pending=config_marker.exists() or config_marker.is_symlink()
-    from service_provider import catalog as provider_catalog
+    from service_provider import catalog as provider_catalog, state as provider_state
     providers=provider_catalog(i,e,cfg)
+    provider_pending=provider_state(i)
     from service_routes import ROUTED_NEW_GROUPS
     routed_native=routed_install_allowed(i,e,cfg,release,'dns')
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
-            'phase': state['phase'] if state else None,'route_pending':route_pending,'config_pending':config_pending,
+            'phase': state['phase'] if state else provider_pending['phase'] if provider_pending else None,
+            'provider_pending':provider_pending['group'] if provider_pending else None,'route_pending':route_pending,'config_pending':config_pending,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',

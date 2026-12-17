@@ -8,6 +8,7 @@ calls=[]
 photo_installed=False
 soulseek_installed=False
 provider_recovered=False
+provider_pending_fixture=False
 validation_review=False
 route_pending=False
 config_pending=False
@@ -45,13 +46,16 @@ def route(r):
             payload={'state':'succeeded','reported':True}
     elif action=='management':
         if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
-        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':False},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False}]}
+        elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'provider_pending':'soulseek' if provider_pending_fixture else None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':provider_pending_fixture},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False}]}
         elif q['action']=='recover-service-configuration':
             assert q=={'action':'recover-service-configuration','consent':True}
             config_pending=False;payload={'state':'recovered','group':'dns'}
         elif q['action']=='recover-service-route':
             assert q=={'action':'recover-service-route','consent':True}
             route_pending=False;payload={'state':'recovered','group':'monitor'}
+        elif q['action']=='pause-service-install':
+            assert q=={'action':'pause-service-install','group':'soulseek','consent':True}
+            payload={'state':'paused','group':'soulseek'}
         elif q['action']=='read-service-settings':
             assert q=={'action':'read-service-settings','group':'files','consent':True}
             payload={'state':'settings','group':'files','settings':{'default_language':'de','default_phone_region':None,'default_locale':'de_DE'}}
@@ -210,6 +214,14 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#serviceSoulseekApply').click()
     expect(page.locator('#serviceLifecycleResult')).to_contain_text('Settings applied and verified')
     expect(page.locator('#serviceSoulseekPassword')).to_have_value('')
+    provider_pending_fixture=True
+    page.locator('#serviceCatalogRefresh').click()
+    expect(page.locator('#servicePause')).to_be_enabled()
+    expect(page.locator('#serviceInstall')).to_be_disabled()
+    expect(page.locator('#serviceRetire')).to_be_disabled()
+    page.once('dialog',lambda d:d.accept());page.locator('#servicePause').click()
+    expect(page.locator('#serviceLifecycleResult')).to_contain_text('Stopped; data retained')
+    provider_pending_fixture=False
     provider_recovered=True
     page.locator('#serviceCatalogRefresh').click()
     expect(page.locator('#serviceSoulseekRow')).to_be_hidden()

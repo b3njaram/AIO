@@ -149,6 +149,42 @@ class ProviderTests(unittest.TestCase):
             self.assertEqual(execute.call_count,4)
             self.assertEqual(execute.call_args.args[-1],'slskd')
 
+    def test_resume_already_published_provider_never_rebuilds(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/'.private-serve.json').touch()
+            provider.write(i,'soulseek','prepared')
+            with patch.object(provider,'overlay',return_value={'services':{'slskd':{}}}),patch('service_lifecycle.record',return_value={'apps':[{'id':'soulseek'}]}),patch.object(provider,'publish_provider_route') as verify,patch('provisioning_retry.run_network') as network:
+                result=provider.resume(i,{},'soulseek')
+            self.assertEqual(result['state'],'installed')
+            verify.assert_called_once_with(i,{},'soulseek')
+            network.assert_not_called()
+            self.assertIsNone(provider.state(i))
+
+    def test_owner_can_pause_provider_after_interrupted_preparation(self):
+        import json
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)
+            music={'image':'sha256:'+'a'*64,'environment':{k:'' for k in provider.MUSIC_KEYS},'overlay':{'services':{}}}
+            provider.write(i,'soulseek','prepared',music=music)
+            secret=i/'fixture-data';secret.write_text('retained')
+            with patch.object(provider,'env',return_value={}),patch('service_lifecycle.record',return_value={'apps':[]}),patch.object(provider,'eligible',return_value=True),patch.object(provider,'stop_pending_provider') as stop,patch.object(provider,'restore_music') as restore:
+                result=provider.handle(i,{'action':'pause-service-install','group':'soulseek','consent':True})
+                self.assertEqual(result,{'state':'paused','group':'soulseek'})
+                stop.assert_called_once_with(i,'soulseek')
+                restore.assert_called_once_with(i,'soulseek')
+                self.assertEqual(read(i),{'soulseek'})
+                self.assertEqual(provider.state(i)['phase'],'review')
+                self.assertEqual(secret.read_text(),'retained')
+
+    def test_invidious_connection_test_does_not_follow_redirect(self):
+        import urllib.error
+        from unittest.mock import Mock
+        client=Mock()
+        client.open.side_effect=urllib.error.HTTPError('http://127.0.0.1:18091/',302,'redirect',{'Location':'https://external.example'},None)
+        with patch.object(provider,'overlay',return_value={'services':{'invidious':{'ports':['127.0.0.1:18091:3000']}}}),patch('service_configuration.opener',return_value=client):
+            self.assertTrue(provider.probe(Path('/unused'),'invidious'))
+        client.open.assert_called_once_with('http://127.0.0.1:18091/',timeout=5)
+
     def test_provider_power_is_idempotent_for_rollback(self):
         row={'slskd':{'running':True,'id':'a'*64}}
         with patch('service_lifecycle.rows',return_value=row),patch('service_lifecycle.execute') as execute:

@@ -135,7 +135,7 @@ def stop_pending_provider(i,group):
         raise ValueError('Failed provider containers could not be stopped')
 
 
-def eligible(i,e,cfg,existing=False):
+def eligible(i,e,cfg,existing=False,recovery_group=None):
     # Dedicated loopback appliance, original operator and approved music
     # profile. A previously approved exact Serve journal is also eligible.
     routed=(i/'.private-serve.json').is_file() and not (i/'.private-serve.json').is_symlink()
@@ -148,7 +148,8 @@ def eligible(i,e,cfg,existing=False):
     if routed:
         try:
             from service_routes import check
-            check(i,e,cfg)
+            if recovery_group is not None:check(i,e,cfg,provider_recovery_group=recovery_group)
+            else:check(i,e,cfg)
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
             return False
     if any((i/n).exists() or (i/n).is_symlink() for n in
@@ -195,11 +196,18 @@ def probe(i,group):
             checked_call(i,'exec','-T','jobbi-music','node','--input-type=module','-e',SOULSEEK_LOGIN_PROBE,timeout=15)
             return True
         except (OSError,subprocess.SubprocessError):return False
-    from pilot_options import http_ready
+    import urllib.error
+    from service_configuration import opener
     config=overlay(i,allow_pending=True)
     binding=config['services']['invidious']['ports'][0]
     if binding!='127.0.0.1:18091:3000':raise ValueError('Unexpected Invidious binding')
-    return http_ready(18091,'/')
+    try:
+        with opener().open('http://127.0.0.1:18091/',timeout=5) as response:
+            return 200<=response.status<300
+    except urllib.error.HTTPError as exc:
+        status=exc.code;exc.close()
+        return 300<=status<400
+    except OSError:return False
 
 
 def validate_network_credentials(username,password):
@@ -379,7 +387,8 @@ def install(i,e,group,network_credentials=None):
                              invidious_manifest=manifest if group=='invidious' else None),
                              public_origin,network_credentials)
         result=overlay(i,allow_pending=True)
-        if not PROVIDERS[group]<=result['services'].keys() or not probe(i,group):
+        from pilot_options import wait_ready
+        if not PROVIDERS[group]<=result['services'].keys() or not wait_ready(lambda:probe(i,group)):
             raise ValueError('Provider connection not verified')
         after=rows(i)
         if any(n not in after or after[n]['id']!=r['id'] for n,r in before.items() if n!='jobbi-music'):
@@ -418,6 +427,17 @@ def resume(i,e,group):
         try:stop_pending_provider(i,group)
         finally:restore_music(i,group)
         raise ValueError('Partial provider preparation requires review; credentials retained')
+    if (i/'.private-serve.json').is_file():
+        from service_lifecycle import record
+        cfg=record(i,'dashboard.json')
+        if any(row.get('id')==group for row in cfg['apps']):
+            # The route transition may have fully committed before a crash
+            # prevented journal removal. Verify, never rebuild a live provider.
+            if (i/ROLLBACK).exists() or (i/ROLLBACK).is_symlink():
+                raise ValueError('Published provider has an unresolved rollback overlay')
+            publish_provider_route(i,e,group)
+            (i/PENDING).unlink()
+            return {'state':'installed','group':group,'account_setup_required':False}
     ctl=['bash',str(ROOT/'ctl.sh'),str(i)]
     try:
         if (i/ROLLBACK).exists() or (i/ROLLBACK).is_symlink():
@@ -449,6 +469,19 @@ def resume(i,e,group):
     return {'state':'installed','group':group,'account_setup_required':False}
 
 
+def pause(i,group):
+    # Recover after a killed process as well as a caught exception. The
+    # original music image and overlay must have been durably captured.
+    transaction=state(i)
+    if not transaction or transaction['group']!=group or 'music' not in transaction:
+        raise ValueError('Previous provider state is unavailable; review locally')
+    write(i,group,'review')
+    set_disabled(i,disabled(i)|{group})
+    try:stop_pending_provider(i,group)
+    finally:restore_music(i,group)
+    return {'state':'paused','group':group}
+
+
 def handle(i,q):
     from service_lifecycle import record, rows, execute, dependency_check, definitions, uninstall, reinstall
     action=q.get('action')
@@ -465,9 +498,15 @@ def handle(i,q):
     else:
         network_credentials=None
     if group not in PROVIDERS or q['consent'] is not True or action not in (
-            'install-service','resume-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek') or q.get('dns_password','')!='':
+            'install-service','resume-service-install','pause-service-install','retire-service','restore-service','uninstall-service','reinstall-service','test-service-connection','validate-service-configuration','configure-soulseek') or q.get('dns_password','')!='':
         raise ValueError('Explicit provider consent required')
     e=env(i);cfg=record(i,'dashboard.json')
+    if action=='pause-service-install':
+        if any(row.get('id')==group for row in cfg['apps']):
+            raise ValueError('Provider route already published; resume to verify completion')
+        if not eligible(i,e,cfg,recovery_group=group):
+            raise ValueError('Provider rollback requires reviewed private appliance state')
+        return pause(i,group)
     existing=action not in ('install-service','resume-service-install','configure-soulseek')
     if not eligible(i,e,cfg,existing=existing):raise ValueError('Provider requires isolated reviewed appliance state')
     if action=='resume-service-install':return resume(i,e,group)

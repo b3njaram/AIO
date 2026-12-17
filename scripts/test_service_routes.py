@@ -91,6 +91,24 @@ class RouteTests(unittest.TestCase):
         adapter.hostname.side_effect=lambda value:value.rstrip('.')
         return cfg,proposed,baseline,before,manifest,adapter
 
+    def test_provider_rollback_checks_only_previous_exact_routes(self):
+        import service_provider as provider
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)/'home';i.mkdir()
+            cfg,_,_,before,_,a=self.recovery_fixture(i)
+            (i/route.PENDING).unlink()
+            music={'image':'sha256:'+'a'*64,'environment':{k:'' for k in provider.MUSIC_KEYS},'overlay':{'services':{}}}
+            provider.write(i,'soulseek','prepared',music=music)
+            # Deliberately incomplete provider preparation must not block
+            # checking the old route journal for a safe rollback.
+            (i/'data/pilot-media').mkdir(parents=True)
+            e={}
+            with patch.object(route,'route_plan',return_value=before['routes']),patch.object(route,'serve_status',return_value={}):
+                route.check(i,e,cfg,a,provider_recovery_group='soulseek')
+                a.verify_config.assert_called_once_with({},before['routes'],before['host'])
+                with self.assertRaises(ValueError):route.check(i,e,cfg,a,provider_recovery_group='invidious')
+                with self.assertRaises(ValueError):route.check(i,e,{'apps':[{'id':'soulseek'}]},a,provider_recovery_group='soulseek')
+
     def test_interrupted_route_transition_recovers_exact_prior_state(self):
         with tempfile.TemporaryDirectory() as root:
             i=Path(root)/'home';i.mkdir()

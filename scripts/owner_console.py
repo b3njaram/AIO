@@ -159,7 +159,7 @@ def operate(i,data):
             raise ValueError('Recover the interrupted private route before other changes')
         if (i/'.service-provider-pending.json').exists() or (i/'.service-provider-pending.json').is_symlink():
             q=data.get('request',{})
-            if action!='management' or not isinstance(q,dict) or not (q=={'action':'service-catalog'} or q=={'action':'recover-service-route','consent':True} or (q.get('action')=='resume-service-install' and q.get('group') in ('soulseek','invidious'))):
+            if action!='management' or not isinstance(q,dict) or not (q=={'action':'service-catalog'} or q=={'action':'recover-service-route','consent':True} or (q.get('action') in ('resume-service-install','pause-service-install') and q.get('group') in ('soulseek','invidious'))):
                 raise ValueError('Resume or review the provider installation first')
         if (i/'.service-install-pending.json').exists() or (i/'.service-install-pending.json').is_symlink():
             if action != 'management' or data.get('request',{}).get('action') not in ('service-catalog','resume-service-install','pause-service-install','recover-service-route','configure-service'):

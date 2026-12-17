@@ -637,7 +637,7 @@ function renderServiceLifecycle(){
  ['serviceSoulseekApply','Verify and apply network account','Verificar y aplicar cuenta de red'],['serviceSoulseekUsernameLabel','Soulseek network username','Usuario de red Soulseek'],['serviceSoulseekPasswordLabel','Soulseek network password','Contraseña de red Soulseek'],
  ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
  const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
- const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, configPending=!!serviceCatalog?.config_pending, existingBlocked=routePending||configPending||(row?.provider?!(row.provider_existing_allowed??row.provider_allowed):blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending;
+ const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, configPending=!!serviceCatalog?.config_pending, existingBlocked=routePending||configPending||!!serviceCatalog?.provider_pending||(row?.provider?!(row.provider_existing_allowed??row.provider_allowed):blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending, providerPending=serviceCatalog?.provider_pending;
  $('serviceCatalogRefresh').disabled=busy;
  $('serviceRouteRecover').hidden=!routePending;
  $('serviceRouteRecover').disabled=busy||configPending;
@@ -645,9 +645,9 @@ function renderServiceLifecycle(){
  $('serviceConfigRecover').disabled=busy||routePending;
  $('serviceNextcloudSettings').hidden=busy||existingBlocked||row?.id!=='files'||!row.installed||row.disabled||row.uninstalled||!!pending;
 
- $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked&&!row?.routed_install_allowed)||!row||row.installed||!!pending;
- $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:((blocked&&!row.routed_install_allowed)||pending!==row.id));
- $('servicePause').disabled=busy||routePending||configPending||(blocked&&!row?.routed_install_allowed)||!row||pending!==row.id;
+ $('serviceInstall').disabled=busy||routePending||configPending||(row?.provider?!row.provider_allowed:blocked&&!row?.routed_install_allowed)||!row||row.installed||!!pending||!!providerPending;
+ $('serviceResume').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(!!providerPending||(blocked&&!row.routed_install_allowed)||pending!==row.id));
+ $('servicePause').disabled=busy||routePending||configPending||!row||(row.provider?!row.provider_pending:(!!providerPending||(blocked&&!row.routed_install_allowed)||pending!==row.id));
  $('serviceRetire').disabled=busy||existingBlocked||!row?.installed||!row.listed||!!pending;
  $('serviceUninstall').disabled=busy||existingBlocked||!row?.installed||!row.disabled||row.listed||!!pending;
  $('serviceReinstall').disabled=busy||existingBlocked||!row?.uninstalled||!!pending;
@@ -666,7 +666,7 @@ function renderServiceLifecycle(){
  $('serviceConfigure').hidden=existingBlocked||(!!pending&&!stagedOwner)||!row?.installed||(!row.listed&&!stagedOwner)||row.disabled||!row.configurable||row.account!=='pending';
  $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
  $('serviceConfigureButton').disabled=busy;
- if(!busy)showServiceProgress(serviceCatalog?.phase);
+ if(!busy)showServiceProgress(pending||providerPending?serviceCatalog?.phase:null);
  $('serviceCatalogState').textContent=configPending?tr('Recover the interrupted application configuration before other changes.','Recupera la configuración interrumpida antes de hacer otros cambios.'):routePending?tr('An interrupted private route must be recovered before other service changes.','Debes recuperar la ruta privada interrumpida antes de cambiar otros servicios.'):row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?(serviceCatalog?.phase==='onboarding'?tr('Complete local owner setup before private HTTPS publication.','Completa la cuenta local antes de publicar HTTPS privado.'):tr('Interrupted installation: ','Instalación interrumpida: ')+pending):row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
 }
 async function refreshServiceCatalog(){
@@ -674,7 +674,7 @@ async function refreshServiceCatalog(){
  serviceCatalog=await managementApi({action:'service-catalog'});
  const names={music:'Jobbi Music',movies:'StreamHub',photos:'Immich',files:'Nextcloud',passwords:'Vaultwarden',tasks:'Vikunja',dns:'Pi-hole',monitor:'Uptime Kuma',soulseek:'Soulseek',invidious:'Invidious'};
  $('serviceGroup').replaceChildren(...serviceCatalog.services.map(r=>new Option(names[r.id],r.id)));
- if(serviceCatalog.pending)$('serviceGroup').value=serviceCatalog.pending;
+ if(serviceCatalog.pending||serviceCatalog.provider_pending)$('serviceGroup').value=serviceCatalog.pending||serviceCatalog.provider_pending;
  else if(serviceCatalog.services.some(r=>r.id===old))$('serviceGroup').value=old;
  renderServiceLifecycle();
 }

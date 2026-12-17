@@ -197,7 +197,7 @@ def route_plan(i, e, cfg, before, a):
     return plan
 
 
-def check(i, e, cfg, a=None):
+def check(i, e, cfg, a=None, provider_recovery_group=None):
     a = a or adapter()
     before = read(i, JOURNAL)
     if set(before) != {'instance', 'host', 'routes'}:
@@ -207,14 +207,27 @@ def check(i, e, cfg, a=None):
             '.pilot-lan-client.json',PENDING)):
         raise ValueError('Private routing needs prior lifecycle reconciliation')
     app_ids={row.get('id') for row in cfg.get('apps', [])}
-    if app_ids & {'invidious','soulseek'} or any((i/n).exists() or (i/n).is_symlink() for n in ('deployment/pilot-media.json','data/pilot-media')):
+    if provider_recovery_group is not None:
+        # During a crashed install, the new overlay can be only partly written.
+        # Use its pre-mutation (validated at capture) private journal solely for
+        # checking the old routes. Never approve an unpublished new listener.
+        from service_provider import state
+        transaction=state(i)
+        if (not transaction or transaction['group']!=provider_recovery_group or
+                provider_recovery_group in app_ids or 'music' not in transaction):
+            raise ValueError('Provider rollback requires an unpublished pending transaction')
+        media=transaction['music']['overlay']
+    elif app_ids & {'invidious','soulseek'} or any((i/n).exists() or (i/n).is_symlink() for n in ('deployment/pilot-media.json','data/pilot-media')):
         from optional_recovery import validate
-        from pilot_media import soulseek_ui_available
         media=validate(i,provider_pending=(i/'.service-provider-pending.json').exists(),native_pending=True)
-        services=(media or {}).get('services',{})
-        if 'invidious' in app_ids and not {'invidious','invidious-db','invidious-companion'}<=services.keys():
-            raise ValueError('Invidious route requires its complete private provider')
-        if 'soulseek' in app_ids and ('slskd' not in services or not soulseek_ui_available(i)):
+    else:media=None
+    services=(media or {}).get('services',{})
+    if 'invidious' in app_ids and not {'invidious','invidious-db','invidious-companion'}<=services.keys():
+        raise ValueError('Invidious route requires its complete private provider')
+    if 'soulseek' in app_ids:
+        slskd=services.get('slskd',{})
+        settings=slskd.get('environment',{})
+        if slskd.get('ports')!=['127.0.0.1:18092:5030'] or not settings.get('SLSKD_USERNAME') or not settings.get('SLSKD_PASSWORD'):
             raise ValueError('Soulseek route requires its verified private UI')
     expected = route_plan(i, e, cfg, before, a)
     if before['routes'] != expected:
