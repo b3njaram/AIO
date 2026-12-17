@@ -176,6 +176,18 @@ class ProviderTests(unittest.TestCase):
                 self.assertEqual(provider.state(i)['phase'],'review')
                 self.assertEqual(secret.read_text(),'retained')
 
+    def test_provider_readiness_requires_all_healthchecks_before_probe(self):
+        current={n:{'running':True,'health':'healthy'} for n in PROVIDERS['invidious']}
+        current['invidious']['health']='starting'
+        with patch('service_lifecycle.rows',return_value=current),patch.object(provider,'probe',return_value=True) as probe:
+            self.assertFalse(provider.ready(Path('/unused'),'invidious'))
+            probe.assert_not_called()
+            current['invidious']['health']='healthy'
+            self.assertTrue(provider.ready(Path('/unused'),'invidious'))
+            probe.assert_called_once()
+            current['invidious-db']['running']=False
+            self.assertFalse(provider.ready(Path('/unused'),'invidious'))
+
     def test_invidious_connection_test_does_not_follow_redirect(self):
         import urllib.error
         from unittest.mock import Mock

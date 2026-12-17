@@ -321,9 +321,9 @@ def require_onboarded(i,group):
 def verify_selected(i,e,group,plan):
     from service_disabled import PROVIDERS
     if group in PROVIDERS:
-        from service_provider import probe
+        from service_provider import ready
         from pilot_options import wait_ready
-        if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
+        if not wait_ready(lambda:ready(i,group),attempts=60):raise ValueError('Provider connection not verified')
     elif group=='dns':
         from service_configuration import verify_dns
         verify_dns(e,e['DNS_PASSWORD'])

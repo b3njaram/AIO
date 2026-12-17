@@ -210,6 +210,17 @@ def probe(i,group):
     except OSError:return False
 
 
+def ready(i,group):
+    # A responding web endpoint is not sufficient: the provider database,
+    # sidecars, and selected service must all have completed health checks.
+    from service_lifecycle import rows
+    members=PROVIDERS[group]
+    current=rows(i)
+    return members<=current.keys() and all(
+        current[n]['running'] and current[n].get('health','none') in ('none','healthy')
+        for n in members) and probe(i,group)
+
+
 def validate_network_credentials(username,password):
     if not isinstance(username,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,39}',username):
         raise ValueError('Enter a valid Soulseek network username')
@@ -240,7 +251,8 @@ def publish_provider_route(i,e,group):
     check(i,e,cfg)
     if any(row.get('id')==group for row in cfg['apps']):
         # Crash after the route was committed but before clearing provider intent.
-        if group in disabled(i) or not probe(i,group):raise ValueError('Provider route state differs')
+        from pilot_options import wait_ready
+        if group in disabled(i) or not wait_ready(lambda:ready(i,group),attempts=60):raise ValueError('Provider route state differs')
         return
     set_disabled(i,disabled(i)|{group})
     _power(i,group,False)
@@ -388,7 +400,7 @@ def install(i,e,group,network_credentials=None):
                              public_origin,network_credentials)
         result=overlay(i,allow_pending=True)
         from pilot_options import wait_ready
-        if not PROVIDERS[group]<=result['services'].keys() or not wait_ready(lambda:probe(i,group)):
+        if not PROVIDERS[group]<=result['services'].keys() or not wait_ready(lambda:ready(i,group),attempts=60):
             raise ValueError('Provider connection not verified')
         after=rows(i)
         if any(n not in after or after[n]['id']!=r['id'] for n,r in before.items() if n!='jobbi-music'):
@@ -457,7 +469,7 @@ def resume(i,e,group):
                 run_network(ctl+['build','jobbi-music'],phase='Resume pinned music adapter build')
                 targets.append('jobbi-music')
             run_network(ctl+['up','-d','--no-build',*targets],phase='Resume approved provider')
-        if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
+        if not wait_ready(lambda:ready(i,group),attempts=60):raise ValueError('Provider connection not verified')
         publish_provider_route(i,e,group)
         (i/PENDING).unlink()
     except (OSError,ValueError,subprocess.SubprocessError):
@@ -550,7 +562,7 @@ def handle(i,q):
             raise ValueError('Provider state differs')
         if show:
             from pilot_options import wait_ready
-            if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
+            if not wait_ready(lambda:ready(i,group),attempts=60):raise ValueError('Provider connection not verified')
     except (OSError,ValueError,subprocess.SubprocessError):
         if not show and group not in stopped and all(current[n]['running'] for n in members):
             try:
