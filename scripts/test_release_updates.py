@@ -12,11 +12,11 @@ class UpdateTests(unittest.TestCase):
             with self.assertRaises(ValueError):m.validate_manifest(data,data['tag'])
         with self.assertRaises(ValueError):m.version('jobbi-home-v1.2.3-rc')
     def test_security_patch_contracts_remain_backward_compatible(self):
-        for revision in range(1,8):
+        for revision in range(1,9):
             data=manifest()
             data['compatible'][0]['customer_patch_version']=revision
             self.assertEqual(m.validate_manifest(data,data['tag']),data)
-        for revision in (0,8,True):
+        for revision in (0,9,True):
             data=manifest()
             data['compatible'][0]['customer_patch_version']=revision
             with self.assertRaises(ValueError):m.validate_manifest(data,data['tag'])

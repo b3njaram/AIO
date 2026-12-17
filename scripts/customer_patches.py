@@ -1,7 +1,7 @@
 """Versioned AIO-only patches to pinned upstream customer checkouts."""
 import json
 from pathlib import Path
-VERSION=7
+VERSION=8
 def secure_movie_cookies(instance):
     path=Path(instance)/'sources/movies/backend/auth.js'
     old="httpOnly: true, sameSite: 'lax'"
@@ -10,7 +10,7 @@ def secure_movie_cookies(instance):
     path.write_text(source.replace(old,"secure: process.env.JOBBI_PRIVATE_HTTPS === 'true', "+old))
 
 def apply(instance,repo,version=VERSION):
-    if version not in (1,2,3,4,5,6,7):raise ValueError('Unsupported customer patch version')
+    if version not in (1,2,3,4,5,6,7,8):raise ValueError('Unsupported customer patch version')
     if repo=='movies':
         p=Path(instance)/'sources/movies/backend/db.js'
         old="INSERT INTO profiles (user_id, name, avatar, kids) VALUES (?, ?, 0, 0)"
@@ -29,6 +29,7 @@ def apply(instance,repo,version=VERSION):
     if version>=5:runtime_build(instance,repo)
     if version>=6 and repo=='navidrome':music_security(instance)
     if version>=7 and repo=='navidrome':music_security_followup(instance)
+    if version>=8 and repo=='navidrome':music_security_minimatch(instance)
 
 
 def normalize_playlist_visibility(instance):
@@ -54,13 +55,14 @@ const route = handler"""
 
 def migrate(instance,pins,previous):
     """Advance an already patched checkout without reapplying prior migrations."""
-    if previous not in (2,3,4,5,6,7):raise ValueError('Unsupported source migration')
+    if previous not in (2,3,4,5,6,7,8):raise ValueError('Unsupported source migration')
     if previous<3 and 'movies' in pins:secure_movie_cookies(instance)
     if previous<4 and 'navidrome' in pins:normalize_playlist_visibility(instance)
     if previous<5:
         for repo in pins:runtime_build(instance,repo)
     if previous<6 and 'navidrome' in pins:music_security(instance)
     if previous<7 and 'navidrome' in pins:music_security_followup(instance)
+    if previous<8 and 'navidrome' in pins:music_security_minimatch(instance)
 
 
 NODE_BASE='node:22-alpine@sha256:1314fb30ec37592d5845e5a160d522c0e680972aa534549940b8d73bde88481a'
@@ -138,3 +140,18 @@ def music_security_followup(instance):
     verify="""RUN set -eu; for spec in libcrypto3=3.5.9-r2 libssl3=3.5.9-r2 zlib=1.4-r0 busybox=1.37.0-r32 busybox-binsh=1.37.0-r32 ssl_client=1.37.0-r32; do pkg="${spec%%=*}"; floor="${spec#*=}"; actual="$(awk -v pkg="$pkg" '/^P:/ {name=substr($0,3)} /^V:/ && name==pkg {print substr($0,3); exit}' /lib/apk/db/installed)"; test -n "$actual"; case "$(apk version -t "$actual" "$floor")" in "="|">") ;; *) exit 1;; esac; done"""
     manifest.write_text(json.dumps(package,indent=2)+'\n')
     docker.write_text(recipe.replace(old,new).replace(REMOVE_BUILD_TOOLS,verify+'\n'+smoke.strip()+'\n'+REMOVE_BUILD_TOOLS))
+
+def music_security_minimatch(instance):
+    """Patch CVE-2026-141514 with the same-major fix; preserve v7 exact restore."""
+    root=Path(instance)/'sources/navidrome/jobbi-music'
+    manifest=root/'package.json'
+    docker=root/'Dockerfile'
+    package=json.loads(manifest.read_text())
+    recipe=docker.read_text()
+    old="version,'11.0.9'"
+    if (package.get('overrides',{}).get('readdir-glob')!={'minimatch':'11.0.9'} or
+            recipe.count(old)!=1 or "archive.glob('*.flac'" not in recipe):
+        raise ValueError('Unexpected prior minimatch contract')
+    package['overrides']['readdir-glob']['minimatch']='11.0.10'
+    manifest.write_text(json.dumps(package,indent=2)+'\n')
+    docker.write_text(recipe.replace(old,"version,'11.0.10'"))
