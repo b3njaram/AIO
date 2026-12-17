@@ -221,6 +221,12 @@ class Tests(unittest.TestCase):
         self.assertIn('semver.major(old.version) === semver.major(row.to)',script)
         self.assertIn("check(old.version === row.from",script)
         self.assertIn('Missing compatible upstream dependency',script)
+    def test_immich_critical_upload_security_release_pins(self):
+        compose=(ROOT/'deploy/compose.yaml').read_text()
+        # v3.4.3 fixes the upstream critical upload vulnerability.
+        self.assertIn('ghcr.io/immich-app/immich-server:v3.4.3@sha256:28d427a66d98fd2812211fb596639eab213d3450472b458601cf8de8d2e81440',compose)
+        self.assertIn('ghcr.io/immich-app/immich-machine-learning:v3.4.3@sha256:a8a8c972335745250e80b45d4bbaa5f011c3d66f17729f4ecb0ce9147d07525d',compose)
+
     def test_immich_exact_npm_patch_plan(self):
         plan=json.loads((PATCHES/'immich-npm-security.json').read_text())
         self.assertEqual(len(plan['packages']),10)
