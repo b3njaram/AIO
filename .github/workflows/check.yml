@@ -24,6 +24,7 @@ jobs:
       - run: python3 -m unittest discover -s scripts -p test_manage_web.py -v
       - run: python3 -m unittest discover -s scripts -p test_install_bundle.py -v
       - run: node --check quote/app.js
+      - run: python3 -m unittest discover -s scripts -p test_mobile_releases.py -v
       - run: python3 -m py_compile scripts/install.py scripts/connect-movies.py deploy/dashboard/server.py
       - run: for script in scripts/*.sh; do bash -n "$script"; done
       - run: docker compose -p jobbi-quote -f quote/compose.yaml config --quiet
