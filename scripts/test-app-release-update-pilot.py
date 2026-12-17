@@ -4,6 +4,7 @@ from pathlib import Path
 from unittest.mock import patch
 import release_updates as m
 import production_cutover as c
+from service_disabled import read as disabled
 from active_instance import resolve
 ROOT=Path(__file__).resolve().parents[1]
 def run(*args,**kwargs):subprocess.run(args,check=True,**kwargs)
@@ -47,7 +48,9 @@ def main():
             # fixture substitutes only the trusted feed/disk checks.
             with patch.object(m,'DIGEST',re.compile(r'127\.0\.0\.1:15000/[a-z-]+@sha256:[a-f0-9]{64}')),patch.object(m,'preflight'):
                 plan=m.plan(source,manifest)
-                assert plan['state']=='available',f"Expected an available verified release plan, got {plan!r}"
+                assert plan['state']=='available',(
+                    f"Expected an available verified release plan, got {plan!r}; "
+                    f"runtime={c.snapshot(source)!r}; disabled={sorted(disabled(source))!r}")
                 if upstream:
                     # Only substitute the registry allowlist and remote discovery;
                     # real pull by digest, backup, staging, cutover and rollback.
