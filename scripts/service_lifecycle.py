@@ -212,6 +212,7 @@ def catalog(i):
     provider_pending=provider_state(i)
     from service_routes import ROUTED_NEW_GROUPS
     routed_native=routed_install_allowed(i,e,cfg,release,'dns')
+    from service_preferences import supported as preference_supported
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
             'phase': state['phase'] if state else provider_pending['phase'] if provider_pending else None,
             'provider_pending':provider_pending['group'] if provider_pending else None,'route_pending':route_pending,'config_pending':config_pending,
@@ -219,6 +220,7 @@ def catalog(i):
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
+                          'preference_supported': preference_supported(i,k),
                           'routed_install_allowed': k in ROUTED_NEW_GROUPS and (routed_native or bool(state and state.get('routed') and state['group']==k)),
                           'dns_password_needed': k == 'dns' and k not in installed}
                          for k in GROUPS]+providers}
@@ -782,13 +784,14 @@ def handle(i, request):
         fields.add('dns_password')
     if action == 'configure-dns-password':fields.add('password')
     if action == 'configure-dns-preferences':fields.update(('dnssec','privacy'))
+    if action == 'configure-app-preference':fields.add('value')
     if action == 'configure-nextcloud':
         fields.update(('language','phone_region'))
         if 'locale' in request:fields.add('locale')
     if action == 'configure-service':
         fields.update(('username', 'email', 'password'))
     if (action not in ('install-service', 'resume-service-install', 'retire-service',
-                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud','read-service-settings','inspect-service-settings','configure-dns-preferences') or not isinstance(group, str) or
+                      'restore-service', 'configure-service', 'pause-service-install', 'uninstall-service', 'reinstall-service', 'test-service-connection', 'validate-service-configuration', 'configure-dns-password','configure-nextcloud','read-service-settings','inspect-service-settings','configure-dns-preferences','read-app-preference','configure-app-preference') or not isinstance(group, str) or
             group not in GROUPS or set(request) != fields or request['consent'] is not True):
         raise ValueError('Select a fixed service and explicitly approve the operation')
     state = pending(i)
@@ -799,7 +802,7 @@ def handle(i, request):
     e, cfg, release, reason = context(i)
     routed_new=action in ('install-service','resume-service-install','pause-service-install') and (
         routed_install_allowed(i,e,cfg,release,group) or bool(state and state.get('routed') and state['group']==group))
-    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password','read-service-settings','inspect-service-settings','configure-dns-preferences') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
+    if reason and not routed_new and not (action in ('retire-service','restore-service','uninstall-service','reinstall-service','configure-service','test-service-connection','validate-service-configuration','configure-nextcloud','configure-dns-password','read-service-settings','inspect-service-settings','configure-dns-preferences','read-app-preference','configure-app-preference') and (existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg))):
         raise ValueError('Reviewed network/release transition required')
     if action in ('install-service', 'resume-service-install'):
         if (action == 'install-service') != (state is None):
@@ -857,6 +860,12 @@ def handle(i, request):
         if group!='dns' or group in disabled(i):raise ValueError('Enable native DNS before password rotation')
         from service_configuration import rotate_dns
         return rotate_dns(i,e,request['password'],execute)
+    if action=='read-app-preference':
+        from service_preferences import read
+        return read(i,group)
+    if action=='configure-app-preference':
+        from service_preferences import configure as configure_preference
+        return configure_preference(i,group,request['value'])
     if action=='inspect-service-settings':
         from service_configuration import inspect_settings
         return inspect_settings(i,group)

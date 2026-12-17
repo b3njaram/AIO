@@ -59,6 +59,12 @@ def route(r):
         elif q['action']=='inspect-service-settings':
             assert q=={'action':'inspect-service-settings','group':'photos','consent':True}
             payload={'state':'settings','group':'photos','settings':{'local_machine_learning':True,'unrecognized':'must not render'}}
+        elif q['action']=='read-app-preference':
+            assert q=={'action':'read-app-preference','group':'photos','consent':True}
+            payload={'state':'settings','group':'photos','settings':{'preference':'log'}}
+        elif q['action']=='configure-app-preference':
+            assert q=={'action':'configure-app-preference','group':'photos','consent':True,'value':'warn'}
+            payload={'state':'settings-saved','group':'photos'}
         elif q['action']=='read-service-settings' and q['group']=='dns':
             assert q=={'action':'read-service-settings','group':'dns','consent':True}
             payload={'state':'settings','group':'dns','settings':{'dnssec':False,'privacy':0}}
@@ -205,6 +211,13 @@ with sync_playwright() as pw:
     page.locator('#serviceInspectSettings').click()
     expect(page.locator('#serviceSettingsSummary')).to_contain_text('Local machine learning')
     assert 'must not render' not in page.locator('#serviceSettingsSummary').inner_text()
+    expect(page.locator('#serviceAppPreferenceApply')).to_be_disabled()
+    page.locator('#serviceAppPreferenceRead').click()
+    expect(page.locator('#serviceAppPreferenceValue')).to_have_value('log')
+    page.locator('#serviceAppPreferenceValue').select_option('warn')
+    page.once('dialog',lambda d:d.accept());page.locator('#serviceAppPreferenceApply').click()
+    expect(page.locator('#serviceLifecycleResult')).to_have_text('Settings applied and verified.')
+    expect(page.locator('#serviceAppPreferenceApply')).to_be_disabled()
     page.locator('#serviceGroup').select_option('dns')
     expect(page.locator('#serviceSettingsSummary')).to_be_empty()
     expect(page.locator('#serviceDnsPreferencesApply')).to_be_disabled()

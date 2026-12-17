@@ -413,6 +413,9 @@ def recover_pending(i):
         if state.get('group')=='soulseek':
             from service_provider import recover_credentials
             return recover_credentials(i,state)
+        if state.get('group')=='app-preference':
+            from service_preferences import recover
+            return recover(i,state)
         if state.get('group')=='dns-preferences':
             return recover_dns_preferences(i,state)
         if state.get('group')=='dns':
@@ -517,7 +520,7 @@ def application_settings(group, services):
     def fixed(service, key, expected):
         return setting(service,key)==expected
     if group=='music':
-        return {'catalog_scan_hourly':fixed('navidrome','ND_SCANSCHEDULE','1h'),
+        return {'catalog_scan_hourly':(setting('navidrome','ND_SCANNER_SCHEDULE') or setting('navidrome','ND_SCANSCHEDULE'))=='1h',
                 'native_account_management_closed':fixed('jobbi-music','ENABLE_ACCOUNT_MANAGEMENT','false'),
                 'soulseek_connected':has('jobbi-music','SLSKD_URL'),
                 'invidious_connected':setting('jobbi-music','INVIDIOUS_URL') not in (None,'','disabled')}

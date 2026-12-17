@@ -32,7 +32,7 @@ def member(path):
 # Only application-owned record names may reach a file-open or replace sink.
 # The supplied basename is used to select a constant, never as the sink argument.
 RECORD_NAMES=(
-    '.env','dashboard.json','pilot-media.json','manifest.json',
+    '.env','compose.yaml','dashboard.json','pilot-media.json','manifest.json',
     '.production-cutover.json','.cutover-candidate.json','.production-hold.json',
     '.upgrade-hold.json','.optional-recovery.json','.owner-console.json',
     '.owner-backup.json','.owner-recovery-job.json','.owner-tmdb-pending',

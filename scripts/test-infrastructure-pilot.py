@@ -206,6 +206,12 @@ def main():
     print('PASS actual installed dashboard Docker log retrieval (bounded, private)')
     vault(instance,env,fixture,recover)
     monitor(instance,env,fixture,recover)
+    from owner_management import handle
+    for group,value in (('passwords','true'),('monitor','json')):
+        q={'action':'read-app-preference','group':group,'consent':True}
+        if not recover:
+            assert handle(instance,{**q,'action':'configure-app-preference','value':value})['state']=='settings-saved'
+        assert handle(instance,q)['settings']=={'preference':value}
     if not recover:
         from owner_management import handle
         from production_cutover import snapshot

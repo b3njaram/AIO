@@ -147,6 +147,12 @@ def main():
         check(not path.exists(),'Fixture already exists')
         fixture={'music_password':secrets.token_urlsafe(24),'photo_email':'pilot'+secrets.token_hex(4)+'@example.invalid','photo_password':secrets.token_urlsafe(24)}
     music(env,i,fixture,a.recover);photos(env,i,fixture,a.recover)
+    from owner_management import handle
+    for group,value in (('music','6h'),('photos','warn')):
+        q={'action':'read-app-preference','group':group,'consent':True}
+        if not a.recover:
+            check(handle(i,{**q,'action':'configure-app-preference','value':value})['state']=='settings-saved','Application preference failed')
+        check(handle(i,q)['settings']=={'preference':value},'Application preference not retained')
     if not a.recover:
         os.umask(0o077)
         with path.open('x') as out:json.dump(fixture,out)

@@ -24,7 +24,8 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
-    environment: {ND_SCANSCHEDULE: 1h}
+    environment:
+      ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-1h}"
     volumes:
       - ${INSTANCE_DIR}/data/navidrome:/data
       - ${INSTANCE_DIR}/data/music:/music:ro
@@ -217,6 +218,7 @@ services:
       DB_PASSWORD: ${IMMICH_DB_PASSWORD}
       REDIS_HOSTNAME: immich-redis
       IMMICH_MACHINE_LEARNING_URL: http://immich-machine-learning:3003
+      IMMICH_LOG_LEVEL: "${JOBBI_PHOTO_LOG_LEVEL:-log}"
       TZ: ${TZ}
     volumes:
       - ${INSTANCE_DIR}/data/photos:/data
@@ -311,6 +313,7 @@ services:
     restart: unless-stopped
     environment:
       SIGNUPS_ALLOWED: "false"
+      DISABLE_ICON_DOWNLOAD: "${JOBBI_VAULT_DISABLE_ICONS:-false}"
       ADMIN_TOKEN: ${VAULT_ADMIN_TOKEN}
       DOMAIN: ${VAULT_DOMAIN}
     volumes: ["${INSTANCE_DIR}/data/vaultwarden:/data"]
@@ -322,6 +325,7 @@ services:
     environment:
       VIKUNJA_SERVICE_PUBLICURL: ${TASK_URL}
       VIKUNJA_SERVICE_SECRET: ${TASK_SECRET}
+      VIKUNJA_SERVICE_MAXITEMSPERPAGE: "${JOBBI_TASK_PAGE_LIMIT:-50}"
       VIKUNJA_SERVICE_ENABLEREGISTRATION: ${TASK_REGISTRATION:-false}
       VIKUNJA_DATABASE_TYPE: postgres
       VIKUNJA_DATABASE_HOST: vikunja-db
@@ -372,7 +376,10 @@ services:
     profiles: [monitor]
     build: ./uptime-kuma
     user: "${OWNER_UID}:${OWNER_GID}"
-    environment: {UPTIME_KUMA_DB_TYPE: sqlite, HOME: /tmp}
+    environment:
+      UPTIME_KUMA_DB_TYPE: sqlite
+      HOME: /tmp
+      UPTIME_KUMA_LOG_FORMAT: "${JOBBI_MONITOR_LOG_FORMAT:-text}"
     security_opt: [no-new-privileges:true]
     cap_drop: [NET_RAW]
     restart: unless-stopped

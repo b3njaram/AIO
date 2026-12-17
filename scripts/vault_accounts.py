@@ -82,8 +82,10 @@ def operate(instance, request):
         return {'users':[{'id':u['id'],'email':u['email'],'enabled':u['userEnabled']} for u in exchange('GET','/admin/users')]}
     if action=='invite':exchange('POST','/admin/invite',json.dumps({'email':email}))
     else:
-        path='/admin/users/'+request['id']
+        matches=[u for u in exchange('GET','/admin/users') if u.get('id')==request['id'] and u.get('email')==email]
+        if len(matches)!=1:raise ValueError('Vault identity changed')
+        path='/admin/users/'+matches[0]['id']
         user=exchange('GET',path)
         if user['id'] != request['id'] or user['email'] != email:raise ValueError('Vault identity changed')
-        exchange('POST',path+'/'+action,'{}')
+        exchange('POST',path+('/enable' if action=='enable' else '/disable'),'{}')
     return {'ok':True}

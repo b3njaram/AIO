@@ -69,6 +69,7 @@ while IFS= read -r line; do
   key="$(printf '%s' "$line" | cut -d= -f1)"
   if [[ "$key" =~ ^[A-Z_][A-Z0-9_]*$ ]]; then unset "$key"; fi
 done < "$INSTANCE/.env"
+unset JOBBI_MUSIC_SCAN_SCHEDULE JOBBI_PHOTO_LOG_LEVEL JOBBI_VAULT_DISABLE_ICONS JOBBI_TASK_PAGE_LIMIT JOBBI_MONITOR_LOG_FORMAT
 COMPOSE="$INSTANCE/deployment/compose.yaml"
 if [[ ! -f "$COMPOSE" ]]; then
   echo "Legacy pilot: using repository deployment file; freeze it before updating." >&2

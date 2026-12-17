@@ -18,6 +18,13 @@ const fleetOperationLabels={
  backup:['Create backup','Crear respaldo']
 };
 const standingFleetOperations=['backup','diagnostics','service-events','check-updates','host-status','host-verify'];
+const appPreferences={
+ music:{label:['Catalog scan schedule','Frecuencia de escaneo del catálogo'],options:[['15m','Every 15 minutes','Cada 15 minutos'],['1h','Hourly','Cada hora'],['6h','Every 6 hours','Cada 6 horas'],['24h','Daily','Diario']]},
+ photos:{label:['Photo server log level','Nivel de registros del servidor de fotos'],options:[['log','Normal','Normal'],['warn','Warnings and errors','Advertencias y errores'],['error','Errors only','Solo errores']]},
+ passwords:{label:['Server website icon downloads','Descarga de iconos web en el servidor'],options:[['false','Allow icon downloads','Permitir descargas'],['true','Disable downloads (privacy)','Desactivar descargas (privacidad)']]},
+ tasks:{label:['Maximum task API page size','Máximo de elementos por página de API de tareas'],options:[['50','50','50'],['100','100','100'],['200','200','200']]},
+ monitor:{label:['Monitoring log format','Formato de registros de monitoreo'],options:[['text','Text','Texto'],['json','JSON','JSON']]}
+};
 function render(){renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',managementPage?'Server management':updatesPage?'Application updates':'Owner tools',managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('codeLabel','Owner management code','Código de administración');text('login','Unlock','Desbloquear');text('logout','Lock owner tools','Bloquear herramientas');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;}
 async function api(data){const r=await fetch('/api/action',{method:'POST',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json','X-Jobbi-Owner':'1'},body:JSON.stringify(data),cache:'no-store'});if(!r.ok)throw Error('request');return r.json();}
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
@@ -660,6 +667,16 @@ function renderServiceLifecycle(){
  $('serviceRestore').disabled=busy||existingBlocked||!row?.installed||(row.listed&&!row.disabled)||row.uninstalled||!!pending;
  $('serviceTest').disabled=busy||existingBlocked||!row?.installed||row.disabled||!!pending;
  $('serviceValidate').disabled=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
+ const appPreference=appPreferences[row?.id];
+ $('serviceAppPreference').hidden=busy||existingBlocked||!appPreference||row?.preference_supported===false||!row?.installed||row.disabled||row.uninstalled||!!pending;
+ if(appPreference){
+  $('serviceAppPreferenceLabel').textContent=tr(...appPreference.label);
+  $('serviceAppPreferenceRead').textContent=tr('Read current preference','Consultar preferencia actual');
+  $('serviceAppPreferenceApply').textContent=tr('Apply preference (restarts application)','Aplicar preferencia (reinicia la aplicación)');
+  const pref=$('serviceAppPreferenceValue'),old=pref.value;
+  pref.replaceChildren(new Option(tr('Read current preference first','Consulta primero la preferencia actual'),''),...appPreference.options.map(([v,en,es])=>new Option(tr(en,es),v)));
+  pref.value=appPreference.options.some(([v])=>v===old)?old:'';
+ }
  $('serviceSettingsPanel').hidden=busy||existingBlocked||!row?.installed||row.uninstalled||!!pending;
  $('serviceDnsPreferences').hidden=busy||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||row.uninstalled||!!pending;
  $('serviceDnsSettings').hidden=busy||routePending||configPending||existingBlocked||row?.id!=='dns'||!row.installed||row.disabled||!!pending;
@@ -729,7 +746,7 @@ function lifecycleOperation(operation,extras={}){
    const issueLabels={'non-loopback-instance':tr('instance binding is not loopback','el enlace del servidor no es local'),'missing-service-definition':tr('a required service definition is missing','falta una definición de servicio'),'missing-container':tr('a required container is missing','falta un contenedor requerido'),'non-loopback-port':tr('a service port is not loopback-only','un puerto de servicio no está limitado a la interfaz local'),'security-setting':tr('a required security setting differs','un ajuste de seguridad no coincide'),'provider-credentials':tr('provider credentials are incomplete','faltan credenciales del proveedor'),'https-setting':tr('the HTTPS setting differs','el ajuste HTTPS no coincide'),'origin-setting':tr('the canonical application URL differs','la URL canónica no coincide'),'disabled-service-running':tr('a disabled service is running','hay un servicio deshabilitado en ejecución'),'service-not-running':tr('a required service is stopped','hay un servicio requerido detenido'),'service-unhealthy':tr('a service health check is failing','falla la comprobación de salud'),'restart-policy':tr('a service restart policy differs','la política de reinicio no coincide')};
    $('serviceLifecycleResult').textContent=result.state==='needs-review'?states[result.state]+(result.issues||[]).map(x=>issueLabels[x]||tr('unknown configuration issue','problema de configuración desconocido')).join('; '):states[result.state]||tr('Operation completed.','Operación completada.');
   }catch(e){$('serviceLifecycleResult').textContent=tr('Operation needs review; refresh before retrying.','La operación requiere revisión; actualiza antes de reintentar.');throw e}
-  finally{finished=true;if(operation==='configure-dns-preferences')clearServiceSettings();if(operation==='configure-nextcloud'){$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent=''}if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
+  finally{finished=true;if(['configure-dns-preferences','configure-app-preference'].includes(operation))clearServiceSettings();if(operation==='configure-nextcloud'){$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent=''}if(poll!==null)clearInterval(poll);$('serviceProgress').textContent='';$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();try{await refreshServiceCatalog()}catch{}}
   try{await loadManagement()}catch{}
  });
 }
@@ -749,9 +766,24 @@ $('serviceConfigRecover').onclick=()=>{
 };
 function clearServiceSettings(){
  $('serviceSettingsSummary').replaceChildren();
+ $('serviceAppPreferenceValue').value='';
+ $('serviceAppPreferenceApply').disabled=true;
  $('serviceDnsPreferences').reset();
  $('serviceDnsPreferencesApply').disabled=true;
 }
+$('serviceAppPreferenceRead').onclick=()=>action(async()=>{
+ const group=$('serviceGroup').value;
+ const result=await managementApi({action:'read-app-preference',group,consent:true});
+ if(result.state!=='settings'||result.group!==group||!appPreferences[group]?.options.some(([v])=>v===result.settings?.preference))throw Error('Preference unavailable');
+ if(group!==$('serviceGroup').value)return;
+ $('serviceAppPreferenceValue').value=result.settings.preference;
+ $('serviceAppPreferenceApply').disabled=false;
+});
+$('serviceAppPreference').onsubmit=e=>{
+ e.preventDefault();
+ if($('serviceAppPreferenceApply').disabled||!appPreferences[$('serviceGroup').value]||!$('serviceAppPreference').reportValidity())return;
+ lifecycleOperation('configure-app-preference',{value:$('serviceAppPreferenceValue').value});
+};
 const appSettingLabels={
  catalog_scan_hourly:['Hourly library scan','Escaneo de biblioteca cada hora'],
  native_account_management_closed:['Alternate account management closed','Gestión alternativa de cuentas cerrada'],

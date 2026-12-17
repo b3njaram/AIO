@@ -81,6 +81,10 @@ def verify_storage(i, container):
                 raise ValueError('Volume does not belong to this appliance')
         elif kind == 'bind':
             path = Path(mount['Source'])
+            # Immich has exactly one host-only, read-only time-zone bind.
+            if (container.get('service')=='immich-server' and path==Path('/etc/localtime')
+                    and mount.get('Destination')=='/etc/localtime' and mount.get('RW') is False):
+                continue
             if not path.is_relative_to(i) or not path.resolve().is_relative_to(i):
                 raise ValueError('External bind requires reviewed migration')
         elif kind != 'tmpfs':

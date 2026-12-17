@@ -86,6 +86,14 @@ def main(i):
         assert all(after[k]==v for k,v in base.items())
         assert env(i)['TASK_URL']==after['tasks']['url']+'/'
         assert 'tasks' not in disabled(i)
+        before_routes=dict(active)
+        assert handle('read-app-preference')['settings']=={'preference':'50'}
+        assert handle('configure-app-preference',value='100')['state']=='settings-saved'
+        assert handle('read-app-preference')['settings']=={'preference':'100'}
+        assert active==before_routes
+        assert routes._env_lines((i/routes.ORIGINS/'.env').read_text())['JOBBI_TASK_PAGE_LIMIT']=='100'
+        routes.check(i,env(i),life.record(i,'dashboard.json'))
+        original_intact()
         assert handle('retire-service')['state']=='retired'
         assert active==prior and 'tasks' in disabled(i)
         assert handle('uninstall-service')['state']=='uninstalled'

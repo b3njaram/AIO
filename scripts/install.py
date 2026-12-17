@@ -151,6 +151,8 @@ def main():
          'INSTANCE_DIR':str(instance),'BIND_IP':a.bind,'TZ':a.tz,'OWNER_UID':str(os.getuid()),'OWNER_GID':str(os.getgid()),
          'MUSIC_ADMIN':a.music_admin,'MUSIC_HTTPS':'false','MOVIE_HTTPS':'false','VAULT_DOMAIN':a.vault_url or 'http://'+a.bind+':'+str(ports['VAULT_PORT']),
          'TASK_REGISTRATION':'false','TASK_URL':a.task_url or 'http://'+a.bind+':'+str(ports['TASK_PORT'])+'/','PROWLARR_API_KEY':'','TMDB_API_KEY':''}
+    env.update(JOBBI_MUSIC_SCAN_SCHEDULE='1h',JOBBI_PHOTO_LOG_LEVEL='log',
+               JOBBI_VAULT_DISABLE_ICONS='false',JOBBI_TASK_PAGE_LIMIT='50',JOBBI_MONITOR_LOG_FORMAT='text')
     for k in ('MUSIC_DB_PASSWORD','MOVIE_SECRET','IMMICH_DB_PASSWORD','CLOUD_DB_PASSWORD','VAULT_ADMIN_TOKEN','TASK_SECRET','TASK_DB_PASSWORD','DNS_PASSWORD'):
         env[k]=secrets.token_hex(32)
     if 'dns' in apps:env['DNS_LISTEN_PORT']=str(a.local_dns_port or 53)
