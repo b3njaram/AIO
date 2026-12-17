@@ -88,12 +88,23 @@ fi
 if [[ -f "$INSTANCE/deployment/recovery-images.json" ]]; then
   FILES+=(-f "$INSTANCE/deployment/recovery-images.json")
 fi
+profile_list="$(sed -n 's/^COMPOSE_PROFILES=//p' "$INSTANCE/.env")"
+IFS=',' read -r -a profile_names <<< "$profile_list"
+PROFILE_ARGS=()
+for profile in "${profile_names[@]}"; do
+  [[ -z "$profile" ]] && continue
+  case "$profile" in
+    music|movies|photos|files|passwords|tasks|dns|monitor) ;;
+    *) echo "Unsupported Compose profile" >&2; exit 1 ;;
+  esac
+  PROFILE_ARGS+=(--profile "$profile")
+done
 if [[ -e "$INSTANCE/.service-disabled.json" || -L "$INSTANCE/.service-disabled.json" ]]; then
   # The normal recovery and boot command selects only enabled services.
   # Explicitly targeted starts still pass through the deny guard.
   case "$*" in
     'up -d'|'up -d --no-recreate --no-build --pull never'|'up -d --no-build --pull never'|'start')
-      enabled="$(docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" config --format json | python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --enabled-targets)"
+      enabled="$(docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "${PROFILE_ARGS[@]}" config --format json | python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" --enabled-targets)"
       mapfile -t targets <<< "$enabled"
       [[ "${#targets[@]}" -gt 0 && -n "${targets[0]}" ]] || exit 1
       if [[ "$1" == up ]]; then set -- "$@" --no-deps "${targets[@]}"; else set -- "$@" "${targets[@]}"; fi
@@ -101,4 +112,4 @@ if [[ -e "$INSTANCE/.service-disabled.json" || -L "$INSTANCE/.service-disabled.j
   esac
   python3 "$ROOT/scripts/service_disabled.py" "$INSTANCE" "$@"
 fi
-exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "$@"
+exec docker compose --env-file "$INSTANCE/.env" -p "$PROJECT" "${FILES[@]}" "${PROFILE_ARGS[@]}" "$@"

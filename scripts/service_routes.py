@@ -150,16 +150,24 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
     proposed, plan = desired(i,e,cfg,group,show,app_rows,a,before)
     old=before['routes'];host=before['host']
     from service_lifecycle import ids
+    from service_disabled import ALL_GROUPS
     from service_disabled import read as disabled, write as set_disabled
+    from service_lifecycle import rows
     prior=disabled(i)
     # Only a coherent disabled/active group can initiate a route transaction.
     if (group in prior)!=show:
         raise ValueError('Existing application state requires reconciliation')
+    members=ALL_GROUPS[group]
+    current=rows(i)
+    if not members<=current.keys():
+        raise ValueError('Application containers are incomplete')
+    identities={name:current[name]['id'] for name in members}
     base_apps=[x for x in baseline['apps'] if x['id'] not in ids(group)]
     base_cfg={**baseline,'apps':base_apps+([{k:v for k,v in x.items() if k!='url'} for x in app_rows] if show else [])}
     # Save complete nonsecret rollback data before touching any route.
     write(i,PENDING,{'schema':1,'group':group,'before':before,'target':plan,
-                     'dashboard':cfg,'baseline':baseline,'manifest':manifest})
+                     'dashboard':cfg,'baseline':baseline,'manifest':manifest,
+                     'disabled':sorted(prior),'containers':identities})
     try:
         if not show:
             reconcile(a,host,old,plan)
@@ -194,3 +202,141 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
         (i/PENDING).unlink()
         raise
     return {'state':'restored' if show else 'retired','group':group}
+
+
+def recover_pending(i):
+    """Reconcile a crashed route transition back to its journaled prior state."""
+    from active_instance import env
+    from service_disabled import ALL_GROUPS, read as disabled, write as set_disabled
+    from service_lifecycle import definitions, dependency_check, execute, ids, publish, rows
+    from service_provider import APP_ROWS
+    pending=read(i,PENDING)
+    old_fields={'schema','group','before','target','dashboard','baseline','manifest'}
+    new_fields=old_fields|{'disabled','containers'}
+    if (not isinstance(pending,dict) or set(pending) not in (old_fields,new_fields) or
+            pending.get('schema')!=1 or pending.get('group') not in ALL_GROUPS):
+        raise ValueError('Invalid private route recovery journal')
+    group=pending['group'];before=pending['before'];target=pending['target']
+    if (not isinstance(before,dict) or set(before)!={'instance','host','routes'} or
+            before.get('instance')!=str(i) or not isinstance(before.get('routes'),dict) or
+            not isinstance(target,dict) or not isinstance(pending['dashboard'],dict) or
+            not isinstance(pending['baseline'],dict) or
+            not isinstance(pending['manifest'],dict) or
+            set(pending['manifest'])!={'.env','dashboard.json'}):
+        raise ValueError('Invalid private route recovery journal')
+    environment=env(i)
+    cfg=pending['dashboard']
+    if not isinstance(cfg.get('apps'),list):
+        raise ValueError('Invalid private route recovery dashboard')
+    show=group in target
+    app_rows=[row for row in cfg['apps'] if row.get('id') in ids(group)]
+    if show and not app_rows:
+        app_rows=[APP_ROWS[group]] if group in APP_ROWS else __import__('service_lifecycle').entries(group,environment)
+    a=adapter()
+    proposed,expected=desired(i,environment,cfg,group,show,app_rows,a,before)
+    if expected!=target:
+        raise ValueError('Private route recovery target differs from the frozen plan')
+    manifest=pending['manifest']
+    if (not all(isinstance(value,str) and len(value)==64 and
+                all(char in '0123456789abcdef' for char in value)
+                for value in manifest.values()) or
+            digest(read_record(i/'.env'))!=manifest['.env'] or
+            digest((json.dumps(cfg,indent=2)+'\n').encode())!=manifest['dashboard.json']):
+        raise ValueError('Private route recovery origin journal differs')
+    current_cfg=json.loads(read_record(i/'dashboard.json'))
+    if current_cfg not in (cfg,proposed):
+        raise ValueError('Dashboard changed during the interrupted route transition')
+    if read(i/ORIGINS,'dashboard.json') not in (pending['baseline'],{
+            **pending['baseline'],
+            'apps':[row for row in pending['baseline'].get('apps',[]) if row.get('id') not in ids(group)]
+                  +([{k:v for k,v in x.items() if k!='url'} for x in app_rows] if show else [])}):
+        raise ValueError('Private route recovery baseline differs')
+    current_manifest=read(i/ORIGINS,'manifest.json')
+    restored_manifest={**manifest,'dashboard.json':digest(read_record(i/'dashboard.json'))}
+    if current_manifest not in (manifest,restored_manifest):
+        raise ValueError('Private route recovery manifest differs')
+    expected_journals=(before,{**before,'routes':target})
+    if read(i,JOURNAL) not in expected_journals:
+        raise ValueError('Private Serve journal changed during the interrupted transition')
+    status=json.loads(a.output('tailscale','status','--json'))
+    if (status.get('BackendState')!='Running' or
+            a.hostname(status['Self']['DNSName'])!=before['host']):
+        raise ValueError('Private tailnet host identity differs')
+    prior_active=group in before['routes']
+    current_disabled=disabled(i)
+    if 'disabled' in pending:
+        if (not isinstance(pending['disabled'],list) or
+                not all(isinstance(item,str) and item in ALL_GROUPS for item in pending['disabled']) or
+                len(set(pending['disabled']))!=len(pending['disabled'])):
+            raise ValueError('Private route recovery disable journal differs')
+        prior=set(pending['disabled'])
+        if not prior<=ALL_GROUPS.keys() or (group in prior)==prior_active:
+            raise ValueError('Private route recovery disable state differs')
+    else:
+        prior=current_disabled-{group} if prior_active else current_disabled|{group}
+    target_disabled=prior-{group} if show else prior|{group}
+    if current_disabled not in (prior,target_disabled):
+        raise ValueError('Private route recovery disabled state differs')
+    members=ALL_GROUPS[group]
+    current=rows(i)
+    recorded=pending.get('containers')
+    if recorded is not None and (not isinstance(recorded,dict) or set(recorded)!=members or any(
+            not isinstance(value,str) or len(value)!=64 or
+            any(char not in '0123456789abcdef' for char in value)
+            for value in recorded.values())):
+        raise ValueError('Private route recovery container journal differs')
+    if not members<=current.keys() or (recorded and any(
+            current[name]['id']!=recorded[name] for name in members)):
+        raise ValueError('Private route recovery container identity differs')
+    definitions_now=definitions(i)
+    dependency_check(definitions_now,members,current,prior_active)
+    union={**before['routes'],**target}
+    safe_routes=target if prior_active else before['routes']
+    safe_dashboard=proposed if prior_active else cfg
+    try:
+        if prior_active:
+            set_disabled(i,prior)
+            if any(not current[name]['running'] for name in members):
+                execute(i,'start',*sorted(members),timeout=180)
+            after=rows(i)
+            if any(after[name]['id']!=current[name]['id'] or not after[name]['running'] for name in members):
+                raise ValueError('Private route recovery could not restore the running application')
+            verify_backends(i,before['routes'])
+            if group=='passwords':verify_vault_admin_disabled(before['routes'])
+            if group=='files':
+                import nextcloud_origin
+                nextcloud_origin.verify(i,before['routes']['files']['url'])
+            reconcile(a,before['host'],union,before['routes'])
+        else:
+            reconcile(a,before['host'],union,before['routes'])
+            set_disabled(i,prior)
+            if any(current[name]['running'] for name in members):
+                execute(i,'stop','--timeout','20',*sorted(members),timeout=180)
+            after=rows(i)
+            if any(after[name]['id']!=current[name]['id'] or after[name]['running'] for name in members):
+                raise ValueError('Private route recovery could not stop the retired application')
+        if current_cfg!=cfg:
+            publish(i,cfg)
+    except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as error:
+        try:
+            reconcile(a,before['host'],union,safe_routes)
+            set_disabled(i,prior|{group})
+            stopped=rows(i)
+            if not members<=stopped.keys():
+                raise ValueError('Provider containers disappeared during route recovery')
+            if any(stopped[name]['running'] for name in members):
+                execute(i,'stop','--timeout','20',*sorted(members),timeout=180)
+            stopped=rows(i)
+            if any(stopped[name]['id']!=current[name]['id'] or stopped[name]['running'] for name in members):
+                raise ValueError('Application could not be held disabled after route recovery failure')
+            if safe_dashboard!=current_cfg:
+                publish(i,safe_dashboard)
+            write(i,JOURNAL,{**before,'routes':safe_routes})
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):
+            raise ValueError('Private route recovery failed; pending state is retained for local review') from error
+        raise
+    write(i,JOURNAL,before)
+    write(i/ORIGINS,'dashboard.json',pending['baseline'])
+    write(i/ORIGINS,'manifest.json',manifest)
+    (i/PENDING).unlink()
+    return {'state':'recovered','group':group}

@@ -158,10 +158,12 @@ def catalog(i):
     accounts = account_status(i)
     stopped = disabled(i)
     removed = retained.read(i)
+    route_marker=i/'.service-route-pending.json'
+    route_pending=route_marker.exists() or route_marker.is_symlink()
     from service_provider import catalog as provider_catalog
     providers=provider_catalog(i,e,cfg)
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
-            'phase': state['phase'] if state else None,
+            'phase': state['phase'] if state else None,'route_pending':route_pending,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',

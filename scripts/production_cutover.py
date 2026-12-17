@@ -106,7 +106,8 @@ def stop(i):
 def compare(i):
     run([sys.executable,str(ROOT/'scripts/release-inventory.py'),str(i),'--compare',str(i/'image-inventory.json')],90)
 def ready(i):
-    for n in range(24):
+    deadline=time.monotonic()+540
+    while deadline-time.monotonic()>=80:
         if subprocess.run(['bash',str(ROOT/'scripts/verify.sh'),str(i)],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=80).returncode==0:
             rows=snapshot(i)
             if lifecycle_ready(i, rows):
@@ -114,7 +115,7 @@ def ready(i):
                     verify_vendor_readiness(i)
                     return
                 except (ValueError,OSError,KeyError,TypeError):pass
-        if n<23:time.sleep(5)
+        time.sleep(5)
     raise ValueError('Restored services did not reach ready state')
 def verify_vendor_readiness(i):
     """Read-only application checks for direct images without our health probes."""

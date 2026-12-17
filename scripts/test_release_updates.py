@@ -53,6 +53,18 @@ class UpdateTests(unittest.TestCase):
                 self.assertEqual(m.plan(i,data,'monitor')['state'],'current')
                 self.assertEqual(m.plan(i,data,'home')['services'],['dashboard'])
                 self.assertEqual(m.plan(i,data)['state'],'available')
+    def test_release_plan_preserves_disabled_runtime_and_rejects_enabled_mismatch(self):
+        from service_disabled import write
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);data=manifest();release=data['compatible'][0]
+            (i/'release.json').write_text(json.dumps(release))
+            write(i,{'monitor'})
+            rows=[{'service':'dashboard','running':True,'health':'none'},
+                  {'service':'uptime-kuma','running':False,'health':'none'}]
+            with patch.object(m.cutover,'snapshot',return_value=rows):
+                self.assertEqual(m.plan(i,data)['state'],'available')
+                rows[1]['running']=True
+                self.assertEqual(m.plan(i,data)['state'],'services_unhealthy')
     def test_vendor_selection_and_digest(self):
         self.assertEqual(m.vendor_selection({'immich-server','immich-machine-learning','immich-db'},'photos'),m.VENDOR_IMAGES['photos'])
         with self.assertRaises(ValueError):m.vendor_selection({'immich-server'},'photos')

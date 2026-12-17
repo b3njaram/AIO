@@ -46,7 +46,8 @@ def main():
             # Production never accepts a localhost registry. This isolated
             # fixture substitutes only the trusted feed/disk checks.
             with patch.object(m,'DIGEST',re.compile(r'127\.0\.0\.1:15000/[a-z-]+@sha256:[a-f0-9]{64}')),patch.object(m,'preflight'):
-                assert m.plan(source,manifest)['state']=='available'
+                plan=m.plan(source,manifest)
+                assert plan['state']=='available',f"Expected an available verified release plan, got {plan!r}"
                 if upstream:
                     # Only substitute the registry allowlist and remote discovery;
                     # real pull by digest, backup, staging, cutover and rollback.

@@ -87,3 +87,30 @@ class ProviderTests(unittest.TestCase):
         self.assertTrue(callable(args[6]))
         self.assertTrue(callable(args[7]))
         power.assert_not_called()
+
+    def test_interrupted_provider_builds_keep_credentials_disabled_and_resumable(self):
+        for group in ('soulseek','invidious'):
+            with self.subTest(group=group),tempfile.TemporaryDirectory() as root:
+                i=Path(root);provider.write(i,group,'review');write(i,{group})
+                secret=i/'provider-credentials.json';secret.write_text('fixture-only-retained')
+                members=PROVIDERS[group]
+                rows={name:{'id':str(index+1)*64,'running':True}
+                      for index,name in enumerate(members)}
+                calls=[]
+                def fail_at_build(*args,phase,**kwargs):
+                    calls.append((args,phase))
+                    if group=='soulseek' or 'build' in phase.lower():
+                        raise ValueError('injected build failure')
+                with patch.object(provider,'overlay',return_value={'services':{name:{} for name in members}}), \
+                        patch('service_lifecycle.execute') as execute, \
+                        patch('service_lifecycle.rows',return_value=rows), \
+                        patch('provisioning_retry.run_network',side_effect=fail_at_build):
+                    with self.assertRaisesRegex(ValueError,'injected build failure'):
+                        provider.resume(i,{'COMPOSE_PROFILES':'music'},group)
+                self.assertEqual(provider.state(i),{'group':group,'phase':'review'})
+                self.assertEqual(read(i),{group})
+                self.assertEqual(secret.read_text(),'fixture-only-retained')
+                self.assertTrue(any(c.args[1]=='stop' for c in execute.call_args_list))
+                if group=='invidious':
+                    self.assertEqual(calls[0][1],'Resume pinned companion pull')
+                    self.assertEqual(calls[1][1],'Resume pinned Invidious build')

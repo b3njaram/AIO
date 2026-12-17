@@ -1,3 +1,7 @@
+import json
+import os
+import shutil
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -5,6 +9,30 @@ import service_disabled as disabled
 
 
 class DisabledGuardTests(unittest.TestCase):
+    @unittest.skipUnless(shutil.which('docker'), 'Docker Compose is unavailable')
+    def test_ctl_activates_instance_profiles_from_private_env_file(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as tmp:
+            i = Path(tmp)
+            deployment = i / 'deployment'
+            deployment.mkdir()
+            (i / '.env').write_text(
+                f'INSTANCE_DIR={i}\nCOMPOSE_PROJECT_NAME=jobbi-profile-test\n'
+                f'COMPOSE_PROFILES=monitor\nOWNER_UID={os.getuid()}\n'
+                f'OWNER_GID={os.getgid()}\nBIND_IP=127.0.0.1\n')
+            (deployment / 'compose.yaml').write_text(
+                'services:\n'
+                '  dashboard:\n'
+                '    image: busybox:latest\n'
+                '  uptime-kuma:\n'
+                '    image: busybox:latest\n'
+                '    profiles: [monitor]\n')
+            result = subprocess.run(
+                ['bash', str(root / 'scripts/ctl.sh'), str(i), 'config', '--format', 'json'],
+                check=True, capture_output=True, text=True, timeout=30)
+            services = json.loads(result.stdout)['services']
+            self.assertEqual(set(services), {'dashboard', 'uptime-kuma'})
+
     def test_durable_intent_and_target_guard(self):
         with tempfile.TemporaryDirectory() as tmp:
             i = Path(tmp)

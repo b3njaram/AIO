@@ -1,8 +1,10 @@
+import json
 import unittest
 import tempfile
 from pathlib import Path
 from unittest.mock import patch
 import service_lifecycle as life
+import service_disabled
 
 
 class ServiceLifecycleTests(unittest.TestCase):
@@ -135,3 +137,44 @@ class ServiceLifecycleTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 life.handle(i,{'action':'install-service','group':'monitor','consent':True,'dns_password':''})
         pause.assert_called_once_with(i,'monitor',cfg,state)
+
+    def test_partial_uninstall_restores_exact_stopped_image(self):
+        i=Path('/unused')
+        row={'id':'a'*64,'running':False}
+        retained_row={'id':'a'*64}
+        with patch.object(life,'disabled',return_value={'monitor'}), \
+                patch.object(life,'rows',return_value={'uptime-kuma':row}), \
+                patch.object(life,'definitions',return_value={'uptime-kuma':{}}), \
+                patch.object(life,'dependency_check'), \
+                patch.object(life.retained,'read',return_value={}), \
+                patch.object(life.retained,'verify_storage'), \
+                patch.object(life.retained,'retained_row',return_value=retained_row), \
+                patch.object(life.retained,'image_id',return_value='a'*64), \
+                patch.object(life.retained,'write') as save, \
+                patch.object(life.retained,'remove_stopped',side_effect=ValueError('remove interrupted')), \
+                patch.object(life,'env',return_value={'COMPOSE_PROFILES':'monitor'}), \
+                patch.object(life,'reinstall') as reinstall:
+            with self.assertRaisesRegex(ValueError,'remove interrupted'):
+                life.uninstall(i,'monitor',{'apps':[]})
+        save.assert_called_once_with(i,{'monitor':{'uptime-kuma':retained_row}})
+        reinstall.assert_called_once_with(i,'monitor',{'COMPOSE_PROFILES':'monitor'},
+                                          {'apps':[]},{'uptime-kuma'})
+
+    def test_failed_reinstall_keeps_retained_record_and_data(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);marker=i/'customer-marker';marker.write_text('keep')
+            retained_state={'monitor':{'uptime-kuma':life.retained.retained_row('sha256:'+'a'*64)}}
+            service_disabled.write(i,{'monitor'})
+            life.retained.write(i,retained_state)
+            config={'services':{'uptime-kuma':{'volumes':[]}},'volumes':{}}
+            with patch.object(life,'rows',return_value={'dashboard':{'id':'b'*64,'running':True}}), \
+                    patch.object(life,'capacity'), \
+                    patch.object(life,'checked_call',return_value=json.dumps(config)), \
+                    patch.object(life,'execute',side_effect=ValueError('create failed')), \
+                    patch.object(life.retained,'write') as save:
+                with self.assertRaisesRegex(ValueError,'create failed'):
+                    life.reinstall(i,'monitor',{'COMPOSE_PROJECT_NAME':'jobbi-test'},{'apps':[]})
+            save.assert_not_called()
+            self.assertEqual(life.retained.read(i),retained_state)
+            self.assertEqual(service_disabled.read(i),{'monitor'})
+            self.assertEqual(marker.read_text(),'keep')

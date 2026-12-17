@@ -622,13 +622,16 @@ function renderServiceLifecycle(){
  ['serviceTest','Test connection','Probar conexión'],['serviceValidate','Validate configuration','Validar configuración'],['serviceDnsRotateLabel','New Pi-hole password','Nueva contraseña de Pi-hole'],['serviceDnsRotateButton','Verify and apply password','Verificar y aplicar contraseña'],
  ['serviceUninstall','Uninstall (keep data)','Desinstalar (conservar datos)'],['serviceReinstall','Reinstall retained application','Reinstalar aplicación conservada'],
  ['serviceRetire','Retire (keep data)','Retirar (conservar datos)'],['serviceRestore','Restore to launcher','Restaurar al inicio'],
+ ['serviceRouteRecover','Recover interrupted private route','Recuperar ruta privada interrumpida'],
  ['serviceOwnerLabel','Owner username','Usuario propietario'],['serviceEmailLabel','Owner email','Correo del propietario'],
  ['serviceSoulseekLegend','Soulseek network account','Cuenta de red Soulseek'],['serviceSoulseekHelp','Credentials are stored only in this appliance’s private provider configuration.','Las credenciales solo se guardan en la configuración privada del proveedor de este equipo.'],
  ['serviceSoulseekUsernameLabel','Soulseek network username','Usuario de red Soulseek'],['serviceSoulseekPasswordLabel','Soulseek network password','Contraseña de red Soulseek'],
  ['servicePasswordLabel','Owner password','Contraseña del propietario'],['serviceConfigureButton','Configure owner account','Configurar cuenta de propietario']])text(id,en,sp);
  const row=serviceCatalog?.services.find(s=>s.id===$('serviceGroup').value);
- const blocked=!!serviceCatalog?.blocked, existingBlocked=row?.provider?!row.provider_allowed:blocked&&!serviceCatalog?.existing_allowed, pending=serviceCatalog?.pending;
+ const blocked=!!serviceCatalog?.blocked, routePending=!!serviceCatalog?.route_pending, existingBlocked=routePending||(row?.provider?!row.provider_allowed:blocked&&!serviceCatalog?.existing_allowed), pending=serviceCatalog?.pending;
  $('serviceCatalogRefresh').disabled=busy;
+ $('serviceRouteRecover').hidden=!routePending;
+ $('serviceRouteRecover').disabled=busy;
  $('serviceInstall').disabled=busy||(row?.provider?!row.provider_allowed:blocked)||!row||row.installed||!!pending;
  $('serviceResume').disabled=busy||!row||(row.provider?!row.provider_pending:(blocked||pending!==row.id));
  $('servicePause').disabled=busy||blocked||!row||pending!==row.id;
@@ -647,7 +650,7 @@ function renderServiceLifecycle(){
  $('serviceOwnerRow').hidden=row?.id==='passwords';$('servicePasswordRow').hidden=row?.id==='passwords';
  $('serviceConfigureButton').disabled=busy;
  if(!busy)showServiceProgress(serviceCatalog?.phase);
- $('serviceCatalogState').textContent=row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
+ $('serviceCatalogState').textContent=routePending?tr('An interrupted private route must be recovered before other service changes.','Debes recuperar la ruta privada interrumpida antes de cambiar otros servicios.'):row?.provider&&row.provider_pending?tr('Provider setup needs review.','La configuración del proveedor requiere revisión.'):existingBlocked?tr('Network or release transition requires technician review. Existing start/stop remains available.','La transición de red o versión requiere revisión técnica. Iniciar y detener sigue disponible.'):pending?tr('Interrupted installation: ','Instalación interrumpida: ')+pending:row?(row.installed?(row.uninstalled?tr('Uninstalled; data retained','Desinstalado; datos conservados'):row.disabled?tr('Disabled; data retained','Deshabilitado; datos conservados'):row.listed?tr('Installed','Instalado'):tr('Retired; data retained','Retirado; datos conservados')):tr('Available to install','Disponible para instalar')):tr('Refresh to see services.','Actualiza para ver servicios.');
 }
 async function refreshServiceCatalog(){
  const old=$('serviceGroup').value;
@@ -660,6 +663,18 @@ async function refreshServiceCatalog(){
 }
 $('serviceGroup').onchange=()=>{$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();renderServiceLifecycle()};
 $('serviceCatalogRefresh').onclick=()=>action(refreshServiceCatalog);
+$('serviceRouteRecover').onclick=()=>{
+ if(!confirm(tr('Restore the previously approved private route and application state? This will not create a new public route.','¿Restaurar la ruta privada y el estado de aplicación aprobados anteriormente? No se creará una ruta pública.')))return;
+ action(async()=>{
+  try{
+   const result=await managementApi({action:'recover-service-route',consent:true});
+   $('serviceLifecycleResult').textContent=result.state==='recovered'
+    ?tr('Private route and application state recovered.','Se recuperaron la ruta privada y el estado de la aplicación.')
+    :tr('Private route recovery needs review.','La recuperación de la ruta privada requiere revisión.');
+   await refreshServiceCatalog();
+  }catch(e){$('serviceLifecycleResult').textContent=tr('Private route recovery failed; pending state is retained for review.','Falló la recuperación de la ruta privada; el estado pendiente se conserva para revisión.');throw e}
+ });
+};
 function showServiceProgress(phase){
  const labels={review:tr('Provider setup interrupted; review or resume the validated configuration.','Configuración del proveedor interrumpida; revisa o reanuda la configuración validada.'),prepared:tr('Plan saved; preparing images and containers.','Plan guardado; preparando imágenes y contenedores.'),created:tr('Containers created; initializing storage.','Contenedores creados; inicializando almacenamiento.'),initialized:tr('Storage ready; starting services.','Almacenamiento listo; iniciando servicios.'),started:tr('Services started; verifying health and launcher.','Servicios iniciados; verificando estado y acceso.')};
  $('serviceProgress').textContent=labels[phase]||'';

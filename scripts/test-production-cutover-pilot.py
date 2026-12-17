@@ -3,6 +3,7 @@ import json,os,subprocess,sys,tempfile,time,urllib.request
 from pathlib import Path
 from production_cutover import record_candidate,promote,rollback,snapshot,HOLD
 from active_instance import resolve
+from service_disabled import read as disabled
 ROOT=Path(__file__).resolve().parents[1]
 def run(*cmd):subprocess.run(cmd,check=True)
 def ping(port):
@@ -20,16 +21,24 @@ def main():
         try:
             run(sys.executable,str(ROOT/'scripts/install.py'),'--name','source','--data-root',str(data),'--apps','monitor','--base-port','18100')
             ping(18100)
+            from owner_management import handle
+            handle(s,{'action':'retire-service','group':'monitor','consent':True})
+            assert disabled(s)=={'monitor'}
+            assert not next(x for x in snapshot(s) if x['service']=='uptime-kuma')['running']
             (s/'data/restore-marker').write_text('archived')
             run('bash',str(ROOT/'scripts/backup.sh'),str(s),str(b),'--all-images')
             archive=next(b.iterdir())
             (s/'data/restore-marker').write_text('post-backup')
             run(sys.executable,str(ROOT/'scripts/restore.py'),str(archive),'--require-exact-images','--data-root',str(data),'--name',t.name,'--base-port','19080')
+            assert disabled(t)=={'monitor'}
+            assert not next(x for x in snapshot(t) if x['service']=='uptime-kuma')['running']
             record_candidate(s,t,archive)
             assert not any(x['running'] for x in snapshot(t))
             promote(s,s,t.name,b,True)
             assert resolve(s)==t and (s/HOLD).is_file()
             assert not any(x['running'] for x in snapshot(s))
+            assert disabled(s)=={'monitor'}
+            assert not next(x for x in snapshot(t) if x['service']=='uptime-kuma')['running']
             assert all(x['restart']=='no' for x in snapshot(s))
             assert (t/'data/restore-marker').read_text()=='archived'
             assert (s/'data/restore-marker').read_text()=='post-backup'

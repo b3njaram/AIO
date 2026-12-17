@@ -1,9 +1,11 @@
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch, Mock
 import service_routes as route
-from service_disabled import read as disabled
+from service_disabled import read as disabled, write as set_disabled
 
 class RouteTests(unittest.TestCase):
     def setUp(self):
@@ -56,10 +58,82 @@ class RouteTests(unittest.TestCase):
             before={'instance':str(i),'host':self.host,'routes':self.full}
             (i/'dashboard.json').write_text('{}')
             power=Mock();publish=Mock(side_effect=[ValueError('publish failed'),None])
-            with patch.object(route,'check',return_value=(Mock(),before,{'.env':'x'},baseline)),patch.object(route,'desired',return_value=({'apps':[]},self.small)),patch.object(route,'reconcile') as reconcile,patch.object(route,'verify_backends'):
+            with patch.object(route,'check',return_value=(Mock(),before,{'.env':'x'},baseline)),patch.object(route,'desired',return_value=({'apps':[]},self.small)),patch.object(route,'reconcile') as reconcile,patch.object(route,'verify_backends'),patch('service_lifecycle.rows',return_value={'uptime-kuma':{'id':'a'*64}}):
                 with self.assertRaises(ValueError):
                     route.transition(i,{},cfg,'monitor',False,[],power,publish)
             self.assertEqual([c.args[0] for c in power.call_args_list],[False,True])
             self.assertEqual(disabled(i),set())
             self.assertEqual(reconcile.call_args.args[2:],(self.small,self.full))
             self.assertFalse((i/route.PENDING).exists())
+
+    def recovery_fixture(self, i):
+        (i/route.ORIGINS).mkdir(mode=0o700)
+        env=(f'INSTANCE_DIR={i}\nCOMPOSE_PROJECT_NAME=jobbi-{i.name}\n'
+             'OWNER_UID=1000\nOWNER_GID=1000\nBIND_IP=127.0.0.1\nCOMPOSE_PROFILES=monitor\n').encode()
+        (i/'.env').write_bytes(env);(i/'.env').chmod(0o600)
+        cfg={'apps':[{'id':'monitor','url':self.monitor['url']}]}
+        proposed={'apps':[]}
+        (i/'dashboard.json').write_text(json.dumps(cfg,indent=2)+'\n')
+        (i/'dashboard.json').chmod(0o644)
+        baseline={'apps':[{'id':'monitor'}]}
+        before={'instance':str(i),'host':self.host,'routes':self.full}
+        manifest={'.env':hashlib.sha256(env).hexdigest(),
+                  'dashboard.json':hashlib.sha256((json.dumps(cfg,indent=2)+'\n').encode()).hexdigest()}
+        route.write(i/route.ORIGINS,'dashboard.json',baseline)
+        route.write(i/route.ORIGINS,'manifest.json',manifest)
+        route.write(i,route.JOURNAL,before)
+        route.write(i,route.PENDING,{'schema':1,'group':'monitor','before':before,
+            'target':self.small,'dashboard':cfg,'baseline':baseline,'manifest':manifest,
+            'disabled':[],'containers':{'uptime-kuma':'a'*64}})
+        set_disabled(i,{'monitor'})
+        adapter=Mock()
+        adapter.output.return_value=json.dumps({'BackendState':'Running','Self':{'DNSName':self.host}})
+        adapter.hostname.side_effect=lambda value:value.rstrip('.')
+        return cfg,proposed,baseline,before,manifest,adapter
+
+    def test_interrupted_route_transition_recovers_exact_prior_state(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)/'home';i.mkdir()
+            cfg,proposed,baseline,before,manifest,a=self.recovery_fixture(i)
+            stopped={'uptime-kuma':{'id':'a'*64,'running':False}}
+            running={'uptime-kuma':{'id':'a'*64,'running':True}}
+            with patch.object(route,'adapter',return_value=a),patch.object(
+                    route,'desired',return_value=(proposed,self.small)),patch.object(
+                    route,'reconcile') as reconcile,patch.object(route,'verify_backends'),patch(
+                    'service_lifecycle.rows',side_effect=[stopped,running]),patch(
+                    'service_lifecycle.definitions',return_value={'uptime-kuma':{}}),patch(
+                    'service_lifecycle.dependency_check'),patch(
+                    'service_lifecycle.execute') as execute,patch(
+                    'service_lifecycle.publish') as publish:
+                self.assertEqual(route.recover_pending(i),{'state':'recovered','group':'monitor'})
+            execute.assert_called_once_with(i,'start','uptime-kuma',timeout=180)
+            reconcile.assert_called_once_with(a,self.host,{**self.full},{**self.full})
+            publish.assert_not_called()
+            self.assertFalse((i/route.PENDING).exists())
+            self.assertEqual(disabled(i),set())
+            self.assertEqual(route.read(i,route.JOURNAL),before)
+            self.assertEqual(route.read(i/route.ORIGINS,'dashboard.json'),baseline)
+            self.assertEqual(route.read(i/route.ORIGINS,'manifest.json'),manifest)
+
+    def test_failed_route_recovery_fails_closed_and_keeps_journal(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root)/'home';i.mkdir()
+            cfg,proposed,baseline,before,manifest,a=self.recovery_fixture(i)
+            stopped={'uptime-kuma':{'id':'a'*64,'running':False}}
+            running={'uptime-kuma':{'id':'a'*64,'running':True}}
+            with patch.object(route,'adapter',return_value=a),patch.object(
+                    route,'desired',return_value=(proposed,self.small)),patch.object(
+                    route,'reconcile',side_effect=[ValueError('route unavailable'),None]) as reconcile,patch.object(
+                    route,'verify_backends'),patch(
+                    'service_lifecycle.rows',side_effect=[stopped,running,running,stopped]),patch(
+                    'service_lifecycle.definitions',return_value={'uptime-kuma':{}}),patch(
+                    'service_lifecycle.dependency_check'),patch(
+                    'service_lifecycle.execute') as execute,patch(
+                    'service_lifecycle.publish') as publish:
+                with self.assertRaisesRegex(ValueError,'route unavailable'):
+                    route.recover_pending(i)
+            self.assertTrue((i/route.PENDING).exists())
+            self.assertEqual(disabled(i),{'monitor'})
+            self.assertEqual(execute.call_args.args[1:4],('stop','--timeout','20'))
+            publish.assert_called_once_with(i,proposed)
+            self.assertEqual(reconcile.call_count,2)
