@@ -186,3 +186,22 @@ class RouteTests(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError,'changed outside'):
                     route.reconcile_dns_install_env(i,state)
             adapter.assert_not_called()
+
+    def test_native_profile_fields_do_not_change_unrelated_origins(self):
+        base='COMPOSE_PROFILES=monitor\nTASK_URL=http://127.0.0.1:8010/\nTASK_REGISTRATION=false\nMUSIC_HTTPS=false\n'
+        current=base.replace('MUSIC_HTTPS=false','MUSIC_HTTPS=true')
+        for group in ('photos','files','monitor','tasks'):
+            selected='monitor,'+group
+            values,baseline=route.profile_values(group,{'COMPOSE_PROFILES':selected},
+                    {'tasks':{'url':'https://private.example.test:444'}})
+            actual=route._profile_patch(current,values)
+            rollback=route._profile_patch(base,baseline)
+            self.assertIn('MUSIC_HTTPS=true',actual)
+            self.assertIn('MUSIC_HTTPS=false',rollback)
+            self.assertIn('COMPOSE_PROFILES='+selected,actual)
+            self.assertIn('COMPOSE_PROFILES='+selected,rollback)
+            self.assertIn('TASK_URL=http://127.0.0.1:8010/',rollback)
+            if group=='tasks':
+                self.assertIn('TASK_URL=https://private.example.test:444/',actual)
+                self.assertIn('TASK_REGISTRATION=false',actual)
+            else:self.assertIn('TASK_URL=http://127.0.0.1:8010/',actual)

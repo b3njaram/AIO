@@ -17,6 +17,7 @@ ROOT = Path(__file__).resolve().parent
 JOURNAL = '.private-serve.json'
 PENDING = '.service-route-pending.json'
 ORIGINS = '.private-origins'
+ROUTED_NEW_GROUPS={'dns','photos','monitor','tasks','files'}
 
 
 def adapter():
@@ -57,8 +58,26 @@ def _dns_profile_patch(raw,values):
     return ''.join(k+'='+values.get(k,v)+'\n' for k,v in old.items())
 
 
+def _profile_patch(raw,values):
+    old=_env_lines(raw)
+    if not values.keys()<=old.keys() or not values.keys()<={'COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT','TASK_URL','TASK_REGISTRATION'}:
+        raise ValueError('Frozen native profile fields unavailable')
+    return ''.join(k+'='+values.get(k,v)+'\n' for k,v in old.items())
+
+
+def profile_values(group,e,target):
+    result={'COMPOSE_PROFILES':e['COMPOSE_PROFILES']}
+    baseline=dict(result)
+    if group=='dns':
+        result.update(DNS_PASSWORD=e['DNS_PASSWORD'],DNS_LISTEN_PORT=e['DNS_LISTEN_PORT'])
+        baseline.update(result)
+    elif group=='tasks':
+        result.update(TASK_URL=target['tasks']['url']+'/',TASK_REGISTRATION='false')
+    return result,baseline
+
+
 def prepare_dns_install_env(i,e,cfg,state):
-    """Extend the original route rollback baseline only by native DNS fields.
+    """Extend the original route baseline only by approved native profile fields.
 
     The pending installation stores private before/after bytes. Ordinary
     backup/update remains blocked until these writes and route publication finish.
@@ -67,45 +86,55 @@ def prepare_dns_install_env(i,e,cfg,state):
     from service_lifecycle import save,PENDING as INSTALL_PENDING
     a,before,manifest,_=check(i,env(i),cfg)
     from service_lifecycle import entries
-    desired(i,e,cfg,'dns',True,entries('dns',e),a,before)
+    group=state['group']
+    if group not in ROUTED_NEW_GROUPS:raise ValueError('Unsupported routed installation group')
+    _,target=desired(i,e,cfg,group,True,entries(group,e),a,before)
     old=read_record(i/'.env',private=True).decode()
     base=read_record(i/ORIGINS/'.env',private=True).decode()
-    values={k:e[k] for k in ('COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT')}
-    new=_dns_profile_patch(old,values);new_base=_dns_profile_patch(base,values)
+    values,baseline_values=profile_values(group,e,target)
+    new=_profile_patch(old,values);new_base=_profile_patch(base,baseline_values)
     state['route_env']={'old':old,'new':new,'base':base,'new_base':new_base,'manifest':manifest}
     save(i,INSTALL_PENDING,state)
     reconcile_dns_install_env(i,state)
+    return _env_lines(new)
 
 
 def reconcile_dns_install_env(i,state):
     from service_lifecycle import save,PENDING as INSTALL_PENDING
     journal=state.get('route_env')
     if journal is None:return
-    if state.get('group')!='dns' or state.get('routed') is not True or set(journal)!={
+    group=state.get('group')
+    if group not in ROUTED_NEW_GROUPS or state.get('routed') is not True or set(journal)!={
             'old','new','base','new_base','manifest'}:
-        raise ValueError('Invalid routed DNS installation journal')
+        raise ValueError('Invalid routed native installation journal')
     old,new,base,new_base=(journal[k] for k in ('old','new','base','new_base'))
     if not all(isinstance(x,str) for x in (old,new,base,new_base)):
-        raise ValueError('Invalid routed DNS environment bytes')
-    values={k:_env_lines(new)[k] for k in ('COMPOSE_PROFILES','DNS_PASSWORD','DNS_LISTEN_PORT')}
-    if (new!=_dns_profile_patch(old,values) or new_base!=_dns_profile_patch(base,values)
-            or set(values['COMPOSE_PROFILES'].split(','))!=set(state['profiles'])|{'dns'}
-            or values['DNS_LISTEN_PORT']!='1053'):
-        raise ValueError('Routed DNS environment change differs from the selected profile')
+        raise ValueError('Invalid routed native environment bytes')
+    environment=_env_lines(new)
+    if (set(environment['COMPOSE_PROFILES'].split(','))!=set(state['profiles'])|{group}
+            or group=='dns' and environment['DNS_LISTEN_PORT']!='1053'):
+        raise ValueError('Routed native environment change differs from the selected profile')
     previous=journal['manifest']
     if (not isinstance(previous,dict) or set(previous)!={'.env','dashboard.json'}
             or previous['.env']!=digest(old.encode())
             or previous['dashboard.json']!=digest(read_record(i/'dashboard.json'))):
-        raise ValueError('Routed DNS origin baseline differs')
+        raise ValueError('Routed native origin baseline differs')
     target={**previous,'.env':digest(new.encode())}
     if (read_record(i/'.env',private=True).decode() not in (old,new)
             or read_record(i/ORIGINS/'.env',private=True).decode() not in (base,new_base)
             or read(i/ORIGINS,'manifest.json') not in (previous,target)):
-        raise ValueError('Routed DNS files changed outside the transaction')
+        raise ValueError('Routed native files changed outside the transaction')
     # Never resume origin writes on a different host or an altered Serve plan.
     a=adapter();before=read(i,JOURNAL)
     cfg=json.loads(read_record(i/'dashboard.json'))
-    plan=route_plan(i,_env_lines(new),cfg,before,a)
+    if group=='tasks':
+        from service_lifecycle import entries
+        _,new_plan=desired(i,environment,cfg,group,True,entries(group,environment),a,before)
+    else:new_plan={}
+    values,base_values=profile_values(group,environment,new_plan)
+    if new!=_profile_patch(old,values) or new_base!=_profile_patch(base,base_values):
+        raise ValueError('Unexpected private profile or origin change')
+    plan=route_plan(i,environment,cfg,before,a)
     if plan!=before['routes']:raise ValueError('Private route inventory changed')
     host=json.loads(a.output('tailscale','status','--json'))
     if host.get('BackendState')!='Running' or a.hostname(host['Self']['DNSName'])!=before['host']:

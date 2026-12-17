@@ -188,3 +188,27 @@ class ServiceLifecycleTests(unittest.TestCase):
             life.publish(i,cfg)
         self.assertEqual(rows.call_count,3)
         sleep.assert_called_once_with(2)
+
+    def test_staged_private_owner_setup_only_for_pending_group(self):
+        i=Path('/unused')
+        cfg={'apps':[]}
+        state={'group':'photos','routed':True,'phase':'onboarding'}
+        request={'action':'configure-service','group':'photos','consent':True,
+                 'username':'owner','email':'owner@example.test','password':'long-password'}
+        with patch.object(life,'pending',return_value=state), patch.object(life,'context',return_value=({},cfg,{},'private')), patch.object(life,'existing_native_allowed',return_value=False), patch.object(life,'existing_routed_allowed',return_value=True), patch.object(life,'disabled',return_value=set()), patch.object(life,'account_status',return_value={}), patch.object(life,'configure') as configure, patch.object(life,'finish_routed_install') as finish, patch.object(life,'env',return_value={}), patch.object(life,'verify_others'), patch.object(Path,'unlink'):
+            with self.assertRaises(ValueError):
+                life.handle(i,{**request,'group':'monitor'})
+            configure.assert_not_called()
+            finish.assert_not_called()
+            self.assertEqual(life.handle(i,request),{'state':'configured','group':'photos'})
+            configure.assert_called_once_with(i,'photos',request)
+            finish.assert_called_once_with(i,'photos',{},cfg,state)
+
+    def test_private_publication_fails_before_power_without_verified_account(self):
+        i=Path('/unused')
+        cfg={'apps':[]}
+        with patch('service_routes.check',return_value=(None,{},None,None)), patch('service_routes.require_onboarded',side_effect=ValueError('owner needed')), patch.object(life,'execute') as execute, patch.object(life,'publish') as publish:
+            with self.assertRaisesRegex(ValueError,'owner needed'):
+                life.finish_routed_install(i,'photos',{},cfg,{})
+            execute.assert_not_called()
+            publish.assert_not_called()

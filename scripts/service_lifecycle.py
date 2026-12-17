@@ -28,7 +28,7 @@ PENDING = '.service-install-pending.json'
 from service_disabled import GROUPS, PROVIDERS, read as disabled, write as set_disabled
 import service_retained as retained
 SOURCE = {'music': 'navidrome', 'movies': 'movies'}
-PHASES = ('prepared', 'created', 'initialized', 'started')
+PHASES = ('prepared', 'created', 'initialized', 'started','onboarding')
 MIN_DATA_FREE = 1024**3
 MIN_DOCKER_FREE = 2 * 1024**3
 
@@ -46,9 +46,12 @@ def pending(i):
     if (not isinstance(state, dict) or set(state) not in (fields,fields|{'routed','route_env'}) or
             state['group'] not in GROUPS or state['phase'] not in PHASES):
         raise ValueError('Invalid service transaction; review locally')
-    if 'routed' in state and (state['routed'] is not True or state['group']!='dns' or
+    from service_routes import ROUTED_NEW_GROUPS
+    if 'routed' in state and (state['routed'] is not True or state['group'] not in ROUTED_NEW_GROUPS or
             state['route_env'] is not None and not isinstance(state['route_env'],dict)):
         raise ValueError('Invalid routed installation transaction')
+    if state['phase']=='onboarding' and not state.get('routed'):
+        raise ValueError('Invalid private onboarding transaction')
     if (not isinstance(state['profiles'], list) or
             not set(state['profiles']) <= GROUPS.keys() or state['group'] in state['profiles'] or
             not isinstance(state['existing'], dict) or
@@ -138,9 +141,8 @@ def existing_routed_allowed(i,e,cfg):
 
 
 def routed_install_allowed(i,e,cfg,release,group):
-    # New DNS is special: it has a validated independent password and no
-    # public-origin account bootstrap. Other native apps still require review.
-    if group!='dns' or set(release)!={'aio_commit','customer_patch_version','source_pins'} or release.get('customer_patch_version')!=VERSION or not re.fullmatch('[a-f0-9]{40}',release.get('aio_commit','')):
+    from service_routes import ROUTED_NEW_GROUPS
+    if group not in ROUTED_NEW_GROUPS or set(release)!={'aio_commit','customer_patch_version','source_pins'} or release.get('customer_patch_version')!=VERSION or not re.fullmatch('[a-f0-9]{40}',release.get('aio_commit','')):
         return False
     if any((i/n).exists() or (i/n).is_symlink() for n in (
             'deployment/recovery-images.json','deployment/pilot-media.json',
@@ -179,14 +181,15 @@ def catalog(i):
     config_pending=config_marker.exists() or config_marker.is_symlink()
     from service_provider import catalog as provider_catalog
     providers=provider_catalog(i,e,cfg)
-    routed_dns=routed_install_allowed(i,e,cfg,release,'dns') or bool(state and state.get('routed'))
+    from service_routes import ROUTED_NEW_GROUPS
+    routed_native=routed_install_allowed(i,e,cfg,release,'dns')
     return {'blocked': reason, 'existing_allowed': existing_native_allowed(i,e,cfg) or existing_routed_allowed(i,e,cfg), 'pending': state['group'] if state else None,
             'phase': state['phase'] if state else None,'route_pending':route_pending,'config_pending':config_pending,
             'services': [{'id': k, 'installed': k in installed,
                           'listed': bool(ids(k) & shown), 'disabled': k in stopped, 'uninstalled': k in removed,
                           'account': accounts.get(k, 'pending') if k != 'dns' else 'native',
                           'configurable': k != 'dns',
-                          'routed_install_allowed': k=='dns' and routed_dns,
+                          'routed_install_allowed': k in ROUTED_NEW_GROUPS and (routed_native or bool(state and state.get('routed') and state['group']==k)),
                           'dns_password_needed': k == 'dns' and k not in installed}
                          for k in GROUPS]+providers}
 
@@ -427,9 +430,9 @@ def install(i, group, e, cfg, release, state, dns_password):
     if state.get('routed'):
         from service_routes import prepare_dns_install_env
         if profiles(env(i))!=selected:
-            prepare_dns_install_env(i,e,cfg,state)
+            e=prepare_dns_install_env(i,e,cfg,state)
         elif env(i)!=e:
-            raise ValueError('Routed DNS environment differs from resumed profile')
+            raise ValueError('Routed application environment differs from resumed profile')
     else:
         atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
     members = sorted(GROUPS[group])
@@ -453,7 +456,7 @@ def install(i, group, e, cfg, release, state, dns_password):
             initialize(i)
         state['phase'] = 'initialized'
         save(i, PENDING, state)
-    if state['phase'] in ('initialized', 'started'):
+    if state['phase'] in ('initialized', 'started','onboarding'):
         # A paused incomplete install stays disabled across ordinary startup.
         set_disabled(i, disabled(i)-{group})
         execute(i, 'up', '-d', '--no-recreate', '--no-build', '--pull', 'never', *members)
@@ -472,26 +475,46 @@ def install(i, group, e, cfg, release, state, dns_password):
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
     if state.get('routed'):
-        from service_routes import check, transition
-        # Publication follows authenticating Pi-hole and verifying the
-        # registered private backend. If it fails the route stays removed.
-        if any(a['id']==group for a in cfg['apps']):
-            check(i,e,cfg)
-            if group in disabled(i):raise ValueError('Published DNS group is disabled')
-        else:
-            set_disabled(i,disabled(i)|{group})
-            execute(i,'stop','--timeout','20',*members,timeout=180)
-            def power(start):
-                execute(i,'start' if start else 'stop',*members,timeout=180)
-                actual=rows(i)
-                if any(n not in actual or actual[n]['id']!=after[n]['id'] or actual[n]['running']!=start for n in members):
-                    raise ValueError('DNS container state differs')
-            transition(i,e,cfg,group,True,entries(group,e),power,lambda value:publish(i,value))
+        if group!='dns' and account_status(i).get(group)!='verified':
+            state['phase']='onboarding'
+            save(i,PENDING,state)
+            # Running only on loopback and absent from the private launcher.
+            return {'state':'awaiting-owner','group':group,'account_setup_required':True}
+        finish_routed_install(i,group,e,cfg,state)
     else:
         publish(i, proposed)
     verify_others(i, state)
     (i / PENDING).unlink()
-    return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns'}
+    return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns' and not state.get('routed')}
+
+
+def finish_routed_install(i,group,e,cfg,state):
+    from service_routes import check, transition, desired, require_onboarded
+    a,before,_,_=check(i,e,cfg)
+    if ids(group)<={row['id'] for row in cfg['apps']}:
+        if group in disabled(i):raise ValueError('Published application is disabled')
+        return
+    require_onboarded(i,group)
+    _,plan=desired(i,e,cfg,group,True,entries(group,e),a,before)
+    if group=='files':
+        import nextcloud_origin
+        name=i/'.nextcloud-origin.json'
+        if not name.exists() and not name.is_symlink():
+            try:nextcloud_origin.prepare(i,plan['files']['url'])
+            except (OSError,ValueError,subprocess.SubprocessError):
+                nextcloud_origin.rollback(i)
+                raise
+        else:nextcloud_origin.verify(i,plan['files']['url'])
+    members=sorted(GROUPS[group]);current=verify_others(i,state)
+    if not set(members)<=current.keys():raise ValueError('Incomplete private application group')
+    set_disabled(i,disabled(i)|{group})
+    execute(i,'stop','--timeout','20',*members,timeout=180)
+    def power(start):
+        execute(i,'start' if start else 'stop',*members,timeout=180)
+        actual=rows(i)
+        if any(n not in actual or actual[n]['id']!=current[n]['id'] or actual[n]['running']!=start for n in members):
+            raise ValueError('Private application container state differs')
+    transition(i,e,cfg,group,True,entries(group,e),power,lambda value:publish(i,value))
 
 
 def pause_install(i, group, cfg, state):
@@ -514,7 +537,7 @@ def pause_install(i, group, cfg, state):
         publish(i, proposed)
     # The pending journal intentionally stays present: partial images, sources
     # and volumes are not erased or silently adopted by a future installation.
-    if state['phase'] == 'started':
+    if state['phase'] in ('started','onboarding'):
         save(i, PENDING, {**state, 'phase': 'initialized'})
     return {'state': 'paused', 'group': group}
 
@@ -711,6 +734,16 @@ def handle(i, request):
             raise
     if action == 'pause-service-install':
         return pause_install(i, group, cfg, state)
+    if (action=='configure-service' and state and state.get('routed') and
+            state['group']==group and state['phase']=='onboarding'):
+        if not all(isinstance(request[k],str) for k in ('username','email','password')):
+            raise ValueError('Invalid account inputs')
+        if group in disabled(i):raise ValueError('Resume the installation before onboarding')
+        if account_status(i).get(group)!='verified':configure(i,group,request)
+        finish_routed_install(i,group,env(i),cfg,state)
+        verify_others(i,state)
+        (i/PENDING).unlink()
+        return {'state':'configured','group':group}
     if state or group not in profiles(e):
         raise ValueError('Complete installation before managing this service')
     if action == 'uninstall-service':
