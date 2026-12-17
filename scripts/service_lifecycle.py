@@ -474,6 +474,9 @@ def install(i, group, e, cfg, release, state, dns_password):
         if attempt == 59:
             raise ValueError('Application health not verified; resume after review')
         time.sleep(2)
+    # Some frozen app images have no Docker healthcheck, so a running
+    # process alone can race its listener or database migrations.
+    wait_application_ready(e,group)
     proposed = {**cfg, 'apps': [a for a in cfg['apps'] if a['id'] not in ids(group)]
                 + entries(group, e)}
     if state.get('routed'):
@@ -489,6 +492,13 @@ def install(i, group, e, cfg, release, state, dns_password):
     verify_others(i, state)
     (i / PENDING).unlink()
     return {'state': 'installed', 'group': group, 'account_setup_required': group != 'dns' and not state.get('routed')}
+
+
+def wait_application_ready(e,group):
+    from service_configuration import test
+    from pilot_options import wait_ready
+    if not wait_ready(lambda:test(e,group)['state'] in ('reachable','login-required'),attempts=40):
+        raise ValueError('Application endpoint not ready; resume after review')
 
 
 def staged_account_ready(i,group):

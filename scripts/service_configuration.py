@@ -13,7 +13,7 @@ from service_disabled import GROUPS, PROVIDERS, read as disabled
 PROBES = {
     'music': ('MUSIC_PORT','/api/status'), 'movies': ('MOVIE_PORT','/'),
     'photos': ('PHOTO_PORT','/api/server/ping'), 'files': ('CLOUD_PORT','/status.php'),
-    'passwords': ('VAULT_PORT','/alive'), 'tasks': ('TASK_PORT','/'),
+    'passwords': ('VAULT_PORT','/alive'), 'tasks': ('TASK_PORT','/api/v1/info'),
     'dns': ('DNS_WEB_PORT','/admin/'), 'monitor': ('MONITOR_PORT','/'),
 }
 CONFIGURATION = {

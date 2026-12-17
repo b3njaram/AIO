@@ -212,3 +212,11 @@ class ServiceLifecycleTests(unittest.TestCase):
                 life.finish_routed_install(i,'photos',{},cfg,{})
             execute.assert_not_called()
             publish.assert_not_called()
+
+    def test_application_readiness_retries_listener_after_container_start(self):
+        with patch('service_configuration.test',side_effect=[{'state':'unreachable'},{'state':'reachable'}]) as probe, patch('pilot_options.time.sleep'):
+            life.wait_application_ready({},'tasks')
+        self.assertEqual(probe.call_count,2)
+        with patch('service_configuration.test',return_value={'state':'unreachable'}), patch('pilot_options.time.sleep'):
+            with self.assertRaisesRegex(ValueError,'endpoint not ready'):
+                life.wait_application_ready({},'tasks')

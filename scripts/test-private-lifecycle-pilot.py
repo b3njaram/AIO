@@ -8,6 +8,7 @@ real; TLS and tailnet ACL qualification are separate physical-appliance gates.
 import json
 import subprocess
 import sys
+import urllib.request
 from pathlib import Path
 from unittest.mock import patch
 
@@ -96,6 +97,12 @@ def main(i):
         assert accounts(i)['tasks']=='verified' and 'tasks' not in disabled(i)
         original_intact()
         routes.check(i,env(i),life.record(i,'dashboard.json'))
+        # Verify the owner is present in the actual retained Vikunja database,
+        # not only in Jobbi's account-progress metadata.
+        url='http://127.0.0.1:'+env(i)['TASK_PORT']+'/api/v1/login'
+        request=urllib.request.Request(url,data=json.dumps({'username':'fixtureowner','password':'Fixture-pass-12345'}).encode(),headers={'Content-Type':'application/json'})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request,timeout=15) as response:
+            assert response.status==200 and json.load(response).get('token')
     print('PASS real Docker private lifecycle, staged onboarding, failed route rollback and retained reinstall; simulated Serve only')
 
 if __name__=='__main__':
