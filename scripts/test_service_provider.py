@@ -104,13 +104,13 @@ class ProviderTests(unittest.TestCase):
                 with patch.object(provider,'overlay',return_value={'services':{name:{} for name in members}}), \
                         patch('service_lifecycle.execute') as execute, \
                         patch('service_lifecycle.rows',return_value=rows), \
-                        patch('provisioning_retry.run_network',side_effect=fail_at_build):
+                        patch('provisioning_retry.run_network',side_effect=fail_at_build),patch.object(provider,'stop_pending_provider') as stop:
                     with self.assertRaisesRegex(ValueError,'injected build failure'):
                         provider.resume(i,{'COMPOSE_PROFILES':'music'},group)
                 self.assertEqual(provider.state(i),{'group':group,'phase':'review'})
                 self.assertEqual(read(i),{group})
                 self.assertEqual(secret.read_text(),'fixture-only-retained')
-                self.assertTrue(any(c.args[1]=='stop' for c in execute.call_args_list))
+                stop.assert_called_once_with(i,group)
                 if group=='invidious':
                     self.assertEqual(calls[0][1],'Resume pinned companion pull')
                     self.assertEqual(calls[1][1],'Resume pinned Invidious build')
@@ -140,3 +140,38 @@ class ProviderTests(unittest.TestCase):
         with patch('service_lifecycle.rows',return_value=row),patch('service_lifecycle.execute') as execute:
             provider._power(Path('/unused'),'soulseek',True)
         execute.assert_not_called()
+
+    def test_provider_restore_overlay_contains_only_previous_services_and_exact_image(self):
+        import json
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);(i/'deployment').mkdir()
+            env={k:'' for k in provider.MUSIC_KEYS};env['INVIDIOUS_URL']='disabled'
+            old={'image':'sha256:'+'a'*64,'environment':env,'overlay':{'services':{}}}
+            provider.write(i,'soulseek','review',music=old)
+            value=provider.rollback_overlay(old)
+            self.assertEqual(set(value['services']),{'jobbi-music'})
+            self.assertEqual(value['services']['jobbi-music']['image'],'jobbi-provider-rollback:'+'a'*64)
+            p=i/provider.ROLLBACK;p.write_text(json.dumps(value));p.chmod(0o600)
+            provider.verify_rollback_overlay(i)
+            value['services']['unrelated']={}
+            p.write_text(json.dumps(value))
+            with self.assertRaises(ValueError):provider.verify_rollback_overlay(i)
+
+    def test_provider_failure_stops_only_selected_exact_container(self):
+        i=Path('/unused');before={'slskd':{'running':True,'id':'a'*64},'jobbi-music':{'running':True,'id':'b'*64}}
+        after={**before,'slskd':{**before['slskd'],'running':False}}
+        with patch('service_lifecycle.rows',side_effect=[before,after]),patch.object(provider.subprocess,'run') as stop:
+            provider.stop_pending_provider(i,'soulseek')
+        self.assertEqual(stop.call_args.args[0],['docker','stop','--time','20','a'*64])
+
+    def test_resume_routed_invidious_rebuilds_music_adapter(self):
+        with tempfile.TemporaryDirectory() as root:
+            i=Path(root);provider.write(i,'invidious','review');write(i,{'invidious'})
+            config={'services':{name:{} for name in PROVIDERS['invidious']}}
+            config['services']['jobbi-music']={'environment':{'JOBBI_LOCAL_INVIDIOUS':'true'}}
+            with patch.object(provider,'overlay',return_value=config),patch('service_lifecycle.execute'),patch('provisioning_retry.run_network') as network,patch('pilot_options.wait_ready',return_value=True),patch.object(provider,'publish_provider_route') as publish:
+                self.assertEqual(provider.resume(i,{},'invidious')['state'],'installed')
+            self.assertTrue(any(c.args[0][-2:]==['build','jobbi-music'] for c in network.call_args_list))
+            self.assertIn('jobbi-music',network.call_args.args[0])
+            publish.assert_called_once_with(i,{},'invidious')
+            self.assertEqual(read(i),set())

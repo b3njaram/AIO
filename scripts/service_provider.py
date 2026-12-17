@@ -8,6 +8,7 @@ import json
 import os
 import re
 import subprocess
+import copy
 from pathlib import Path
 from types import SimpleNamespace
 from active_instance import env
@@ -17,6 +18,9 @@ import service_retained as retained
 
 ROOT=Path(__file__).resolve().parent
 PENDING='.service-provider-pending.json'
+ROLLBACK='deployment/service-provider-rollback.json'
+MUSIC_KEYS=('SLSKD_URL','SLSKD_API_KEY','JOBBI_LOCAL_SOULSEEK',
+            'JOBBI_LOCAL_INVIDIOUS','JOBBI_INVIDIOUS_PUBLIC_ORIGIN','INVIDIOUS_URL','INVIDIOUS_BACKUPS')
 APP_ROWS={
     'soulseek':{'id':'soulseek','name':'Soulseek','en':'Messages, transfers and shared files',
                 'es':'Mensajes, transferencias y archivos compartidos'},
@@ -28,13 +32,107 @@ APP_ROWS={
 def state(i):
     try:result=json.loads(read_record(i/PENDING,private=True))
     except FileNotFoundError:return None
-    if set(result)!={'group','phase'} or result['group'] not in PROVIDERS or result['phase'] not in ('prepared','review'):
+    if (not isinstance(result,dict) or set(result) not in ({'group','phase'},{'group','phase','music'})
+            or result['group'] not in PROVIDERS or result['phase'] not in ('prepared','review')):
         raise ValueError('Invalid provider transaction')
+    if 'music' in result:
+        music=result['music']
+        if (not isinstance(music,dict) or set(music)!={'image','environment','overlay'}
+                or not isinstance(music['image'],str) or not retained.ID.fullmatch(music['image'])
+                or not isinstance(music['environment'],dict) or set(music['environment'])!=set(MUSIC_KEYS)
+                or any(not isinstance(v,str) or len(v)>1024 or any(ord(c)<32 for c in v) for v in music['environment'].values())
+                or not isinstance(music['overlay'],dict) or set(music['overlay']) not in ({'services'},{'services','volumes'})):
+            raise ValueError('Invalid provider music recovery state')
     return result
 
 
-def write(i,group,phase):
-    atomic_record(i/PENDING,json.dumps({'group':group,'phase':phase}).encode(),0o600)
+def write(i,group,phase,music=None):
+    if music is None:
+        previous=state(i)
+        if previous and previous['group']==group:music=previous.get('music')
+    record={'group':group,'phase':phase}
+    if music is not None:record['music']=music
+    atomic_record(i/PENDING,json.dumps(record).encode(),0o600)
+
+
+def music_runtime(row):
+    ident=row['id']
+    image=retained.image_id(ident)
+    raw=json.loads(subprocess.check_output(
+        ['docker','inspect','--format','{{json .Config.Env}}',ident],
+        text=True,stderr=subprocess.DEVNULL,timeout=30))
+    values=dict(x.split('=',1) for x in raw if '=' in x)
+    return {'image':image,'environment':{key:values.get(key,'') for key in MUSIC_KEYS}}
+
+
+def rollback_overlay(music):
+    previous=copy.deepcopy(music['overlay'])
+    definition=previous['services'].setdefault('jobbi-music',{})
+    definition['image']='jobbi-provider-rollback:'+music['image'][7:]
+    definition.setdefault('environment',{}).update({
+        key:value.replace('$','$$') for key,value in music['environment'].items()})
+    return previous
+
+
+def retain_music_image(image):
+    if not retained.ID.fullmatch(image):raise ValueError('Invalid original music image')
+    tag='jobbi-provider-rollback:'+image[7:]
+    subprocess.run(['docker','tag',image,tag],check=True,
+                   stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=30)
+    if subprocess.check_output(['docker','image','inspect','--format','{{.Id}}',tag],text=True,timeout=30).strip()!=image:
+        raise ValueError('Retained music image identity differs')
+
+
+def verify_rollback_overlay(i):
+    record=state(i)
+    if not record or 'music' not in record or record['phase']!='review':
+        raise ValueError('Provider rollback overlay has no matching transaction')
+    actual=json.loads(read_record(i/ROLLBACK,private=True))
+    if actual!=rollback_overlay(record['music']):
+        raise ValueError('Provider rollback overlay differs from its private record')
+
+
+def restore_music(i,group):
+    """Restore the previous exact music image and provider environment.
+
+    The failed provider's source, overlay and credentials are retained for resume.
+    Ordinary ctl starts use the previous overlay until the owner resumes.
+    """
+    from service_lifecycle import rows,execute
+    from service_configuration import test
+    from pilot_options import wait_ready
+    from private_origins import atomic_write
+    record=state(i)
+    if not record or record['group']!=group or 'music' not in record:return
+    music=record['music']
+    retain_music_image(music['image'])
+    atomic_write(i/ROLLBACK,json.dumps(rollback_overlay(music)).encode(),0o600)
+    current=rows(i)
+    wanted={key:music[key] for key in ('image','environment')}
+    if ('jobbi-music' not in current or not current['jobbi-music']['running'] or
+            music_runtime(current['jobbi-music'])!=wanted):
+        execute(i,'up','-d','--no-deps','--force-recreate','--no-build','--pull','never','jobbi-music',timeout=180)
+    after=rows(i)
+    if (not after.get('jobbi-music',{}).get('running') or
+            music_runtime(after['jobbi-music'])!=wanted or
+            any(name not in after or after[name]['id']!=row['id'] for name,row in current.items() if name!='jobbi-music') or
+            not wait_ready(lambda:test(env(i),'music')['state']=='reachable')):
+        raise ValueError('Previous Jobbi Music runtime could not be verified')
+
+
+def stop_pending_provider(i,group):
+    # A partial overlay might not parse. Stop only exact containers discovered
+    # by the existing project/service snapshot, never arbitrary names or data.
+    from service_lifecycle import rows
+    before=rows(i)
+    selected={k:before[k]['id'] for k in PROVIDERS[group]&before.keys() if before[k]['running']}
+    if any(not re.fullmatch('[a-f0-9]{64}',ident) for ident in selected.values()):
+        raise ValueError('Invalid provider container identity')
+    if selected:subprocess.run(['docker','stop','--time','20',*sorted(selected.values())],
+                               check=True,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=180)
+    after=rows(i)
+    if any(k not in after or after[k]['id']!=ident or after[k]['running'] for k,ident in selected.items()):
+        raise ValueError('Failed provider containers could not be stopped')
 
 
 def eligible(i,e,cfg):
@@ -251,6 +349,8 @@ def install(i,e,group,network_credentials=None):
     existing_media(i/'deployment/pilot-media.json',i/'data/pilot-media',group=='soulseek',group=='invidious')
     before=rows(i)
     if not before.get('jobbi-music',{}).get('running'):raise ValueError('Jobbi Music must be running')
+    music={**music_runtime(before['jobbi-music']),'overlay':overlay(i)}
+    retain_music_image(music['image'])
     routed=(i/'.private-serve.json').is_file()
     route_context=None;public_origin=None
     if routed:
@@ -265,7 +365,7 @@ def install(i,e,group,network_credentials=None):
     if group=='invidious' and (manifest.is_symlink() or not manifest.is_file()):raise ValueError('Frozen provider pin missing')
     spec=importlib.util.spec_from_file_location('managed_provider_builder',ROOT/'pilot-media.py')
     module=importlib.util.module_from_spec(spec);spec.loader.exec_module(module)
-    write(i,group,'prepared')
+    write(i,group,'prepared',music=music)
     try:
         module.apply_provider(i,e,SimpleNamespace(soulseek=group=='soulseek',
                              invidious_manifest=manifest if group=='invidious' else None),
@@ -283,10 +383,8 @@ def install(i,e,group,network_credentials=None):
         # a duplicate network account; an incomplete build is held for review.
         write(i,group,'review')
         set_disabled(i,disabled(i)|{group})
-        try:
-            existing=PROVIDERS[group]&rows(i).keys()
-            if existing:execute(i,'stop','--timeout','20',*sorted(existing),timeout=180)
-        except (OSError,ValueError,subprocess.SubprocessError):pass
+        try:stop_pending_provider(i,group)
+        finally:restore_music(i,group)
         raise
     return {'state':'installed','group':group,'account_setup_required':False}
 
@@ -298,12 +396,25 @@ def resume(i,e,group):
     import sys
     p=state(i)
     if not p or p['group']!=group:raise ValueError('Select the pending provider transaction')
-    config=overlay(i,allow_pending=True)
+    try:config=overlay(i,allow_pending=True)
+    except (OSError,ValueError,KeyError,TypeError):
+        write(i,group,'review')
+        set_disabled(i,disabled(i)|{group})
+        try:stop_pending_provider(i,group)
+        finally:restore_music(i,group)
+        raise
     members=PROVIDERS[group]
     if not members<=config['services'].keys():
+        write(i,group,'review')
+        set_disabled(i,disabled(i)|{group})
+        try:stop_pending_provider(i,group)
+        finally:restore_music(i,group)
         raise ValueError('Partial provider preparation requires review; credentials retained')
     ctl=['bash',str(ROOT/'ctl.sh'),str(i)]
     try:
+        if (i/ROLLBACK).exists() or (i/ROLLBACK).is_symlink():
+            verify_rollback_overlay(i)
+            (i/ROLLBACK).unlink()
         execute(i,'config','--quiet',timeout=120)
         set_disabled(i,disabled(i)-{group})
         if group=='soulseek':
@@ -312,15 +423,20 @@ def resume(i,e,group):
         else:
             run_network(ctl+['pull','invidious-companion'],phase='Resume pinned companion pull')
             run_network(ctl+['build','invidious','invidious-db'],phase='Resume pinned Invidious build')
-            run_network(ctl+['up','-d','--no-build',*sorted(members)],phase='Resume approved provider')
+            app_env=config['services'].get('jobbi-music',{}).get('environment',{})
+            targets=sorted(members)
+            if app_env.get('JOBBI_LOCAL_INVIDIOUS')=='true':
+                run_network(ctl+['build','jobbi-music'],phase='Resume pinned music adapter build')
+                targets.append('jobbi-music')
+            run_network(ctl+['up','-d','--no-build',*targets],phase='Resume approved provider')
         if not wait_ready(lambda:probe(i,group)):raise ValueError('Provider connection not verified')
         publish_provider_route(i,e,group)
         (i/PENDING).unlink()
     except (OSError,ValueError,subprocess.SubprocessError):
         write(i,group,'review')
         set_disabled(i,disabled(i)|{group})
-        existing=members&rows(i).keys()
-        if existing:execute(i,'stop','--timeout','20',*sorted(existing),timeout=180)
+        try:stop_pending_provider(i,group)
+        finally:restore_music(i,group)
         raise
     return {'state':'installed','group':group,'account_setup_required':False}
 
@@ -404,3 +520,13 @@ def handle(i,q):
             execute(i,'stop',*sorted(members),timeout=180)
         raise
     return {'state':'restored' if show else 'retired','group':group}
+
+
+if __name__=='__main__':
+    import sys
+    try:
+        if len(sys.argv)!=3 or sys.argv[1]!='--verify-rollback-overlay':
+            raise ValueError('Unsupported provider command')
+        verify_rollback_overlay(Path(sys.argv[2]))
+    except (OSError,ValueError,KeyError,TypeError):
+        sys.exit('Invalid provider rollback overlay; review locally')

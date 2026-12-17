@@ -63,7 +63,10 @@ if [[ ! -f "$COMPOSE" ]]; then
 fi
 FILES=(-f "$COMPOSE")
 # Explicit opt-in experimental extension, never silently used by exact recovery.
-if [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
+if [[ -e "$INSTANCE/deployment/service-provider-rollback.json" || -L "$INSTANCE/deployment/service-provider-rollback.json" ]]; then
+  python3 "$ROOT/scripts/service_provider.py" --verify-rollback-overlay "$INSTANCE"
+  FILES+=(-f "$INSTANCE/deployment/service-provider-rollback.json")
+elif [[ -f "$INSTANCE/deployment/pilot-media.json" ]]; then
   if [[ -e "$INSTANCE/deployment/recovery-images.json" ]]; then
     [[ -f "$INSTANCE/.optional-recovery.json" && ! -L "$INSTANCE/.optional-recovery.json" ]] || { echo "Missing exact optional recovery journal" >&2; exit 1; }
     if [[ "$CUTOVER" != true && "${candidate_state:-}" != active ]]; then
