@@ -14,10 +14,10 @@ ADD --checksum=sha256:0c0cf3a6d15d7649fa843ab2f5991f5857bc7515d48ae8c35aa5addaf6
 ADD --checksum=sha256:18b75cb9c66c8c08bab5cacccd09013c31d3182f1e001c19d8815c5bb46e0802 https://registry.npmjs.org/glob/-/glob-10.5.0.tgz /archives/18b75cb9c66c8c08bab5cacccd09013c31d3182f1e001c19d8815c5bb46e0802.tgz
 ADD --checksum=sha256:e4df4beb99eb51d606a03ba3e07879ca320dffcad029edd9ae63876e0df773f2 https://registry.npmjs.org/qs/-/qs-6.16.2.tgz /archives/e4df4beb99eb51d606a03ba3e07879ca320dffcad029edd9ae63876e0df773f2.tgz
 
-FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS healthcheck
+FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS healthcheck
 ADD --checksum=sha256:d16fd78404ed92d7e8b61f535790f4f508d807d5d76c2d9fbb275e2cd86f3f9e https://raw.githubusercontent.com/louislam/uptime-kuma/5aa5dec425f8a955b54e150636979a6927745ec5/extra/healthcheck.go /src/healthcheck.go
 RUN --network=none CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o /out/healthcheck /src/healthcheck.go && \
-    test "$(go version -m /out/healthcheck | head -n 1 | awk '{print $2}')" = go1.27.4
+    test "$(go version -m /out/healthcheck | head -n 1 | awk '{print $2}')" = go1.27.5
 
 # Keep the full upstream release, including browser monitoring and MariaDB.
 FROM louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e

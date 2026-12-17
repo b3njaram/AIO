@@ -57,7 +57,10 @@ class Tests(unittest.TestCase):
 
     def test_slskd_keeps_update_install_and_cleanup_in_one_layer(self):
         recipe=(PATCHES/'Dockerfile.slskd').read_text()
-        block=recipe.split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        block=recipe.split('RUN set -eu;',1)[1].split('\n\nHEALTHCHECK',1)[0]
+        block='set -eu;'+block
+        subprocess.run(['sh','-n'],input=block,text=True,check=True)
+        self.assertIn('test "$ID" = ubuntu; test "$VERSION_CODENAME" = noble;',block)
         self.assertIn('export DEBIAN_FRONTEND=noninteractive',block)
         self.assertIn('apt-get "$@" update',block)
         self.assertIn('apt-get "$@" install -y --only-upgrade --no-remove --no-install-recommends',block)
@@ -193,14 +196,14 @@ class Tests(unittest.TestCase):
             for floor in floors:self.assertIn(floor,block)
         for filename in ('Dockerfile.postgres','Dockerfile.invidious'):
             self.assertIn('busybox=1.37.0-r32',(PATCHES/filename).read_text())
-        slskd=(PATCHES/'Dockerfile.slskd').read_text().split("RUN <<'SH'\n",1)[1].split('\nSH',1)[0]
+        slskd=(PATCHES/'Dockerfile.slskd').read_text().split('RUN set -eu;',1)[1].split('\n\nHEALTHCHECK',1)[0]
         self.assertIn('libc6=2.39-0ubuntu8.12',slskd)
         self.assertIn('--only-upgrade --no-remove',slskd)
-        subprocess.run(['sh','-n'],input=slskd,text=True,check=True)
+        subprocess.run(['sh','-n'],input='set -eu;'+slskd,text=True,check=True)
     def test_postgres_gosu_patched_toolchain(self):
         recipe=(PATCHES/'Dockerfile.postgres').read_text()
-        self.assertIn('FROM golang:1.27.4-alpine@sha256:70bd7ddea8b6cbe5d6943cde279d6b67feb10cc924fb9100d1d8757c1575b280 AS build',recipe)
-        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.4',recipe)
+        self.assertIn('FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS build',recipe)
+        self.assertIn('test "$(go version -m /out/gosu | head -n 1 | awk \'{print $2}\')" = go1.27.5',recipe)
         self.assertIn('RUN --network=none go build -mod=readonly',recipe)
         self.assertIn('COPY --from=build --chmod=0755 /out/gosu /usr/local/bin/gosu',recipe)
         self.assertIn('gosu postgres postgres --version',recipe)
@@ -211,7 +214,8 @@ class Tests(unittest.TestCase):
         self.assertIn('navidrome/navidrome:0.65.0@sha256:9e53a54af883627d7c4ca54a7a11c804e4b89844544eb715656fa93badce0ce4',compose)
         kuma=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
         self.assertIn('louislam/uptime-kuma:2.5.13@sha256:d4cc60d8f4f2b103425ae4206ddbb2f2cc8f01b3280c7b9f9b4f1a5dc9eb279e',kuma)
-        self.assertIn('golang:1.27.4-alpine@sha256:',kuma)
+        self.assertIn('golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d',kuma)
+        self.assertIn('= go1.27.5',kuma)
         script=(ROOT/'deploy/uptime-kuma/patch-npm.cjs').read_text()
         self.assertIn('semver.gte(old.version, row.to)',script)
         self.assertIn('semver.major(old.version) === semver.major(row.to)',script)
@@ -251,7 +255,7 @@ class Tests(unittest.TestCase):
         compose=(ROOT/'deploy/compose.yaml').read_text()
         for service,floors in {
             'nextcloud':('apache2=2.4.72-1~deb13u1','libssl3t64=3.5.10-1~deb13u1','libc6=2.41-12+deb13u6'),
-            'immich-server':('libssl3t64=3.5.10-1~deb13u1',),
+            'immich-server':('libssl3t64=3.5.10-1~deb13u1','libopenexr-3-1-30=3.2.12-1~deb13u2'),
             'immich-machine-learning':('openssl=3.5.10-1~deb13u1',),
             'navidrome':('sqlite=3.49.2-r2','dbus-libs=1.16.6-r0'),
             'prowlarr':('sqlite-libs=3.54.1-r1','krb5-libs=1.22.4-r0'),
