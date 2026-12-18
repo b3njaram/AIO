@@ -6,7 +6,7 @@ from account_email import valid as valid_email
 from active_instance import env
 from production_cutover import snapshot
 ROOT=Path(__file__).resolve().parents[1]
-RESTARTABLE={'dashboard','frontend','backend','prowlarr','torrserver','navidrome','jobbi-music','immich-server','immich-machine-learning','nextcloud','vaultwarden','vikunja','uptime-kuma','slskd','invidious','invidious-companion','pihole'}
+RESTARTABLE={'dashboard','frontend','backend','prowlarr','torrserver','navidrome','jobbi-music','jobbi-quarantine','immich-server','immich-machine-learning','nextcloud','vaultwarden','vikunja','uptime-kuma','slskd','invidious','invidious-companion','pihole'}
 MOVIES="""import fs from 'node:fs';
 import {listAccounts,createAccount,updateAccount} from './admin.js';
 import {db} from './db.js';
@@ -278,3 +278,4 @@ def handle(i,q):
         return application_power(i, q)
     if 'app' in q:return account(i,q)
     return diagnostics(i,q)
+

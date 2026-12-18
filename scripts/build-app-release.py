@@ -14,7 +14,7 @@ from release_updates import version,validate_manifest
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
 PROFILES='music,movies,photos,files,passwords,tasks,monitor,dns'
-EXPECTED={'dashboard','navidrome','jobbi-music','jobbi-social-db','jobbi-storage-agent','prowlarr','torrserver','backend','frontend','immich-server','immich-machine-learning','immich-redis','immich-db','nextcloud','nextcloud-db','vaultwarden','vikunja','vikunja-db','pihole','uptime-kuma','slskd','invidious','invidious-db','invidious-companion'}
+EXPECTED={'dashboard','navidrome','jobbi-music','jobbi-social-db','jobbi-storage-agent','jobbi-quarantine','prowlarr','torrserver','backend','frontend','immich-server','immich-machine-learning','immich-redis','immich-db','nextcloud','nextcloud-db','vaultwarden','vikunja','vikunja-db','pihole','uptime-kuma','slskd','invidious','invidious-db','invidious-companion'}
 def run(*args):subprocess.run(args,check=True)
 def out(*args):return subprocess.check_output(args,text=True).strip()
 def compatibility(path):
@@ -76,3 +76,4 @@ def main():
         a.output.write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')
         print('All',len(refs),'application images published by immutable digest. Manifest ready for draft review.')
 if __name__=='__main__':main()
+

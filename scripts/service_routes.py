@@ -4,6 +4,7 @@ Never enable Funnel or touch unrelated listeners. All ports are derived from
 the existing host-bound Serve journal and the appliance's fixed port map.
 A durable pending record blocks maintenance if process-level recovery fails.
 """
+from service_disabled import group_members
 import hashlib
 import json
 import importlib.util
@@ -344,7 +345,7 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
     proposed, plan = desired(i,e,cfg,group,show,app_rows,a,before)
     old=before['routes'];host=before['host']
     from service_lifecycle import ids
-    from service_disabled import ALL_GROUPS
+    from service_disabled import ALL_GROUPS, group_members
     from service_disabled import read as disabled, write as set_disabled
     from service_lifecycle import rows
     prior=disabled(i)
@@ -352,7 +353,7 @@ def transition(i,e,cfg,group,show,app_rows,power,publish):
     if (group in prior)!=show:
         raise ValueError('Existing application state requires reconciliation')
     if show:require_onboarded(i,group)
-    members=ALL_GROUPS[group]
+    members=group_members(i,group)
     current=rows(i)
     if not members<=current.keys():
         raise ValueError('Application containers are incomplete')
@@ -469,7 +470,7 @@ def recover_pending(i):
     target_disabled=prior-{group} if show else prior|{group}
     if current_disabled not in (prior,target_disabled):
         raise ValueError('Private route recovery disabled state differs')
-    members=ALL_GROUPS[group]
+    members=group_members(i,group)
     current=rows(i)
     recorded=pending.get('containers')
     if recorded is not None and (not isinstance(recorded,dict) or set(recorded)!=members or any(
@@ -532,3 +533,4 @@ def recover_pending(i):
     write(i/ORIGINS,'manifest.json',manifest)
     (i/PENDING).unlink()
     return {'state':'recovered','group':group}
+

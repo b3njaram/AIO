@@ -25,6 +25,7 @@ from recovery_fs import read_record
 
 ROOT = Path(__file__).resolve().parents[1]
 PENDING = '.service-install-pending.json'
+from service_disabled import group_members
 from service_disabled import GROUPS, PROVIDERS, read as disabled, write as set_disabled
 import service_retained as retained
 SOURCE = {'music': 'navidrome', 'movies': 'movies'}
@@ -254,7 +255,7 @@ def verify_others(i, state):
     for name, ident in state['existing'].items():
         if name not in current or current[name]['id'] != ident:
             raise ValueError('Existing container identity changed; review locally')
-    if not set(current) <= set(state['existing']) | GROUPS[state['group']]:
+    if not set(current) <= set(state['existing']) | group_members(i,state['group']):
         raise ValueError('Unexpected container appeared; review locally')
     return current
 
@@ -310,7 +311,7 @@ def preflight(i, group, e, cfg, release):
     current = rows(i)
     existing = definitions(i)
     proposed = definitions(i, group)
-    members = GROUPS[group]
+    members = group_members(i,group)
     if set(current) != set(existing) - retained.rows(i).keys() or set(proposed) - set(existing) != members:
         raise ValueError('Frozen service inventory differs; review locally')
     if any(set(proposed[n].get('depends_on', {})) - members for n in members):
@@ -469,7 +470,7 @@ def install(i, group, e, cfg, release, state, dns_password):
             raise ValueError('Routed application environment differs from resumed profile')
     else:
         atomic_write(i / '.env', ''.join(k + '=' + v + '\n' for k, v in e.items()).encode(), 0o600)
-    members = sorted(GROUPS[group])
+    members = sorted(group_members(i,group))
     if set(definitions(i)) != set(state['existing']) | set(members) | retained.rows(i).keys():
         raise ValueError('Installed profile differs from planned service set')
     if state['phase'] == 'prepared':
@@ -578,7 +579,7 @@ def finish_routed_install(i,group,e,cfg,state):
                 nextcloud_origin.rollback(i)
                 raise
         else:nextcloud_origin.verify(i,plan['files']['url'])
-    members=sorted(GROUPS[group]);current=verify_others(i,state)
+    members=sorted(group_members(i,group));current=verify_others(i,state)
     if not set(members)<=current.keys():raise ValueError('Incomplete private application group')
     set_disabled(i,disabled(i)|{group})
     execute(i,'stop','--timeout','20',*members,timeout=180)
@@ -601,7 +602,7 @@ def pause_install(i, group, cfg, state):
     if state.get('routed') and (state.get('route_env') is not None or any(a['id']==group for a in cfg['apps'])):
         raise ValueError('Reconcile the committed origin transaction by resuming')
     current = verify_others(i, state)
-    members = GROUPS[group] & current.keys()
+    members = group_members(i,group) & current.keys()
     # Persist the stop before acting; normal boot cannot restart the incomplete group.
     set_disabled(i, disabled(i)|{group})
     if members:
@@ -622,7 +623,7 @@ def pause_install(i, group, cfg, state):
 
 def visibility(i, group, e, cfg, show):
     current = rows(i)
-    members = GROUPS[group]
+    members = group_members(i,group)
     if not members <= current.keys():
         raise ValueError('Missing existing containers; review locally')
     dependency_check(definitions(i), members, current, show)
@@ -686,7 +687,7 @@ def uninstall(i, group, cfg, members=None):
         raise ValueError('Disable the application before uninstalling')
     current = rows(i)
     state = retained.read(i)
-    members = GROUPS[group] if members is None else members
+    members = group_members(i,group) if members is None else members
     dependency_check(definitions(i), members, current, False)
     if any(current[n]['running'] for n in members & current.keys()):
         raise ValueError('Application must be stopped before uninstall')
@@ -713,7 +714,7 @@ def reinstall(i, group, e, cfg, members=None):
     state = retained.read(i)
     if group not in state:
         raise ValueError('No retained application to reinstall')
-    members = GROUPS[group] if members is None else members
+    members = group_members(i,group) if members is None else members
     before = rows(i)
     if any(before[n]['running'] for n in members & before.keys()):
         raise ValueError('Unexpected running retained container')
@@ -892,3 +893,4 @@ def handle(i, request):
             raise ValueError('Invalid account inputs')
         return configure(i, group, request)
     return visibility(i, group, e, cfg, action == 'restore-service')
+

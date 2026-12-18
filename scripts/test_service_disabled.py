@@ -67,6 +67,17 @@ class DisabledGuardTests(unittest.TestCase):
             disabled.write(i, set())
             disabled.guard(i, ['up', '-d'])
 
+    def test_deletion_worker_is_disabled_with_music_and_legacy_remains_recoverable(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            i=Path(tmp);(i/'deployment').mkdir()
+            recipe=i/'deployment/compose.yaml'
+            recipe.write_text('services:\n  navidrome:\n    profiles: [music]\n')
+            self.assertNotIn('jobbi-quarantine',disabled.group_members(i,'music'))
+            recipe.write_text('services:\n  jobbi-quarantine:\n    profiles: [music]\n')
+            self.assertIn('jobbi-quarantine',disabled.group_members(i,'music'))
+            disabled.write(i,{'music'})
+            self.assertIn('jobbi-quarantine',disabled.denied_services(i))
+            with self.assertRaises(ValueError):disabled.guard(i,['start','jobbi-quarantine'])
     def test_invalid_or_symlink_record_fails_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
             i = Path(tmp)
@@ -92,3 +103,4 @@ class DisabledGuardTests(unittest.TestCase):
             self.assertFalse(disabled.ready(i,rows))
             config['services']['dashboard']['depends_on']={'uptime-kuma':{}}
             with self.assertRaises(ValueError):disabled.enabled_targets(i,config)
+

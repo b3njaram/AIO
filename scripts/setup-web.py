@@ -114,13 +114,17 @@ class Server(http.server.ThreadingHTTPServer):
         # Browsers may reject the temporary self-signed certificate before pairing.
         # Keep verification intact; do not fill the physical console with tracebacks.
         if isinstance(sys.exc_info()[1],(ssl.SSLError,ConnectionError,TimeoutError)):
-            print('Setup connection closed or TLS certificate not yet trusted; verify the displayed fingerprint.',flush=True)
+            now=time.monotonic()
+            if now>=self.next_tls_notice:
+                self.next_tls_notice=now+60
+                print('Setup connection closed or TLS certificate not yet trusted; verify the displayed fingerprint.',flush=True)
             return
         super().handle_error(request,client_address)
     # Wait for the current approved account operation and its response before exit.
     daemon_threads=False
     def __init__(self,port,session,bind='127.0.0.1',tls=None):
         super().__init__((bind,port),Handler);self.session=session;self.origin=('https://' if tls else 'http://')+bind+':'+str(self.server_port)
+        self.next_tls_notice=0
         if tls:self.socket=tls.wrap_socket(self.socket,server_side=True,do_handshake_on_connect=False)
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
@@ -195,6 +199,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             # Do not echo application errors, passwords, request bodies or credentials.
             self.send(400,{'error':'Setup could not be completed. Check the owner details and local application state; existing passwords were not intentionally reset.'})
         except Exception:self.send(500,{'error':'Local application operation failed. Inspect the appliance privately.'})
+def pairing_banner(session,origin):
+    if session.lan:print('Verify the HTTPS certificate SHA-256 fingerprint on your browser: '+session.lan['fingerprint'],flush=True)
+    print('One-time setup address:',origin)
+    print('Setup code (do not share):',session.token,flush=True)
+
 def expired_exit(session,expired):
     # systemd rotates only expired paired LAN sessions, never a completed
     # session, an intentionally stopped process or a generic startup error.
@@ -218,14 +227,20 @@ def main():
         if spec['instance']!=str(session.instance):p.error('Pilot instance mismatch')
         tls=ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER);tls.minimum_version=ssl.TLSVersion.TLSv1_2
         tls.load_cert_chain(spec['cert'],spec['key'])
-        print('Verify the HTTPS certificate SHA-256 fingerprint on your browser: '+spec['fingerprint'],flush=True)
     with Server(a.port,session,bind,tls) as server:
-        print('One-time setup address:',server.origin)
-        print('Setup code (do not share):',session.token,flush=True)
+        pairing_banner(session,server.origin)
         print('Isolated pilot: use only the physically displayed HTTPS address and fingerprint.' if a.pilot_lan else 'For a remote technician browser, forward this exact loopback port over trusted SSH. Never publish via Serve/Funnel. Ctrl+C closes the session.')
         server.timeout=1;expired=False
+        # Only redisplay the live one-time code on the physical setup TTY.
+        # A noisy browser connection cannot scroll it away permanently.
+        physical=bool(session.lan and sys.stdout.isatty() and os.ttyname(sys.stdout.fileno())=='/dev/tty3')
+        next_banner=time.monotonic()+60
         try:
-            while session.active():server.handle_request()
+            while session.active():
+                server.handle_request()
+                if physical and session.active() and time.monotonic()>=next_banner:
+                    pairing_banner(session,server.origin)
+                    next_banner=time.monotonic()+60
             expired=not session.closed
         except KeyboardInterrupt:pass
         finally:session.closed=True
@@ -236,3 +251,4 @@ def main():
 if __name__=='__main__':
     try:sys.exit(main())
     except (OSError,ValueError,KeyError) as e:sys.exit('Setup session unavailable: '+type(e).__name__)
+

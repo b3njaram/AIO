@@ -8,7 +8,7 @@ import re
 import subprocess
 from pathlib import Path
 from recovery_fs import read_record, atomic_record
-from service_disabled import ALL_GROUPS as GROUPS, read as disabled
+from service_disabled import ALL_GROUPS as GROUPS, group_members, read as disabled
 
 NAME = '.service-uninstalled.json'
 ID = re.compile(r'sha256:[a-f0-9]{64}')
@@ -26,7 +26,7 @@ def read(i):
     if not groups.keys() <= GROUPS.keys() or not groups.keys() <= disabled(i):
         raise ValueError('Retained services must be disabled')
     for group, images in groups.items():
-        if not isinstance(images, dict) or set(images) != GROUPS[group]:
+        if not isinstance(images, dict) or set(images) != group_members(i,group):
             raise ValueError('Incomplete retained service image inventory')
         for row in images.values():
             if (not isinstance(row, dict) or set(row) != {'id', 'reference', 'repo_digests'} or
@@ -111,3 +111,4 @@ def remove_stopped(i, selected=None):
     after = {r['service']: r for r in snapshot(i)}
     if set(after) != set(current) - present or any(after[k]['id'] != current[k]['id'] for k in after):
         raise ValueError('Unexpected container inventory after uninstall')
+

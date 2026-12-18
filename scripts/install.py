@@ -7,7 +7,7 @@ from task_storage import initialize as initialize_task_storage
 from music_stats_storage import initialize as initialize_music_stats
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
-PINS={'navidrome':'aa8c8083e33ce24236c38558c71a556e4910299f','movies':'13d6790c7aedac82930e1f09d372a4c72d84c6e0'}
+PINS={'navidrome':'b3b335ce46be42b0721aa72c262ced4b503adc6a','movies':'13d6790c7aedac82930e1f09d372a4c72d84c6e0'}
 DEFAULT='music,movies,photos,files,passwords,tasks,monitor,remote'
 PORTS={'DASH_PORT':0,'MUSIC_PORT':1,'NAV_PORT':2,'MOVIE_PORT':3,'PROWLARR_PORT':4,'PHOTO_PORT':5,'CLOUD_PORT':6,'VAULT_PORT':7,'TASK_PORT':8,'DNS_WEB_PORT':9,'MONITOR_PORT':10}
 APPS={
@@ -112,7 +112,7 @@ def main():
     for d in ('navidrome','music','movies','movies/media','prowlarr','torrserver','photos','vaultwarden','pihole','uptime','.dashboard-metrics'):
         folder=data/d
         folder.mkdir(parents=True,exist_ok=True)
-        folder.chmod(0o755)
+        folder.chmod(0o2750 if d=='music' else 0o755)
     for repo,profile in [('navidrome','music'),('movies','movies')]:
         if profile in apps:
             progress(instance,'fetching '+repo)
@@ -153,7 +153,7 @@ def main():
          'TASK_REGISTRATION':'false','TASK_URL':a.task_url or 'http://'+a.bind+':'+str(ports['TASK_PORT'])+'/','PROWLARR_API_KEY':'','TMDB_API_KEY':''}
     env.update(JOBBI_MUSIC_SCAN_SCHEDULE='1h',JOBBI_PHOTO_LOG_LEVEL='log',
                JOBBI_VAULT_DISABLE_ICONS='false',JOBBI_TASK_PAGE_LIMIT='50',JOBBI_MONITOR_LOG_FORMAT='text')
-    for k in ('MUSIC_DB_PASSWORD','MOVIE_SECRET','IMMICH_DB_PASSWORD','CLOUD_DB_PASSWORD','VAULT_ADMIN_TOKEN','TASK_SECRET','TASK_DB_PASSWORD','DNS_PASSWORD'):
+    for k in ('MUSIC_DB_PASSWORD','MUSIC_QUARANTINE_SECRET','MOVIE_SECRET','IMMICH_DB_PASSWORD','CLOUD_DB_PASSWORD','VAULT_ADMIN_TOKEN','TASK_SECRET','TASK_DB_PASSWORD','DNS_PASSWORD'):
         env[k]=secrets.token_hex(32)
     if 'dns' in apps:env['DNS_LISTEN_PORT']=str(a.local_dns_port or 53)
     env.update({k:str(v) for k,v in ports.items()})
@@ -190,3 +190,4 @@ def main():
 if __name__=='__main__':
     try: main()
     except (OSError,ValueError,subprocess.CalledProcessError) as e: sys.exit('Stopped: '+str(e)+'; inspect any newly prepared instance before retrying.')
+

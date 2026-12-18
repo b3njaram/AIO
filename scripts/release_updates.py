@@ -66,7 +66,7 @@ def contract(release):
     return {k:release[k] for k in ('aio_commit','customer_patch_version','source_pins')}
 APP_GROUPS={
     'home':('JobbiSoft Home',{'dashboard','jobbi-storage-agent'}),
-    'music':('Jobbi Music',{'navidrome','jobbi-music','jobbi-social-db','slskd','invidious','invidious-db','invidious-companion'}),
+    'music':('Jobbi Music',{'navidrome','jobbi-music','jobbi-social-db','jobbi-quarantine','slskd','invidious','invidious-db','invidious-companion'}),
     'movies':('StreamHub / Prowlarr',{'backend','frontend','prowlarr','torrserver'}),
     'photos':('Immich',{'immich-server','immich-machine-learning','immich-redis','immich-db'}),
     'files':('Nextcloud',{'nextcloud','nextcloud-db'}),
@@ -463,3 +463,4 @@ def hold_for_backup(i,names):
 if __name__=='__main__':
     if len(sys.argv)<4 or sys.argv[1]!='--hold-source':sys.exit('Internal backup hold only')
     hold_for_backup(Path(sys.argv[2]).resolve(),sys.argv[3:])
+

@@ -5,14 +5,15 @@ from datetime import datetime,timezone
 REPO='b3njaram/AIO'
 GATES={
     'check.yml':('static',),
-    'pilot.yml':('isolation','full-stack','media-recovery','library-recovery','office-recovery','infrastructure-recovery','staged-upgrade'),
+    'pilot.yml':('isolation','full-stack','media-recovery','library-recovery','office-recovery','infrastructure-recovery','staged-upgrade','music-source-upgrade','optional-provider-lifecycle','private-lifecycle-recovery','owner-lifecycle-browser'),
     'browser.yml':('browser','docker-preview'),
     'appliance-iso.yml':('iso',),
     'appliance-vm.yml':('vm',),
     'storage-raid.yml':('raid',),
     'release-security.yml':('image-scan','static-analysis'),
     'unit-regression.yml':('units',),
-    'offline-install.yml':('fresh',)}
+    'offline-install.yml':('fresh',),
+    'laptop-pilot-iso.yml':('iso','installed-disk (BIOS)','installed-disk (UEFI)','publish')}
 def api(path):
     token=os.environ.get('GITHUB_TOKEN')
     headers={'Accept':'application/vnd.github+json','X-GitHub-Api-Version':'2022-11-28','User-Agent':'Jobbi-release-readiness'}

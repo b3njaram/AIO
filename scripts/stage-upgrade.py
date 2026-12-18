@@ -5,17 +5,54 @@ import json
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import subprocess
 import sys
 
 from install import PINS
-from customer_patches import VERSION, migrate
+from customer_patches import VERSION, migrate, apply
+from provisioning_retry import run_network
+from private_origins import atomic_write
 from restore import verified_archives
 from task_storage import initialize as initialize_task_storage
 from music_stats_storage import initialize as initialize_music_stats
 
 ROOT=Path(__file__).resolve().parents[1]
+PREVIOUS_MUSIC_PIN='aa8c8083e33ce24236c38558c71a556e4910299f'
+
+def compatible_pins(pins,version):
+    return all(PINS.get(k)==v or (k=='navidrome' and v==PREVIOUS_MUSIC_PIN and version==8)
+               for k,v in pins.items())
+
+def migrate_sources(target,release):
+    pins=dict(release['source_pins'])
+    previous=release['customer_patch_version']
+    if not compatible_pins(pins,previous):raise ValueError('Unreviewed source migration')
+    if pins.get('navidrome')==PREVIOUS_MUSIC_PIN:
+        source=target/'sources/navidrome'
+        # Exact restored source, not the live customer's checkout. Refetch
+        # only the new immutable pin and reapply the same reviewed patches.
+        oldmask=os.umask(0o022)
+        try:
+            run_network(['git','-C',str(source),'fetch','--depth=1','origin',PINS['navidrome']],phase='Fetching reviewed removal upgrade')
+            subprocess.run(['git','-C',str(source),'checkout','--detach','--force','FETCH_HEAD'],check=True)
+            if subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()!=PINS['navidrome']:
+                raise ValueError('New music source identity mismatch')
+            apply(target,'navidrome')
+        finally:os.umask(oldmask)
+        pins['navidrome']=PINS['navidrome']
+        migrate(target,{k:v for k,v in pins.items() if k!='navidrome'},previous)
+    else:migrate(target,pins,previous)
+    release['source_pins']=pins
+    release['customer_patch_version']=VERSION
+    # Generate only on this stopped candidate. No plaintext secret in logs.
+    path=target/'.env'
+    env=dict(x.split('=',1) for x in path.read_text().splitlines() if '=' in x)
+    if not re.fullmatch('[a-f0-9]{64}',env.get('MUSIC_QUARANTINE_SECRET','')):
+        env['MUSIC_QUARANTINE_SECRET']=secrets.token_hex(32)
+        atomic_write(path,''.join(k+'='+v+'\n' for k,v in env.items()).encode(),0o600)
+
 
 
 def git(*args):
@@ -31,7 +68,7 @@ def check_release(instance,old,new):
     release=json.loads((instance/'release.json').read_text())
     if release['aio_commit']!=old:
         raise ValueError('Installed release differs from expected source')
-    if release['customer_patch_version'] not in (2,3,4,5,6,VERSION) or any(PINS.get(k)!=v for k,v in release['source_pins'].items()):
+    if release['customer_patch_version'] not in (2,3,4,5,6,7,VERSION) or not compatible_pins(release['source_pins'],release['customer_patch_version']):
         raise ValueError('This transition requires a reviewed source migration')
     frozen=instance/'deployment'
     names=git('ls-tree','-r','--name-only',old,'deploy').decode().splitlines()
@@ -60,6 +97,7 @@ def main():
     a=p.parse_args()
     i=a.instance.resolve()
     if any((i/n).exists() or (i/n).is_symlink() for n in ('.pilot-dns-native-pending','deployment/pilot-media.json','deployment/pilot-network.json','data/pilot-media','data/pilot-pihole')):p.error('Optional-service backup/restore qualification required before update; source unchanged')
+    if (i/'.service-uninstalled.json').exists():p.error('Reinstall retained applications in stopped state before staging a reviewed schema migration; original unchanged')
     backup=a.backup_root.resolve()
     if not re.fullmatch('[a-z0-9][a-z0-9-]{0,35}',a.name) or not 1024<=a.base_port<=65524:
         p.error('Invalid candidate name or port range')
@@ -91,8 +129,7 @@ def main():
         raise ValueError('Unexpected backup identity')
     verified_archives(snapshot)
     subprocess.run([sys.executable,str(ROOT/'scripts/restore.py'),str(snapshot),'--require-exact-images','--name',a.name,'--data-root',str(i.parent),'--base-port',str(a.base_port)],check=True)
-    migrate(target,release['source_pins'],release['customer_patch_version'])
-    release['customer_patch_version']=VERSION
+    migrate_sources(target,release)
     # Prior deployment, pre-upgrade data, and original running services are retained.
     if (target/'deployment.previous').exists():raise ValueError('Unexpected staged configuration')
     candidate=target/'deployment.next'
@@ -115,3 +152,4 @@ def main():
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,subprocess.CalledProcessError) as e:sys.exit('Upgrade stopped: '+str(e))
+

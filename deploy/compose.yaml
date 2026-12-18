@@ -26,6 +26,7 @@ services:
     restart: unless-stopped
     environment:
       ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-1h}"
+      ND_SCANNER_WATCHERWAIT: "10s"
     volumes:
       - ${INSTANCE_DIR}/data/navidrome:/data
       - ${INSTANCE_DIR}/data/music:/music:ro
@@ -40,6 +41,8 @@ services:
       NODE_ENV: production
       PUBLIC_HTTPS: ${MUSIC_HTTPS:-false}
       NAVIDROME_URL: http://navidrome:4533
+      MUSIC_QUARANTINE_URL: http://jobbi-quarantine:3137
+      MUSIC_QUARANTINE_SECRET: ${MUSIC_QUARANTINE_SECRET:-}
       ADMIN_USERS: ${MUSIC_ADMIN}
       ENABLE_ACCOUNT_MANAGEMENT: "false"
       DOWNLOADER_URL: ""
@@ -56,6 +59,35 @@ services:
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
     mem_limit: 768m
+  jobbi-quarantine:
+    profiles: [music]
+    build: ${INSTANCE_DIR}/sources/navidrome/jobbi-music
+    user: "${OWNER_UID}:${OWNER_GID}"
+    command: ["node", "/app/server/music-quarantine-agent.mjs"]
+    restart: unless-stopped
+    environment:
+      PORT: "3137"
+      MUSIC_ROOT: /music
+      NAVIDROME_DB_PATH: /navidrome-data/navidrome.db
+      NAVIDROME_LIBRARY_PATH: /music
+      MUSIC_QUARANTINE_SECRET: ${MUSIC_QUARANTINE_SECRET:-}
+    depends_on:
+      navidrome: {condition: service_started}
+    volumes:
+      - ${INSTANCE_DIR}/data/music:/music:rw
+      - ${INSTANCE_DIR}/data/navidrome:/navidrome-data:ro
+    read_only: true
+    tmpfs: [/tmp:size=8m]
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 128m
+    pids_limit: 32
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:3137/healthz',{headers:{'X-Jobbi-Quarantine-Key':process.env.MUSIC_QUARANTINE_SECRET},signal:AbortSignal.timeout(3000)}).then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      interval: 15s
+      timeout: 5s
+      start_period: 90s
+      retries: 5
   jobbi-social-db:
     profiles: [music]
     build:
@@ -395,3 +427,4 @@ volumes:
   nextcloud-db: {}
   vikunja-db: {}
   vikunja-files: {}
+

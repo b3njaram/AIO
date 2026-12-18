@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """CI-only synthetic audio/photo fixtures; verify credentials, content and restored state."""
-import argparse,datetime as dt,hashlib,http.cookiejar,json,os,secrets,struct,subprocess,time,urllib.error,urllib.parse,urllib.request,zlib
+import argparse,datetime as dt,hashlib,http.cookiejar,json,os,secrets,sqlite3,struct,subprocess,time,urllib.error,urllib.parse,urllib.request,zlib
 from pathlib import Path
 import importlib.util
 spec=importlib.util.spec_from_file_location('account_setup',Path(__file__).with_name('setup-accounts.py'))
@@ -40,11 +40,14 @@ def multipart(fields,payload):
 def music(env,instance,fixture,recover):
     nav='http://127.0.0.1:'+env['NAV_PORT'];base='http://127.0.0.1:'+env['MUSIC_PORT']
     songfile=instance/'data/music/Jobbi Pilot Tone.mp3'
+    deletefile=instance/'data/music/Physical Folder/Actual filename.mp3'
     user=env['MUSIC_ADMIN'];pw=fixture['music_password']
     wait(lambda:request(nav,'/')[0]==200)
     if not recover:
         subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=440:sample_rate=44100','-t','3','-metadata','title=Jobbi Pilot Tone','-metadata','artist=Jobbi Synthetic','-metadata','album=Jobbi Pilot','-c:a','libmp3lame',str(songfile)],check=True)
         fixture['music_sha']=hashlib.sha256(songfile.read_bytes()).hexdigest()
+        deletefile.parent.mkdir()
+        subprocess.run(['ffmpeg','-nostdin','-hide_banner','-loglevel','error','-f','lavfi','-i','sine=frequency=550:sample_rate=44100','-t','2','-metadata','title=Jobbi Delete Fixture','-metadata','artist=Different Metadata Artist','-metadata','album=Different Metadata Album','-c:a','libmp3lame',str(deletefile)],check=True)
         wait(lambda:request(base,'/api/status')[0] in (200,401))
         account_setup.create(instance,'music',user,'pilot@example.invalid',pw)
         check(request(nav,'/auth/createAdmin','POST',{'username':'other-pilot','password':secrets.token_urlsafe(24)})[0]==403,'Second initial admin creation not denied')
@@ -71,7 +74,7 @@ def music(env,instance,fixture,recover):
     member_jar=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
     member_login=js(base,'/api/login','POST',{'username':member,'password':fixture['member_password']},{'Origin':base},member_jar)
     check(member_login.get('admin') is False,'Expected ordinary Jobbi Music login')
-    js(base,'/api/logout','POST',{}, {'Origin':base,'X-CSRF-Token':member_login['csrfToken']},member_jar)
+    member_headers={'Origin':base,'X-CSRF-Token':member_login['csrfToken']}
     login=js(base,'/api/login','POST',{'username':user,'password':pw},{'Origin':base},opener)
     check(login.get('admin') is True,'Expected customer admin')
     h={'Origin':base,'X-CSRF-Token':login['csrfToken']}
@@ -99,6 +102,38 @@ def music(env,instance,fixture,recover):
     check(any(x['id']==sid for x in starred.get('song',[])),'Favorite missing')
     playlist=js(base,'/api/playlists/'+urllib.parse.quote(fixture['playlist_id'],safe=''),headers=h,opener=opener)
     check(any(x['id']==sid for x in playlist.get('entry',[])) and playlist.get('public') is False,'Private playlist content missing')
+    if not recover:
+        # A different filename and metadata path reproduces the NAS bug.
+        def removal_id():
+            rows=js(base,'/api/search?q=Jobbi%20Delete%20Fixture',headers=member_headers,opener=member_jar).get('song',[])
+            return next((x['id'] for x in rows if x['title']=='Jobbi Delete Fixture'),None)
+        remove_id=wait(removal_id);remove_path='/api/songs/'+urllib.parse.quote(remove_id,safe='')
+        check(request(base,remove_path+'/removal-impact?mode=delete')[0]==401,'Unauthenticated removal review allowed')
+        check(request(base,remove_path+'/delete','POST',{},member_headers,member_jar)[0]==400,'Unconfirmed deletion allowed')
+        review=js(base,remove_path+'/removal-impact?mode=delete',headers=member_headers,opener=member_jar)
+        check(review['confirmation']=='PERMANENT_DELETE_FROM_SHARED_LIBRARY' and review['song']['id']==remove_id,'Incorrect removal identity or confirmation')
+        check('Physical Folder' not in json.dumps(review),'Physical recording path disclosed')
+        body={'ticket':review['ticket'],'confirm':review['confirmation']}
+        check(request(base,remove_path+'/delete','POST',body,{'Origin':base},member_jar)[0]==403,'Deletion without CSRF allowed')
+        check(request(base,remove_path+'/delete','POST',body,h,opener)[0]==409,'Other listener could reuse removal ticket')
+        result=js(base,remove_path+'/delete','POST',body,member_headers,member_jar)
+        check(result.get('deleted') is True and not deletefile.exists(),'Ordinary listener did not permanently unlink selected audio')
+        check(not (instance/'data/music/.jobbi-quarantine').exists(),'Permanent removal created quarantine')
+        check(hashlib.sha256(songfile.read_bytes()).hexdigest()==fixture['music_sha'],'Unrelated audio changed')
+        # Inotify watcher (not member admin credentials or a database edit)
+        # must reconcile the index. Navidrome can retain a missing row.
+        def index_reconciled():
+            db=sqlite3.connect((instance/'data/navidrome/navidrome.db').as_uri()+'?mode=ro',uri=True,timeout=3)
+            try:
+                row=db.execute('SELECT missing FROM media_file WHERE id=?',(remove_id,)).fetchone()
+                return row is None or bool(row[0])
+            finally:db.close()
+        wait(index_reconciled,seconds=180)
+        fixture['removed_id']=remove_id
+        check(request(base,remove_path+'/removal-impact?mode=delete',headers=member_headers,opener=member_jar)[0]>=400,'Missing file was offered for deletion again')
+    else:
+        check(not deletefile.exists() and fixture.get('removed_id'),'Permanently deleted recording reappeared after recovery')
+    js(base,'/api/logout','POST',{},member_headers,member_jar)
     js(base,'/api/logout','POST',{},h,opener)
     check(request(base,'/api/download/song/'+quoted,opener=opener)[0]==401,'Music available after logout')
     print('PASS: '+('restored ' if recover else '')+'music login, scan/search, complete audio stream/download, favorite, private playlist and logout')
@@ -157,3 +192,4 @@ def main():
         os.umask(0o077)
         with path.open('x') as out:json.dump(fixture,out)
 if __name__=='__main__':main()
+

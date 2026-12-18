@@ -4,7 +4,7 @@ import argparse,json,os,re,subprocess,sys
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PROFILES={
-    'music':{'navidrome','jobbi-music','jobbi-social-db','jobbi-storage-agent'},
+    'music':{'navidrome','jobbi-music','jobbi-social-db','jobbi-storage-agent','jobbi-quarantine'},
     'movies':{'prowlarr','torrserver','backend','frontend'},
     'photos':{'immich-server','immich-machine-learning','immich-redis','immich-db'},
     'files':{'nextcloud','nextcloud-db'},'passwords':{'vaultwarden'},
@@ -15,7 +15,7 @@ PUBLISHED={'dashboard':{'8080/tcp':'DASH_PORT'},'navidrome':{'4533/tcp':'NAV_POR
     'nextcloud':{'80/tcp':'CLOUD_PORT'},'vaultwarden':{'80/tcp':'VAULT_PORT'},
     'vikunja':{'3456/tcp':'TASK_PORT'},'uptime-kuma':{'3001/tcp':'MONITOR_PORT'},
     'pihole':{'80/tcp':'DNS_WEB_PORT','53/tcp':'DNS_LISTEN_PORT','53/udp':'DNS_LISTEN_PORT'}}
-HARDENED={'dashboard','jobbi-music','jobbi-storage-agent'}
+HARDENED={'dashboard','jobbi-music','jobbi-storage-agent','jobbi-quarantine'}
 def output(*args):return subprocess.check_output(args,text=True,stderr=subprocess.DEVNULL,timeout=30)
 def inspect(*args):return json.loads(output('docker','inspect',*args))
 def expected_services(env):
@@ -26,11 +26,15 @@ def findings(instance,env,containers,networks):
     project=env['COMPOSE_PROJECT_NAME'];issues=[];seen=set();ids={c['Id'] for c in containers}
     def flag(service,reason):issues.append({'service':service,'check':reason})
     if env['BIND_IP']!='127.0.0.1':flag('instance','not_loopback_only')
+    expected=expected_services(env)
+    compose=instance/'deployment'/'compose.yaml'
+    if compose.is_file() and '  jobbi-quarantine:\n' not in compose.read_text():
+        expected.discard('jobbi-quarantine')  # exact legacy recovery
     if env.get('TASK_REGISTRATION')!='false':flag('instance','task_registration_not_disabled')
     for c in containers:
         cfg=c['Config'];labels=cfg.get('Labels') or {};host=c['HostConfig'];net=c['NetworkSettings']
         service=labels.get('com.docker.compose.service','unknown')
-        if service not in expected_services(env):flag('instance','unexpected_service');continue
+        if service not in expected:flag('instance','unexpected_service');continue
         if labels.get('com.docker.compose.project')!=project or service in seen:flag(service,'project_or_duplicate_service')
         seen.add(service)
         if not c['State']['Running']:flag(service,'not_running')
@@ -58,12 +62,28 @@ def findings(instance,env,containers,networks):
                 if not mount.get('Name','').startswith(project+'_'):flag(service,'foreign_volume')
             else:flag(service,'unexpected_mount_type')
         values=dict(x.split('=',1) for x in cfg.get('Env') or [] if '=' in x)
+        if 'jobbi-quarantine' in expected:
+            secret=env.get('MUSIC_QUARANTINE_SECRET','')
+            if service in ('jobbi-music','jobbi-quarantine') and (not re.fullmatch('[a-f0-9]{64}',secret) or values.get('MUSIC_QUARANTINE_SECRET')!=secret):
+                flag(service,'storage_worker_secret_mismatch')
+            if service=='jobbi-music':
+                if values.get('MUSIC_QUARANTINE_URL')!='http://jobbi-quarantine:3137' or any(m.get('Type')=='bind' for m in c.get('Mounts',[])):
+                    flag(service,'music_web_storage_isolation')
+            if service=='jobbi-quarantine':
+                mounts={(m['Destination'],Path(m['Source']).resolve(),m['RW']) for m in c.get('Mounts',[]) if m.get('Type')=='bind'}
+                if (mounts!={('/music',instance/'data/music',True),('/navidrome-data',instance/'data/navidrome',False)}
+                    or any(m.get('Type')!='bind' for m in c.get('Mounts',[]))
+                    or cfg.get('User')!=env.get('OWNER_UID','')+':'+env.get('OWNER_GID','')
+                    or not re.fullmatch('[1-9][0-9]*:[1-9][0-9]*',cfg.get('User',''))
+                    or values.get('NAVIDROME_DB_PATH')!='/navidrome-data/navidrome.db'
+                    or values.get('NAVIDROME_LIBRARY_PATH')!='/music'):
+                    flag(service,'storage_worker_mount_or_identity')
         required={'jobbi-music':{'ENABLE_ACCOUNT_MANAGEMENT':'false','PUBLIC_HTTPS':env['MUSIC_HTTPS'],'DOWNLOADER_URL':'','SLSKD_URL':'','INVIDIOUS_URL':'disabled','INVIDIOUS_BACKUPS':''},
             'backend':{'JOBBI_PRIVATE_HTTPS':env['MOVIE_HTTPS']},
             'vaultwarden':{'SIGNUPS_ALLOWED':'false','DOMAIN':env['VAULT_DOMAIN']},
             'vikunja':{'VIKUNJA_SERVICE_ENABLEREGISTRATION':'false','VIKUNJA_SERVICE_PUBLICURL':env['TASK_URL']}}.get(service,{})
         if any(values.get(k)!=v for k,v in required.items()):flag(service,'security_setting_mismatch')
-    if seen!=expected_services(env):flag('instance','missing_expected_services')
+    if seen!=expected:flag('instance','missing_expected_services')
     if len(networks)!=1:flag('instance','project_network_count')
     for n in networks:
         if n.get('Name')!=project+'_default' or (n.get('Labels') or {}).get('com.docker.compose.project')!=project or set((n.get('Containers') or {}).keys())!=ids-{c['Id'] for c in containers if c['Config']['Labels'].get('com.docker.compose.service')=='jobbi-storage-agent'}:flag('instance','network_membership_mismatch')
@@ -83,3 +103,4 @@ def main():
 if __name__=='__main__':
     try:sys.exit(main())
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as e:sys.exit('Security audit unavailable: '+type(e).__name__)
+

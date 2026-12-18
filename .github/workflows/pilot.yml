@@ -16,7 +16,7 @@ on:
         default: false
 jobs:
   owner-lifecycle-browser:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]')) || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
@@ -57,6 +57,7 @@ jobs:
           a,b=env('first'),env('second')
           assert a['MOVIE_SECRET']!=b['MOVIE_SECRET']
           assert a['MUSIC_DB_PASSWORD']!=b['MUSIC_DB_PASSWORD']
+          assert a['MUSIC_QUARANTINE_SECRET']!=b['MUSIC_QUARANTINE_SECRET']
           assert a['INSTANCE_DIR']!=b['INSTANCE_DIR']
           for port, name in [(18100,'first'),(18200,'second')]:
               with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/config') as r:
@@ -137,7 +138,7 @@ jobs:
         run: |
           if test -f /tmp/jobbi-full/full/.env; then
             bash scripts/ctl.sh /tmp/jobbi-full/full ps -a
-            bash scripts/ctl.sh /tmp/jobbi-full/full logs --tail=45 jobbi-music jobbi-storage-agent vikunja vikunja-db
+            bash scripts/ctl.sh /tmp/jobbi-full/full logs --tail=45 jobbi-music jobbi-storage-agent jobbi-quarantine vikunja vikunja-db
           fi
       - if: always()
         run: |
@@ -258,7 +259,7 @@ jobs:
           fi
 
   private-lifecycle-recovery:
-    if: github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle'
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]')) || (github.event_name == 'pull_request' && github.head_ref == 'feature/graphical-service-lifecycle')
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -483,3 +484,50 @@ jobs:
             fi
           done
           if mountpoint -q /tmp/jobbi-upgrade-backups; then sudo umount /tmp/jobbi-upgrade-backups; fi
+
+  music-source-upgrade:
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with: {fetch-depth: 0}
+      - run: |
+          bash scripts/ci-ubuntu-packages.sh ffmpeg
+          mkdir -p /tmp/jobbi-music-upgrade /tmp/jobbi-music-upgrade-backup
+          sudo mount -t tmpfs -o "size=2G,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs /tmp/jobbi-music-upgrade-backup
+          old=dcd6dac78c80281fa466890cd05d1ebbe7e14d42
+          git worktree add --detach /tmp/jobbi-music-old "$old"
+          python3 /tmp/jobbi-music-old/scripts/install.py --name original --data-root /tmp/jobbi-music-upgrade --base-port 20300 --apps music
+          original=/tmp/jobbi-music-upgrade/original
+          trial=/tmp/jobbi-music-upgrade/trial
+          ffmpeg -nostdin -hide_banner -loglevel error -f lavfi -i sine=frequency=440 -t 1 -c:a libmp3lame "$original/data/music/Retain.mp3"
+          python3 scripts/stage-upgrade.py "$original" /tmp/jobbi-music-upgrade-backup --from-commit "$old" --to-commit "$(git rev-parse HEAD)" --name trial --base-port 20400 --minimum-free-gib 1 --prepare
+          test -z "$(bash scripts/ctl.sh "$trial" ps -q --status running)"
+          cmp "$original/data/music/Retain.mp3" "$trial/data/music/Retain.mp3"
+          python3 - <<'PY_CHECK'
+          import json,re
+          from pathlib import Path
+          old=Path('/tmp/jobbi-music-upgrade/original')
+          new=old.parent/'trial'
+          def env(i):return dict(x.split('=',1) for x in (i/'.env').read_text().splitlines())
+          assert 'MUSIC_QUARANTINE_SECRET' not in env(old)
+          assert re.fullmatch('[a-f0-9]{64}',env(new)['MUSIC_QUARANTINE_SECRET'])
+          assert env(old)['MUSIC_DB_PASSWORD']==env(new)['MUSIC_DB_PASSWORD']
+          assert json.loads((old/'release.json').read_text())['source_pins']['navidrome']!=json.loads((new/'release.json').read_text())['source_pins']['navidrome']
+          PY_CHECK
+          bash scripts/ctl.sh "$trial" up -d
+          for attempt in $(seq 1 30); do
+            if bash scripts/verify.sh "$trial"; then python3 scripts/security-audit.py "$trial"; break; fi
+            if [ "$attempt" = 30 ]; then exit 1; fi
+            sleep 5
+          done
+          curl --retry 10 --retry-all-errors --retry-delay 2 -fsS http://127.0.0.1:20300/healthz
+      - if: always()
+        run: |
+          for n in original trial; do
+            if test -f "/tmp/jobbi-music-upgrade/$n/.env"; then
+              bash scripts/ctl.sh "/tmp/jobbi-music-upgrade/$n" down -v
+            fi
+          done
+          if mountpoint -q /tmp/jobbi-music-upgrade-backup; then sudo umount /tmp/jobbi-music-upgrade-backup; fi

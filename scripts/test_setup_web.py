@@ -1,4 +1,4 @@
-import importlib.util,json,tempfile,threading,unittest,urllib.request,urllib.error
+import contextlib,importlib.util,io,json,tempfile,threading,unittest,urllib.request,urllib.error
 from pathlib import Path
 from unittest.mock import Mock
 spec=importlib.util.spec_from_file_location('setup_web',Path(__file__).with_name('setup-web.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
@@ -39,6 +39,16 @@ class Tests(unittest.TestCase):
                 self.assertEqual(req('/api/finish',{})[0],200)
                 self.assertEqual(req('/api/status')[0],410)
             finally:server.shutdown();server.server_close();thread.join()
+    def test_pairing_banner_uses_current_https_identity_and_live_code(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}
+            s=m.Session(Path(tmp),adapter=adapter)
+            s.lan={'fingerprint':'synthetic-fingerprint'}
+            out=io.StringIO()
+            with contextlib.redirect_stdout(out):m.pairing_banner(s,'https://192.168.1.200:18080')
+            self.assertIn('https://192.168.1.200:18080',out.getvalue())
+            self.assertIn('synthetic-fingerprint',out.getvalue())
+            self.assertIn(s.token,out.getvalue())
     def test_rotate_only_expired_unfinished_paired_session(self):
         with tempfile.TemporaryDirectory() as tmp:
             adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}
@@ -50,4 +60,5 @@ class Tests(unittest.TestCase):
             (s.instance/'.pilot-lan-client.json').write_text('{}')
             self.assertEqual(m.expired_exit(s,True),0)
 if __name__=='__main__':unittest.main()
+
 

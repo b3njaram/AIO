@@ -10,7 +10,7 @@ from recovery_fs import read_record, atomic_record
 
 NAME = '.service-disabled.json'
 GROUPS = {
-    'music': {'navidrome', 'jobbi-music', 'jobbi-social-db', 'jobbi-storage-agent'},
+    'music': {'navidrome', 'jobbi-music', 'jobbi-social-db', 'jobbi-storage-agent', 'jobbi-quarantine'},
     'movies': {'backend', 'frontend', 'prowlarr', 'torrserver'},
     'photos': {'immich-server', 'immich-machine-learning', 'immich-db', 'immich-redis'},
     'files': {'nextcloud', 'nextcloud-db'},
@@ -22,6 +22,16 @@ GROUPS = {
 
 PROVIDERS={'soulseek':{'slskd'},'invidious':{'invidious','invidious-db','invidious-companion'}}
 ALL_GROUPS={**GROUPS,**PROVIDERS}
+
+def group_members(i,group):
+    # Exact recovery of old ISO backups keeps their frozen four-service music
+    # recipe. A new worker is introduced only by a reviewed staged migration.
+    if group=='music':
+        recipe=i/'deployment'/'compose.yaml'
+        if recipe.is_file() and not recipe.is_symlink() and '  jobbi-quarantine:\n' not in recipe.read_text():
+            return ALL_GROUPS[group]-{'jobbi-quarantine'}
+    return ALL_GROUPS[group]
+
 
 def read(i):
     try:
@@ -126,3 +136,4 @@ if __name__ == '__main__':
             guard(Path(sys.argv[1]), sys.argv[2:])
     except (OSError, ValueError, TypeError):
         sys.exit('Disabled service guard: select only enabled services or restore through owner tools')
+
