@@ -210,6 +210,10 @@ with sync_playwright() as pw:
             out=Path('owner-management-screenshots');out.mkdir(exist_ok=True)
             page.locator('.accounts-card').screenshot(path=str(out/f'accounts-{width}.png'))
             page.locator('.diagnostics-card').screenshot(path=str(out/f'diagnostics-{width}.png'))
+            page.emulate_media(color_scheme='dark')
+            page.locator('.accounts-card').screenshot(path=str(out/f'accounts-dark-{width}.png'))
+            page.locator('.diagnostics-card').screenshot(path=str(out/f'diagnostics-dark-{width}.png'))
+            page.emulate_media(color_scheme='light')
     page.set_viewport_size({'width':1440,'height':900})
     page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls

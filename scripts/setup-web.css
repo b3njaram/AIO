@@ -83,3 +83,7 @@ h1{font-size:clamp(1.8rem,3vw,2.6rem);margin:22px 0 4px}
 .service-actions{display:flex;gap:7px;flex-wrap:wrap;margin:10px 0 0 46px}
 .service-actions button{font-size:.8rem;padding:7px 9px}
 @media(max-width:440px){.management-card{padding:12px}.account-card{padding:12px}.service-actions{margin-left:0}.service-health{max-width:100%}}
+/* Three balanced application columns on wide screens; no orphaned narrow card. */
+@media(min-width:1050px){.account-grid{grid-template-columns:repeat(3,minmax(0,1fr))}.account-bulk{grid-column:auto}}
+@media(min-width:680px) and (max-width:1049px){.account-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.account-bulk{grid-column:auto}}
+@media(max-width:679px){.account-grid{grid-template-columns:minmax(0,1fr)}}

@@ -17,7 +17,7 @@ class Tests(unittest.TestCase):
                 p.install_listener(identity.with_suffix('.pub').read_text())
                 known=root/'known_hosts';known.write_text('[127.0.0.1]:17995 '+host+'\n')
                 def ssh(key):
-                    return ['/usr/bin/ssh','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','ConnectTimeout=5','-p','17995','-i',str(key),'jobbi-support@127.0.0.1','echo fixture-arbitrary-command']
+                    return ['/usr/bin/ssh','-n','-F','/dev/null','-o','BatchMode=yes','-o','IdentitiesOnly=yes','-o','StrictHostKeyChecking=yes','-o','UserKnownHostsFile='+str(known),'-o','ConnectTimeout=5','-p','17995','-i',str(key),'jobbi-support@127.0.0.1','echo fixture-arbitrary-command']
                 result=run(*ssh(identity))
                 self.assertIn(b'JobbiSoft temporary support connection established',result.stdout)
                 self.assertNotIn(b'fixture-arbitrary-command',result.stdout)
