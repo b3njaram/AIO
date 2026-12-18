@@ -26,6 +26,12 @@ jobs:
         run: python scripts/setup-web-browser.py
       - if: success() || failure()
         run: python scripts/owner-console-browser.py
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: owner-management-screenshots
+          path: owner-management-screenshots/*.png
+          if-no-files-found: ignore
 
   docker-preview:
     runs-on: ubuntu-24.04

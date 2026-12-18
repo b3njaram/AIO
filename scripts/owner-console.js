@@ -218,6 +218,11 @@ $('diagnosticsDownload').onclick=()=>action(async()=>{
 });
 function managementButton(label,fn){const b=document.createElement('button');b.type='button';b.textContent=label;b.onclick=()=>action(fn);return b}
 function renderAccountTargets(){
+ const app=$('accountApp').value;
+ $('standardTitle').textContent=app==='movies'?'StreamHub':'Nextcloud';
+ $('standardIcon').textContent=app==='movies'?'▶':'☁';
+ $('standardAccounts').classList.toggle('app-movies',app==='movies');
+ $('standardAccounts').classList.toggle('app-files',app!=='movies');
  const other=managementCaps.account_apps.length===2;
  $('accountAlso').hidden=!other;
  $('accountOtherField').hidden=!other||!$('accountIncludeOther').checked;
@@ -237,6 +242,7 @@ async function loadManagement(){
  $('photoAccounts').hidden=!managementCaps.photo_accounts;
  $('accountApp').replaceChildren(...managementCaps.account_apps.map(id=>new Option(id==='movies'?'StreamHub':'Nextcloud',id)));
  renderAccountTargets();
+ $('standardAccounts').hidden=!managementCaps.account_apps.length;
  $('accountCreate').hidden=!managementCaps.account_apps.length;$('accountList').hidden=!managementCaps.account_apps.length;
  await refreshDiagnostics();if(managementCaps.account_apps.length)await refreshAccounts();
 }
@@ -260,21 +266,43 @@ function renderDiagnosticTimeline(){
  }));
 }
 $('diagnosticsFilter').oninput=renderDiagnosticTimeline;
+function serviceAppearance(id){
+ const exact={
+  backend:['▶','app-movies','StreamHub API'],frontend:['▶','app-movies','StreamHub web'],dashboard:['⌂','app-system','Home dashboard'],
+  navidrome:['♫','app-music','Navidrome'],'jobbi-music':['♫','app-music','Jobbi Music'],'jobbi-quarantine':['♫','app-music',tr('Music storage','Almacenamiento de música')],
+  'immich-server':['📷','app-photos','Immich'],'immich-machine-learning':['✦','app-photos',tr('Immich machine learning','IA de Immich')],
+  nextcloud:['☁','app-files','Nextcloud'],vikunja:['✓','app-tasks','Vikunja'],vaultwarden:['🔐','app-vault','Vaultwarden'],
+  pihole:['◉','app-system','Pi-hole'],'uptime-kuma':['↗','app-system','Uptime Kuma'],prowlarr:['⌕','app-movies','Prowlarr'],torrserver:['▶','app-movies','TorrServer']
+ };
+ if(Object.hasOwn(exact,id))return exact[id];
+ if(/(?:db|redis|postgres|cache)(?:$|-)/.test(id))return ['▤','app-data',null];
+ return ['▣','app-system',null];
+}
 async function refreshDiagnostics(){
  const d=await managementApi({action:'status'});
  $('diagnosticsSummary').textContent=tr('Data free: ','Datos libres: ')+d.data_free_percent+'% · '+tr('RAM available: ','RAM disponible: ')+(d.ram_gib.MemAvailable??'—')+' GiB · '+(d.alerts||[]).join('; ');
  populateLogSources(d.services);
  const host=$('diagnosticsRows');host.replaceChildren();
  for(const s of d.services){
-  const row=document.createElement('div');row.className='management-row';const label=document.createElement('strong');label.textContent=s.Service;const info=document.createElement('span');info.textContent=s.State+' · '+(s.Health||'—');row.append(label,info);
-  row.append(managementButton(tr('Recent events','Eventos recientes'),()=>loadDiagnosticTimeline(s.Service)));
-  const open=document.createElement('button');open.type='button';open.textContent=tr('View logs','Ver registros');open.onclick=()=>{$('logsSource').value=s.Service;resetLogSelection();$('logsTitle').scrollIntoView({block:'start'});refreshLiveLogs()};row.append(open);
-  if(managementCaps.restartable.includes(s.Service))row.append(managementButton(tr('Restart','Reiniciar'),async()=>{if(!confirm(tr('Restart this service?','¿Reiniciar este servicio?')))return;await managementApi({action:'restart',service:s.Service,consent:true});await refreshDiagnostics()}));
-  host.append(row);
+  const row=document.createElement('div');row.className='diagnostic-service';
+  const [glyph,kind,display]=serviceAppearance(s.Service);
+  const identity=document.createElement('div');identity.className='service-identity';
+  const mark=document.createElement('span');mark.className='app-glyph service-glyph '+kind;mark.setAttribute('aria-hidden','true');mark.textContent=glyph;
+  const names=document.createElement('div');names.className='service-names';const label=document.createElement('strong');label.textContent=display||s.Service;
+  const technical=document.createElement('small');technical.textContent=display?s.Service:'';names.append(label,technical);
+  const info=document.createElement('span');info.className='service-health';
+  info.dataset.health=s.State==='running'?(s.Health==='healthy'?'healthy':s.Health==='unhealthy'?'bad':s.Health==='starting'?'pending':'running'):(s.State==='exited'||s.State==='dead'?'bad':'pending');
+  info.textContent=s.State+' · '+(s.Health||tr('no health check','sin prueba de salud'));
+  identity.append(mark,names,info);row.append(identity);
+  const controls=document.createElement('div');controls.className='service-actions';
+  controls.append(managementButton(tr('Recent events','Eventos recientes'),()=>loadDiagnosticTimeline(s.Service)));
+  const open=document.createElement('button');open.type='button';open.textContent=tr('View logs','Ver registros');open.onclick=()=>{$('logsSource').value=s.Service;resetLogSelection();$('logsTitle').scrollIntoView({block:'start'});refreshLiveLogs()};controls.append(open);
+  if(managementCaps.restartable.includes(s.Service))controls.append(managementButton(tr('Restart','Reiniciar'),async()=>{if(!confirm(tr('Restart this service?','¿Reiniciar este servicio?')))return;await managementApi({action:'restart',service:s.Service,consent:true});await refreshDiagnostics()}));
+  row.append(controls);host.append(row);
  }
 }
 async function refreshAccounts(){
- const app=$('accountApp').value;if(!app)return;
+ renderAccountTargets();const app=$('accountApp').value;if(!app)return;
  const d=await managementApi({action:'list',app});const host=$('accountRows');host.replaceChildren();
  for(const u of d.users){const row=document.createElement('div');row.className='management-row';const name=document.createElement('strong');name.textContent=u.username;row.append(name);
  if(app==='movies'){const info=document.createElement('span');info.textContent=u.isAdmin?tr('Administrator','Administrador'):u.disabled?tr('Disabled','Deshabilitado'):tr('Enabled','Habilitado');row.append(info);
@@ -394,7 +422,7 @@ $('fleetStandingRevoke').onclick=()=>action(()=>fleetGrant({action:'revoke-grant
 for(const [id,verb] of [['fleetMaintenanceApprove','approve'],['fleetMaintenanceReject','reject']])$(id).onclick=()=>{const q=fleetMaintenanceRequest;if(!q||!confirm(tr('Confirm '+verb+' '+q.operation+' '+q.target+'?','¿Confirmar '+verb+' '+q.operation+' '+q.target+'?')))return;action(async()=>{fleetMaintenanceRequest=null;renderFleetMaintenance();const result=await api({action:'fleet_maintenance',request:{action:verb,request:q,consent:true}});$('fleetMaintenanceStatus').textContent=result.state+(result.reported===false?' · '+tr('Fleet report unavailable','Informe a Fleet no disponible'):'');})};
 
 function renderSshProvision(){
- for(const [id,en,sp] of [['sshProvisionTitle','Configure remote support','Configurar soporte remoto'],['sshProvisionHelp','Generate the public request and send it to your technician. Verify the returned assignment through a trusted channel.','Genera la solicitud pública y envíala al técnico. Verifica la asignación recibida por un canal de confianza.'],['sshPrepare','Generate public request','Generar solicitud pública'],['sshAssignmentLabel','Verified public assignment from technician','Asignación pública verificada del técnico'],['sshApply','Apply verified assignment','Aplicar asignación verificada']])text(id,en,sp);
+ for(const [id,en,sp] of [['sshProvisionTitle','Configure remote support','Configurar soporte remoto'],['sshProvisionHelp','Recommended: ask your technician to run Quick SSH setup from their trusted computer. Then refresh status here. The public JSON controls below are only for manual setup.','Recomendado: pide al técnico que ejecute la configuración rápida de SSH desde su equipo de confianza. Después actualiza el estado aquí. Los controles JSON de abajo son solo para configuración manual.'],['sshPrepare','Generate public request','Generar solicitud pública'],['sshAssignmentLabel','Verified public assignment from technician','Asignación pública verificada del técnico'],['sshApply','Apply verified assignment','Aplicar asignación verificada']])text(id,en,sp);
  const allowed=fleetState==='enabled'&&sshSupportState?.state==='not_configured';
  $('sshProvision').hidden=!allowed;
  $('sshPrepare').disabled=busy||!allowed;$('sshApply').disabled=busy||!allowed;

@@ -36,3 +36,24 @@ Revocation stops the worker, removes the dedicated sudo grant, stops listener se
 For a management hotfix, a standing-authorized technician can upload the three signed host-update files via SFTP using the same pinned SSH connection, then use the existing independent bootstrap to stage and activate the exact compatible release (see HOST-UPDATES.md). The verified offline public signing key must have been installed during trusted provisioning. Do not distribute the private signing key or bypass verification. Reboot is disruptive; schedule it with the customer. This mechanism does not update container releases or migrate data. No browser-based arbitrary remote shell or unsigned upload endpoint is introduced.
 
 Physical testing must cover first opt-in, denial without consent, reboot, outage/reconnect, wrong key/other-device denial, root authorization, Fleet rejection, local revocation, signed update and rollback. This feature is not qualified for unattended production until those tests pass.
+
+## Quick setup from the technician workstation
+
+Fleet's monitoring repository now includes `quick_ssh.py`. Once Fleet and the
+dedicated relay are initialized, the technician can use one command from a
+trusted workstation with verified normal administrative SSH access to both
+the appliance and the relay:
+
+    python3 quick_ssh.py --appliance owner@192.168.1.214 --relay admin@macmini2012
+
+Run in the updated monitoring checkout. The default installed instance is
+/srv/jobbi-data/laptop-test; pass `--instance` for another exact instance path.
+The appliance must be enrolled and customer authorization recorded in Fleet.
+The tool exchanges the public data over the existing authenticated SSH
+connections and imports the scoped assignment into Fleet; no JSON copying and
+no new public provisioning endpoint. The customer still authorizes standing full
+administrator support once in Owner Tools, after refreshing SSH status. This
+keeps the owner consent, local revocation and existing strict host-key checks.
+The technician private key stays on the workstation. Manual provisioning is
+still available for independently managed relays. Qualification on the actual
+customer network remains required.

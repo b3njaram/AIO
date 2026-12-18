@@ -45,7 +45,7 @@ def route(r):
             assert q=={'action':'approve','request':maintenance_fixture,'consent':True}
             payload={'state':'succeeded','reported':True}
     elif action=='management':
-        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'restartable':['backend']}
+        if q['action']=='capabilities':payload={'account_apps':['files','movies'],'task_accounts':True,'vault_accounts':True,'music_accounts':True,'photo_accounts':True,'restartable':['backend']}
         elif q['action']=='service-catalog':payload={'blocked':None,'pending':None,'provider_pending':'soulseek' if provider_pending_fixture else None,'route_pending':route_pending,'config_pending':config_pending,'services':[{'id':'photos','installed':photo_installed,'listed':photo_installed,'disabled':False,'uninstalled':False,'account':'pending','configurable':True,'dns_password_needed':False},{'id':'soulseek','provider':True,'provider_allowed':not provider_recovered,'provider_existing_allowed':True,'installed':soulseek_installed,'listed':soulseek_installed,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False,'provider_pending':provider_pending_fixture},{'id':'files','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'verified','configurable':True,'dns_password_needed':False},{'id':'dns','installed':True,'listed':True,'disabled':False,'uninstalled':False,'account':'native','configurable':False,'dns_password_needed':False}]}
         elif q['action']=='recover-service-configuration':
             assert q=={'action':'recover-service-configuration','consent':True}
@@ -197,6 +197,20 @@ with sync_playwright() as pw:
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
     page.goto('http://jobbi-fixture.test/management');page.locator('#code').fill(token);page.locator('#login').click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
+    for width in (1440,768,390):
+        page.set_viewport_size({'width':width,'height':900})
+        for selector in ('#musicAccounts','#photoAccounts','#taskAccounts','#standardAccounts','#vaultAccounts'):
+            expect(page.locator(selector)).to_be_visible()
+            assert page.locator(selector).evaluate("(el)=>el.classList.contains('account-card')"),selector
+        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+        assert page.locator('#standardAccounts').evaluate("(el)=>el.querySelector('#accountList').getBoundingClientRect().top-el.querySelector('#accountApp').getBoundingClientRect().bottom<40")
+        expect(page.locator('#diagnosticsRows .service-glyph')).to_have_count(1)
+        expect(page.locator('#diagnosticsRows .service-health')).to_contain_text('healthy')
+        if width in (1440,390):
+            out=Path('owner-management-screenshots');out.mkdir(exist_ok=True)
+            page.locator('.accounts-card').screenshot(path=str(out/f'accounts-{width}.png'))
+            page.locator('.diagnostics-card').screenshot(path=str(out/f'diagnostics-{width}.png'))
+    page.set_viewport_size({'width':1440,'height':900})
     page.once('dialog',lambda d:d.accept());page.get_by_role('button',name='Restart',exact=True).click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('healthy');assert {'action':'management','request':{'action':'restart','service':'backend','consent':True}} in calls
     page.locator('#serviceCatalogRefresh').click()
