@@ -29,6 +29,37 @@ def system(*args,check=True):
 def running():
     return system('is-active','--quiet',UNIT.name,check=False).returncode==0
 
+def stop_support_sessions():
+    """Drain only the dedicated support account before changing its policy.
+
+    PAM can move SSH sessions into logind scopes outside the sshd service.
+    Stopping sshd alone therefore does not guarantee those sessions are gone.
+    The caller must have withdrawn sudo before invoking this on revocation.
+    """
+    account=pwd.getpwnam(USER)
+    if account.pw_uid==0 or account.pw_dir!='/nonexistent' or account.pw_shell not in (SHELL,'/bin/bash'):
+        raise ValueError('Unexpected dedicated support account')
+    system('stop',LISTENER.name)
+    uid=str(account.pw_uid)
+    def logged_in():
+        result=subprocess.run(['/usr/bin/loginctl','list-users','--no-legend','--no-pager'],
+                              check=True,timeout=10,stdout=subprocess.PIPE,text=True)
+        return any(line.split()[:1]==[uid] for line in result.stdout.splitlines())
+    if logged_in():
+        result=subprocess.run(['/usr/bin/loginctl','terminate-user',uid],
+                              check=False,timeout=15)
+        # The last session may have exited between listing and termination.
+        if result.returncode and logged_in():
+            raise ValueError('Could not terminate support login scopes')
+    result=subprocess.run(['/usr/bin/pkill','-KILL','-u',uid],check=False,timeout=10)
+    if result.returncode not in (0,1):
+        raise ValueError('Could not terminate support processes')
+    deadline=time.monotonic()+35
+    while logged_in():
+        if time.monotonic()>=deadline:
+            raise ValueError('Support login scopes did not drain; listener remains stopped')
+        time.sleep(0.25)
+
 def replace_policy(config,keys):
     if config.count('PermitTTY no\n')!=1 or config.count('ForceCommand '+str(ROOT/'report.sh')+'\n')!=1:
         raise ValueError('Unexpected diagnostic listener policy')
@@ -78,7 +109,7 @@ def enable(instance=INSTANCE):
     atomic(BACKUP/'authorized_keys',old_keys)
     atomic(MARKER,b'owner-authorized full administrator access\n',0o644)
     try:
-        system('stop',LISTENER.name)
+        stop_support_sessions()
         atomic(CONFIG,cfg.encode())
         write_keys(keys.encode())
         subprocess.run(['/usr/sbin/usermod','--shell','/bin/bash',USER],check=True,timeout=15)
@@ -126,9 +157,7 @@ def disable():
         system('disable','--now',UNIT.name)
         UNIT.unlink()
         system('daemon-reload')
-    system('stop',LISTENER.name)
-    uid=pwd.getpwnam(USER).pw_uid
-    subprocess.run(['/usr/bin/pkill','-KILL','-u',str(uid)],check=False,timeout=10)
+    stop_support_sessions()
     subprocess.run(['/usr/sbin/usermod','--shell',SHELL,USER],check=True,timeout=15)
     atomic(CONFIG,(BACKUP/'sshd_config').read_bytes())
     write_keys((BACKUP/'authorized_keys').read_bytes())
