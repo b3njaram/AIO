@@ -29,6 +29,19 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['tag'],'home-mobile-12-2')
         self.assertEqual(result['android']['version'],'2.0.2')
         self.assertEqual(result['ios']['version'],'1.2.1')
+    def test_home_release_4_1(self):
+        current=release(4,1)
+        for asset in current['assets']:
+            old=asset['name']
+            asset['name']=old.replace('2.0.2','2.1.0').replace('1.2.1','1.3.1')
+            asset['browser_download_url']=asset['browser_download_url'].replace(old,asset['name'])
+        result=selector()([current])
+        self.assertEqual(result['tag'],'home-mobile-4-1')
+        self.assertEqual(result['android']['version'],'2.1.0')
+        self.assertEqual(result['ios']['version'],'1.3.1')
+        install=ast.parse((SERVER.parents[2]/'scripts/install.py').read_text())
+        pins=next(ast.literal_eval(n.value) for n in install.body if isinstance(n,ast.Assign) and any(isinstance(k,ast.Name) and k.id=='PINS' for k in n.targets))
+        self.assertEqual(pins['navidrome'],'aa8c8083e33ce24236c38558c71a556e4910299f')
     def test_untrusted_or_unpublished_assets_excluded(self):
         bad=release(14);bad['assets'][0]['browser_download_url']='https://evil.example/app.apk'
         draft=release(20);draft['draft']=True

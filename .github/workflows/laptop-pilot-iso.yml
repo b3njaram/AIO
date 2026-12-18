@@ -1,7 +1,7 @@
 name: JobbiSoft Home connected installer image
 on:
   push:
-    branches: [release/jobbi-home-1.0-rc, pilot/home-workspace-redesign, pilot/host-updates, pilot/management-qualification, pilot/fleet-remote-maintenance]
+    branches: [release/jobbi-home-1.0-rc, pilot/home-workspace-redesign, pilot/host-updates, pilot/management-qualification, pilot/fleet-remote-maintenance, build/jobbi-home-mobile-4-1-iso]
   workflow_dispatch:
 permissions:
   contents: read
