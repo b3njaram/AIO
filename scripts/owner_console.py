@@ -134,7 +134,8 @@ def operate(i,data):
         q=data['request']
         if q=={'action':'disable'}:
             import ssh_support
-            if ssh_support.unit_active():ssh_support.operate(anchor,{'action':'stop'})
+            from standing_support import enabled
+            if ssh_support.unit_active() or enabled():ssh_support.operate(anchor,{'action':'stop'})
             return {'state':fleet_agent.operate(i,'disable',credential_instance=anchor)}
         if set(q)=={'action','code','consent'} and q['action']=='enable' and q['consent'] is True:
             return {'state':fleet_agent.operate(i,'enable',q['code'],True,credential_instance=anchor)}
@@ -221,3 +222,4 @@ def main():
         print(create_code(i));return
     server=http.server.ThreadingHTTPServer(('127.0.0.1',PORT),Handler);server.instance=i;server.serve_forever()
 if __name__=='__main__':main()
+

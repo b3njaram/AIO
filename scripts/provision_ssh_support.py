@@ -37,6 +37,15 @@ def write(p,data,mode=0o600,uid=None,gid=None):
         if gid is not None:os.fchown(out.fileno(),uid if uid is not None else -1,gid)
         os.fchmod(out.fileno(),mode)
         os.fsync(out.fileno())
+def write_exact(p,data,mode=0o600,gid=None):
+    # Idempotent only for byte-identical root-owned artifacts, never overwrite.
+    if not p.exists() and not p.is_symlink():
+        write(p,data,mode,gid=gid)
+        return
+    s=p.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or stat.S_IMODE(s.st_mode)!=mode or (gid is not None and s.st_gid!=gid) or p.read_text()!=data:
+        raise ValueError('Existing listener configuration differs; review locally')
+
 def read_json(p):
     fd=os.open(p,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)
     with os.fdopen(fd,'rb') as inp:
@@ -87,7 +96,7 @@ def install_listener(tech_key):
     except KeyError:
         run('/usr/sbin/useradd','--system','--no-create-home','--home-dir','/nonexistent','--shell','/usr/sbin/nologin',USER)
         u=pwd.getpwnam(USER)
-    if u.pw_uid==0 or u.pw_shell!='/usr/sbin/nologin' or u.pw_dir!='/nonexistent' or os.getgrouplist(USER,u.pw_gid)!=[u.pw_gid]:raise ValueError('Existing support account differs')
+    if u.pw_uid==0 or u.pw_shell not in ('/usr/sbin/nologin',str(ROOT/'support-shell')) or u.pw_dir!='/nonexistent' or os.getgrouplist(USER,u.pw_gid)!=[u.pw_gid]:raise ValueError('Existing support account differs')
     # A dedicated executable is the login shell. It ignores arguments and
     # runs only the fixed diagnostic, never a requested shell command.
     report=ROOT/'report.sh'
@@ -102,7 +111,7 @@ def install_listener(tech_key):
     elif shell.is_symlink() or shell.read_text()!=script or shell.stat().st_uid!=0 or shell.stat().st_mode&0o022:raise ValueError('Existing support shell differs')
     run('/usr/sbin/usermod','--shell',str(shell),USER)
     keys=ROOT/'authorized_keys'
-    write(keys,'restrict '+key(tech_key)+'\n',0o640,gid=u.pw_gid)
+    write_exact(keys,'restrict '+key(tech_key)+'\n',0o640,gid=u.pw_gid)
     cfg=ROOT/'sshd_config'
     config=f"""Port {PORT}
 ListenAddress 127.0.0.1
@@ -127,10 +136,10 @@ StrictModes yes
 ForceCommand {report}
 LogLevel VERBOSE
 """
-    write(cfg,config)
+    write_exact(cfg,config)
     directory(Path('/run/sshd'),mode=0o755)
     run('/usr/sbin/sshd','-t','-f',str(cfg))
-    write(UNIT,f"""[Unit]
+    write_exact(UNIT,f"""[Unit]
 Description=JobbiSoft loopback-only SSH support listener
 After=network.target
 [Service]
@@ -164,3 +173,4 @@ def main():
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):sys.exit('Support provisioning stopped; inspect local configuration before retry.')
+

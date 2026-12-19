@@ -83,22 +83,73 @@ def prepare_assignment(i):
 def apply_assignment(i,assignment):
     from backup_drive_client import call
     from provision_ssh_support import key,validate_assignment,write
-    if unit_active() or configured(i) or any(p.exists() or p.is_symlink() for p in (i/CONFIG,i/'.ssh-support-known-hosts')):raise ValueError('Existing support configuration; review locally')
+    from standing_support import enabled
+    if unit_active() or enabled():raise ValueError('End active or standing support before setup')
     p=prepare_assignment(i);d=validate_assignment(assignment,p)
-    # The privileged broker only sees a fixed local operation and public keys.
-    # All instance paths and private client credentials remain unprivileged.
+    known='['+d['relay']+']:'+str(d['relay_port'])+' '+key(d['relay_host_key'])+'\n'
+    config={k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user','transport') if k in d}
+    # Verify any partial local files before the privileged operation.
+    kpath=i/'.ssh-support-known-hosts';cpath=i/CONFIG
+    if (kpath.exists() or kpath.is_symlink()) and private_file(kpath).read_text()!=known:raise ValueError('Existing relay host key differs')
+    if (cpath.exists() or cpath.is_symlink()) and private_read(cpath,os.getuid())!=config:raise ValueError('Existing relay configuration differs')
     call({'operation':'ssh-listener-apply','consent':True,'technician_key':key(d['technician_key']),'host_key':p['appliance_host_key']})
-    known='['+d['relay']+']:'+str(d['relay_port'])
-    write(i/'.ssh-support-known-hosts',known+' '+key(d['relay_host_key'])+'\n')
-    atomic(i/CONFIG,{k:d[k] for k in ('relay','relay_user','relay_port','forward_port','support_user','transport') if k in d})
+    if not kpath.exists():write(kpath,known)
+    if not cpath.exists():atomic(cpath,config)
     audit(i,'listener_provisioned')
     return state(i)
+
+def guided_request(i,action,**fields):
+    a=fleet_agent.read(i)
+    if not a or a['state']!='enabled':raise ValueError('Enroll with Fleet first')
+    return fleet_agent.request('/v1/agent/ssh-setup',a['token'],{'agent':a['id'],'action':action,**fields})
+
+def guided_status(i):
+    import base64,hashlib
+    r=guided_request(i,'status')
+    if not isinstance(r,dict) or r.get('phase') not in ('none','requested','prepared','assigned','configured','denied'):raise ValueError('Invalid Fleet setup status')
+    d=r.get('assignment')
+    out={k:r[k] for k in ('phase','request','message') if k in r}
+    if d:
+        from provision_ssh_support import key
+        def fp(k):return 'SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(key(d[k]).split()[1])).digest()).decode().rstrip('=')
+        out.update(relay=d['relay'],port=d['forward_port'],fingerprints={k:fp(k) for k in ('relay_host_key','appliance_host_key','technician_key')},
+                   digest=hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest())
+    return out
+
+def guided(i,q):
+    import hashlib,hmac
+    action=q.get('action')
+    if q=={'action':'guided-status'}:return guided_status(i)
+    if q.get('consent') is not True or not isinstance(q.get('request'),str):raise ValueError('Explicit owner approval required')
+    current=guided_request(i,'status')
+    if current.get('request')!=q['request']:raise ValueError('Setup request changed; refresh')
+    if action=='guided-prepare' and set(q)=={'action','request','consent'}:
+        if current['phase'] not in ('requested','prepared'):raise ValueError('No pending key request; refresh')
+        from standing_support import enabled
+        if unit_active() or enabled():raise ValueError('End active or standing support first')
+        guided_request(i,'prepare',request=q['request'],prepared=prepare_assignment(i))
+    elif action=='guided-apply' and set(q)=={'action','request','digest','consent'}:
+        if current['phase'] not in ('assigned','configured'):raise ValueError('Assignment not ready; refresh')
+        d=current['assignment']
+        digest=hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest()
+        if not isinstance(q['digest'],str) or not hmac.compare_digest(q['digest'],digest):raise ValueError('Assignment changed; review fingerprints again')
+        apply_assignment(i,d)
+        guided_request(i,'configured',request=q['request'])
+    elif action=='guided-deny' and set(q)=={'action','request','consent'}:
+        guided_request(i,'deny',request=q['request'])
+    else:raise ValueError('Invalid guided setup action')
+    return guided_status(i)
+
 def operate(i,q):
     fleet_agent.identity(i)
     if q=={'action':'status'}:return state(i)
     with (i/'.ssh-support.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         c=configured(i)
+        if isinstance(q,dict) and q.get('action') in ('guided-status','guided-prepare','guided-apply','guided-deny'):
+            try:return guided(i,q)
+            except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException,subprocess.SubprocessError):
+                return {'phase':'error','message':'Guided setup could not finish. Check Fleet request, enrollment and relay worker; refresh and retry. Existing keys were not replaced.'}
         if q=={'action':'prepare','consent':True} and q['consent'] is True:
             if c or unit_active():raise ValueError('Support already configured')
             return prepare_assignment(i)
@@ -146,3 +197,4 @@ def operate(i,q):
             raise
         audit(i,'started')
         return state(i)
+

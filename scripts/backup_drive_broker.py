@@ -157,7 +157,9 @@ def response(config,request):
     if op=='ssh-listener-apply' and set(request)=={'operation','consent','technician_key','host_key'} and request['consent'] is True:
         from provision_ssh_support import ensure_host,install_listener,key,ROOT as SUPPORT_ROOT,UNIT as SUPPORT_UNIT
         if key(request['host_key'])!=ensure_host():raise ValueError('Support host identity mismatch')
-        if any(p.exists() or p.is_symlink() for p in (SUPPORT_UNIT,SUPPORT_ROOT/'authorized_keys',SUPPORT_ROOT/'sshd_config')):raise ValueError('Existing listener; review locally')
+        from standing_support import enabled
+        if enabled():raise ValueError('Revoke standing support before configuring diagnostics')
+        # install_listener accepts only exact existing artifacts; conflicts remain fail-closed.
         install_listener(key(request['technician_key']))
         run('/usr/bin/loginctl','enable-linger',pwd.getpwuid(config['uid']).pw_name)
         return {'configured':True}
@@ -271,3 +273,4 @@ def main():
         install(a.operator,a.data)
     else:serve()
 if __name__=='__main__':main()
+
