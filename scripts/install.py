@@ -32,6 +32,37 @@ def progress(instance,phase):
     tmp.replace(path)
     print('Installation:',phase,flush=True)
 
+def start_online(instance, apps):
+    cmd=['bash',str(ROOT/'scripts/ctl.sh'),str(instance)]
+    def online(*args):
+        run_network([*cmd,*args],phase='Compose '+args[0],on_retry=lambda msg:progress(instance,msg))
+    progress(instance,'building and starting services')
+    # Build before creating resources so a failed dependency download leaves
+    # the prepared deployment resumable and retains Docker's build cache.
+    online('build')
+    if apps&{'tasks','music'}:
+        online('create','--no-build')
+        initialize_task_storage(instance)
+        initialize_music_stats(instance)
+        online('up','-d','--no-build')
+    else:online('up','-d','--no-build')
+    run(*cmd,'ps')
+    progress(instance,'services started; onboarding pending')
+    (instance/'.install-prepared').unlink(missing_ok=True)
+
+def validate_prepared(instance, release, expected):
+    if instance.is_symlink() or not instance.is_dir():
+        raise ValueError('Invalid prepared instance')
+    marker=instance/'.install-prepared'
+    if marker.is_symlink() or not marker.is_file() or marker.read_text().strip()!='1':
+        raise ValueError('No resumable preparation checkpoint')
+    saved=json.loads((instance/'release.json').read_text())
+    if saved!=release:
+        raise ValueError('Prepared instance release mismatch')
+    env=dict(line.split('=',1) for line in (instance/'.env').read_text().splitlines() if '=' in line)
+    if any(env.get(key)!=value for key,value in expected.items()):
+        raise ValueError('Prepared instance configuration mismatch')
+
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--name',required=True)
@@ -46,6 +77,7 @@ def main():
     p.add_argument('--tz',default='Etc/UTC')
     p.add_argument('--offline-bundle',type=Path,help='Matching trusted private application bundle; host prerequisites must already exist')
     p.add_argument('--prepare-only',action='store_true')
+    p.add_argument('--resume-prepared',action='store_true',help='Resume the same online release before any project resources exist')
     p.add_argument('--allow-private-bootstrap',action='store_true',help='Explicitly permit first-run setup on a trusted private network')
     p.add_argument('--local-dns-port',type=int,help='Loopback-only DNS pilot on an unprivileged port')
     a=p.parse_args()
@@ -72,7 +104,8 @@ def main():
     if not parent.is_dir(): p.error('Data root must already exist; verify disk is mounted')
     instance=parent/a.name
     if not re.fullmatch(r'/[A-Za-z0-9_./-]+',str(instance)): p.error('Path must not contain spaces or special characters')
-    if instance.exists(): p.error('Instance already exists; refusing to overwrite')
+    if instance.exists() and not a.resume_prepared: p.error('Instance already exists; refusing to overwrite')
+    if a.resume_prepared and (a.offline_bundle or a.prepare_only or a.quote or not instance.exists()):p.error('Resume requires an existing online prepared instance and explicit original options')
     for u in (a.vault_url,a.task_url):
         if u and not re.fullmatch(r'https?://[A-Za-z0-9.-]+(?::[0-9]+)?/?',u): p.error('Use a simple origin URL')
     if a.vault_url and not a.vault_url.startswith('https://'): p.error('Vaultwarden requires HTTPS')
@@ -92,6 +125,19 @@ def main():
         reserve(a.bind,a.local_dns_port or 53,socket.SOCK_DGRAM)
     bundle=None
     release={'aio_commit':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),'customer_patch_version':VERSION,'source_pins':{k:v for k,v in PINS.items() if ('music' if k=='navidrome' else 'movies') in apps}}
+    if a.resume_prepared:
+        expected={'COMPOSE_PROJECT_NAME':project,'COMPOSE_PROFILES':','.join(sorted(apps-{'remote'})),
+                  'INSTANCE_DIR':str(instance),'BIND_IP':a.bind,'TZ':a.tz,'OWNER_UID':str(os.getuid()),
+                  'OWNER_GID':str(os.getgid()),'MUSIC_ADMIN':a.music_admin}
+        expected.update({k:str(v) for k,v in ports.items()})
+        expected.update(VAULT_DOMAIN=a.vault_url or 'http://'+a.bind+':'+str(ports['VAULT_PORT']),
+                        TASK_URL=a.task_url or 'http://'+a.bind+':'+str(ports['TASK_PORT'])+'/')
+        if 'dns' in apps:expected['DNS_LISTEN_PORT']=str(a.local_dns_port or 53)
+        validate_prepared(instance,release,expected)
+        run('bash',str(ROOT/'scripts/ctl.sh'),str(instance),'config','--quiet')
+        print('Resuming prepared installation; keeping credentials and cached Docker images',flush=True)
+        start_online(instance,apps)
+        return
     if a.offline_bundle:
         from install_bundle import check
         from offline_kit import load_helper,retain_sources
@@ -165,9 +211,9 @@ def main():
     progress(instance,'checking Compose configuration')
     run(*cmd,'config','--quiet')
     progress(instance,'prepared')
+    if not bundle:
+        (instance/'.install-prepared').write_text('1\n')
     print('Prepared:',instance,flush=True)
-    def online(*args):
-        run_network([*cmd,*args],phase='Compose '+args[0],on_retry=lambda msg:progress(instance,msg))
     if not a.prepare_only:
         progress(instance,'building and starting services')
         if bundle:
@@ -177,17 +223,14 @@ def main():
             if 'tasks' in apps:initialize_task_storage(instance,helper=helper,offline=True)
             if 'music' in apps:initialize_music_stats(instance,helper=helper,offline=True)
             run(*cmd,'up','-d','--no-build','--pull','never')
-        elif apps&{'tasks','music'}:
-            online('create','--build')
-            initialize_task_storage(instance)
-            initialize_music_stats(instance)
-            online('up','-d','--no-build')
-        else:online('up','-d','--build')
-        run(*cmd,'ps')
-        progress(instance,'services started; onboarding pending')
+            run(*cmd,'ps')
+            progress(instance,'services started; onboarding pending')
+        else:
+            start_online(instance,apps)
     print('Dashboard: http://'+a.bind+':'+str(ports['DASH_PORT']))
     print('Complete docs/HANDOFF.md before exposing services or delivering to a customer.')
 if __name__=='__main__':
     try: main()
     except (OSError,ValueError,subprocess.CalledProcessError) as e: sys.exit('Stopped: '+str(e)+'; inspect any newly prepared instance before retrying.')
+
 

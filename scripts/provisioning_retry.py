@@ -13,10 +13,11 @@ PERMANENT = re.compile(
     r'certificate has expired|certificate verify failed|x509:|checksum mismatch|'
     r'digest mismatch|verification failed|invalid reference format|'
     r'address already in use|port is already allocated|invalid compose|'
-    r'no such service|unsupported platform|out of memory', re.I)
+    r'no such service|unsupported platform|out of memory|\b(?:EINTEGRITY|EACCES|EPERM|ENOSPC)\b', re.I)
 TRANSIENT = re.compile(
     r'\b429\b|too ?many ?requests|rate limit(?:ed| exceeded)?|'
     r'(?:http(?: status)?|status code|status from [^\n]{0,300}|unexpected status)[^\n]{0,300}\b(?:408|500|502|503|504)\b|'
+    r'\b(?:ECONNRESET|ECONNREFUSED|ETIMEDOUT|EAI_AGAIN|ENETUNREACH|ERR_SOCKET_TIMEOUT)\b|'
     r'connection reset by peer|connection refused|connection timed out|'
     r'i/o timeout|tls handshake timeout|context deadline exceeded|'
     r'network is unreachable|temporary failure in name resolution|'
@@ -54,7 +55,13 @@ def run_network(command, *, phase, on_retry=None, delays=DELAYS,
         status, output = attempt(command, env)
         if status == 0:
             return
-        if index >= len(delays) or not transient_failure(output):
+        if not transient_failure(output):
+            raise subprocess.CalledProcessError(status, command)
+        if index >= len(delays):
+            message = f'{phase}: network retries exhausted; prepared data and cached images retained. Restore connectivity and retry first boot.'
+            print(message, flush=True)
+            if on_retry:
+                on_retry(message)
             raise subprocess.CalledProcessError(status, command)
         delay = delays[index]
         message = f'{phase}: temporary network/registry failure; retry {index+1}/{len(delays)} in {delay}s'
@@ -62,3 +69,4 @@ def run_network(command, *, phase, on_retry=None, delays=DELAYS,
         if on_retry:
             on_retry(message)
         sleep(delay)
+

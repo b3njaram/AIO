@@ -60,20 +60,64 @@ def setup_service(instance,user):
     # this initial setup service is running; successful pairing does not restart.
     run('systemctl','start','jobbi-pilot-setup.service')
     if shutil.which('chvt'):run('chvt','3')
+def recovery_mode(instance, checkpoint, identity):
+    """Only recover this first-boot attempt, before any application resources exist."""
+    if checkpoint.is_symlink():
+        raise ValueError('Unexpected first-boot checkpoint symlink')
+    if checkpoint.exists():
+        if checkpoint.stat().st_uid!=os.geteuid() or checkpoint.stat().st_mode&0o077:
+            raise ValueError('Unsafe first-boot checkpoint ownership or permissions')
+        if json.loads(checkpoint.read_text())!=identity:
+            raise ValueError('First-boot checkpoint belongs to another release or operator')
+    elif instance.exists() or instance.is_symlink():
+        raise ValueError('Existing instance without first-boot checkpoint; refuse overwrite')
+    else:
+        fd=os.open(checkpoint,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600)
+        with os.fdopen(fd,'w') as stream:
+            json.dump(identity,stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+    if instance.is_symlink():
+        raise ValueError('Unexpected instance symlink')
+    if not instance.exists():
+        return False
+    if not instance.is_dir():
+        raise ValueError('Existing instance is not a directory')
+    prepared=instance/'.install-prepared'
+    if prepared.is_symlink():
+        raise ValueError('Unexpected preparation checkpoint symlink')
+    if prepared.exists():
+        print('Found prepared installation; resuming build with existing configuration',flush=True)
+        return True
+    # Source preparation may have been interrupted before configuration existed.
+    # Retain the partial tree privately; never remove files or Docker resources.
+    archive=instance.with_name(instance.name+'-incomplete-'+str(time.time_ns()))
+    if archive.exists():
+        raise ValueError('Recovery archive already exists')
+    instance.rename(archive)
+    print('Preserved incomplete preparation at '+str(archive),flush=True)
+    return False
+
 def main():
     if os.geteuid()!=0 or out('git','-C',str(ROOT),'rev-parse','HEAD')!=Path('/etc/jobbi/pilot-revision').read_text().strip():raise ValueError('Pinned root checkout required')
     user=pwd.getpwuid(1000)
     if not re.fullmatch(r'[a-z][a-z0-9_-]{0,31}',user.pw_name):raise ValueError('Invalid first Ubuntu operator')
     if out('docker','ps','-aq'):raise ValueError('Existing Docker containers: refuse automatic provisioning')
-    if (DATA/'laptop-test').exists():raise ValueError('Existing instance: refuse overwrite')
+    for resource,command in [('volumes',['volume','ls']),('networks',['network','ls'])]:
+        if out('docker',*command,'-q','--filter','label=com.docker.compose.project=jobbi-laptop-test'):
+            raise ValueError('Existing first-boot Docker '+resource+'; preserve for review')
     root=data_volume();os.chown(DATA,user.pw_uid,user.pw_gid)
+    STATE.mkdir(mode=0o700,exist_ok=True)
+    checkpoint=STATE/'pilot-install-attempt.json'
+    instance=DATA/'laptop-test'
+    resume=recovery_mode(instance,checkpoint,{'revision':out('git','-C',str(ROOT),'rev-parse','HEAD'),'uid':user.pw_uid,'operator':user.pw_name})
     run('usermod','-aG','docker',user.pw_name)
     run(sys.executable,str(ROOT/'scripts/boot-guard.py'),str(DATA),'--apply')
     env={**os.environ,'GIT_CONFIG_COUNT':'1','GIT_CONFIG_KEY_0':'safe.directory','GIT_CONFIG_VALUE_0':str(ROOT),'HOME':user.pw_dir}
     prefix=['runuser','-u',user.pw_name,'--']
-    run(*prefix,sys.executable,str(ROOT/'scripts/preflight.py'),'--data-root',str(DATA),'--apps',APPS,env=env)
-    run(*prefix,sys.executable,str(ROOT/'scripts/install.py'),'--name','laptop-test','--data-root',str(DATA),'--apps',APPS,'--bind','127.0.0.1','--music-admin',user.pw_name,'--tz','America/Ciudad_Juarez',env=env)
-    instance=DATA/'laptop-test'
+    if not resume:
+        run(*prefix,sys.executable,str(ROOT/'scripts/preflight.py'),'--data-root',str(DATA),'--apps',APPS,env=env)
+    run(*prefix,sys.executable,str(ROOT/'scripts/install.py'),'--name','laptop-test','--data-root',str(DATA),'--apps',APPS,'--bind','127.0.0.1','--music-admin',user.pw_name,'--tz','America/Ciudad_Juarez',*(['--resume-prepared'] if resume else []),env=env)
     for attempt in range(30):
         if subprocess.run([*prefix,'bash',str(ROOT/'scripts/verify.sh'),str(instance)],env=env).returncode==0:break
         time.sleep(10)
@@ -118,7 +162,9 @@ def main():
     # customer/technician support provisioning, not at installation.
     setup_service(instance,user)
     STATE.mkdir(mode=0o700,exist_ok=True);(STATE/'pilot-provisioned').write_text('Installed; browser onboarding and private access pending\n')
+    checkpoint.unlink(missing_ok=True)
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:sys.exit('Jobbi first boot stopped: '+str(exc))
+
 
