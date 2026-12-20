@@ -25,3 +25,81 @@ class Tests(unittest.TestCase):
                 self.assertEqual(path.stat().st_mode & 0o777,mode)
                 with self.assertRaises(FileExistsError):m.write(path,'replacement',mode)
             with self.assertRaises(ValueError):m.write(root/'unsafe','fixture',0o777)
+
+    def test_runtime_dropin_is_installed_before_enable(self):
+        from unittest.mock import patch, MagicMock
+        from pathlib import Path
+        from types import SimpleNamespace
+        import tempfile
+        with tempfile.TemporaryDirectory() as tmp:
+            root=Path(tmp)
+            unit=root/'jobbi-support-listener.service'
+            calls=[]
+            user=SimpleNamespace(pw_uid=123,pw_gid=123,pw_shell='/usr/sbin/nologin',pw_dir='/nonexistent')
+            with patch.object(m,'ROOT',root),patch.object(m,'UNIT',unit), \
+                 patch.object(m.pwd,'getpwnam',return_value=user),patch.object(m.os,'getgrouplist',return_value=[123]), \
+                 patch.object(m,'write',side_effect=lambda path,data,*a,**k: calls.append(('write',path,data))), \
+                 patch.object(m,'write_exact',side_effect=lambda path,data,*a,**k: calls.append(('write_exact',path,data))), \
+                 patch.object(m,'directory'),patch.object(m,'run',side_effect=lambda *a: calls.append(a)):
+                m.install_listener(pub(4))
+            dropin=unit.with_name(unit.name+'.d')/'runtime.conf'
+            idx=next(i for i,c in enumerate(calls) if c[:2]==('write_exact',dropin))
+            self.assertEqual(calls[idx][2],m.RUNTIME_FIX)
+            self.assertIn('ExecStartPre=/usr/bin/install -d -m 0755 -o root -g root /run/sshd',m.RUNTIME_FIX)
+            self.assertIn('RestartSec=5s',m.RUNTIME_FIX)
+            self.assertLess(idx,calls.index(('/usr/bin/systemctl','enable','--now',unit.name)))
+
+    def test_migration_does_nothing_on_unprovisioned_appliance(self):
+        from unittest.mock import patch,MagicMock
+        unit=MagicMock()
+        unit.exists.return_value=False
+        unit.is_symlink.return_value=False
+        with patch.object(m,'UNIT',unit),patch.object(m,'install_listener_runtime_fix') as fix,patch.object(m,'run') as run:
+            m.migrate_listener_boot()
+        fix.assert_not_called()
+        run.assert_not_called()
+
+    def test_migration_preserves_consent_and_recovers_failed_boot(self):
+        from unittest.mock import patch,MagicMock,call
+        from types import SimpleNamespace
+        import stat
+        unit=MagicMock()
+        unit.name='jobbi-support-listener.service'
+        unit.lstat.return_value=SimpleNamespace(st_uid=0,st_mode=stat.S_IFREG|0o644)
+        unit.read_text.return_value=m.listener_unit()
+        standing='jobbi-standing-support.service'
+        def state(command,name):
+            return states.get((command,name),'')
+        states={('is-failed',unit.name):'failed',('is-enabled',unit.name):'enabled',
+                ('is-active',unit.name):'failed',('is-enabled',standing):'enabled'}
+        with patch.object(m,'UNIT',unit),patch.object(m,'install_listener_runtime_fix',return_value=True), \
+             patch.object(m,'service_state',side_effect=state),patch.object(m,'run') as run:
+            m.migrate_listener_boot()
+            self.assertEqual(run.call_args_list,[call('/usr/bin/systemctl','daemon-reload'),
+                call('/usr/bin/systemctl','reset-failed',unit.name,standing),
+                call('/usr/bin/systemctl','--no-block','start',unit.name,standing)])
+            run.reset_mock()
+            states[('is-enabled',standing)]='disabled'
+            m.migrate_listener_boot()
+            self.assertEqual(run.call_args_list[-1],call('/usr/bin/systemctl','--no-block','start',unit.name))
+            run.reset_mock()
+            states[('is-enabled',unit.name)]='disabled'
+            m.migrate_listener_boot()
+            run.assert_called_once_with('/usr/bin/systemctl','daemon-reload')
+
+    def test_migration_respects_already_fixed_and_custom_unit(self):
+        from unittest.mock import patch,MagicMock
+        from types import SimpleNamespace
+        import stat
+        unit=MagicMock()
+        unit.name='jobbi-support-listener.service'
+        unit.lstat.return_value=SimpleNamespace(st_uid=0,st_mode=stat.S_IFREG|0o644)
+        unit.read_text.return_value=m.listener_unit()
+        with patch.object(m,'UNIT',unit),patch.object(m,'install_listener_runtime_fix',return_value=False) as fix, \
+             patch.object(m,'service_state',return_value='active'),patch.object(m,'run') as run:
+            m.migrate_listener_boot()
+            run.assert_not_called()
+            fix.reset_mock()
+            unit.read_text.return_value='custom unit'
+            with self.assertRaises(ValueError):m.migrate_listener_boot()
+            fix.assert_not_called()

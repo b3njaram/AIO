@@ -91,6 +91,61 @@ def validate_assignment(d,p):
         if key(d[field])!=p[field]:raise ValueError('Public key mismatch')
     key(d['relay_host_key']);key(d['technician_key'])
     return d
+# /run is recreated on boot. The dedicated listener must not depend on
+# Ubuntu's regular SSH service being started first.
+RUNTIME_FIX = """[Service]
+ExecStartPre=/usr/bin/install -d -m 0755 -o root -g root /run/sshd
+RestartSec=5s
+"""
+
+def listener_unit():
+    return f"""[Unit]
+Description=JobbiSoft loopback-only SSH support listener
+After=network.target
+[Service]
+Type=simple
+ExecStart=/usr/sbin/sshd -D -e -f {ROOT/'sshd_config'}
+Restart=on-failure
+[Install]
+WantedBy=multi-user.target
+"""
+
+def install_listener_runtime_fix():
+    """Install the fixed startup prerequisite without replacing local policy."""
+    dropin=UNIT.with_name(UNIT.name+'.d')
+    directory(dropin,mode=0o755)
+    path=dropin/'runtime.conf'
+    created=not path.exists() and not path.is_symlink()
+    write_exact(path,RUNTIME_FIX,0o644)
+    return created
+
+def service_state(command,name):
+    return subprocess.run(['/usr/bin/systemctl',command,name],timeout=15,
+                          stdout=subprocess.PIPE,stderr=subprocess.DEVNULL,text=True).stdout.strip()
+
+def migrate_listener_boot():
+    """Repair pre-fix installations after a signed checkout update.
+
+    Only an existing, recognized listener is migrated. No account, key,
+    authorization or service enablement is created by this compatibility hook.
+    """
+    if not UNIT.exists() and not UNIT.is_symlink():return
+    s=UNIT.lstat()
+    if not stat.S_ISREG(s.st_mode) or s.st_uid!=0 or s.st_mode&0o022 or UNIT.read_text()!=listener_unit():
+        raise ValueError('Existing SSH listener unit differs; review locally')
+    created=install_listener_runtime_fix()
+    failed=service_state('is-failed',UNIT.name)=='failed'
+    if not (created or failed):return
+    run('/usr/bin/systemctl','daemon-reload')
+    if service_state('is-enabled',UNIT.name)!='enabled':return
+    if service_state('is-active',UNIT.name)=='active':return
+    # Repair a failed cold boot, not a deliberate stop of an already-fixed unit.
+    names=[UNIT.name]
+    standing='jobbi-standing-support.service'
+    if service_state('is-enabled',standing)=='enabled':names.append(standing)
+    run('/usr/bin/systemctl','reset-failed',*names)
+    run('/usr/bin/systemctl','--no-block','start',*names)
+
 def install_listener(tech_key):
     try:u=pwd.getpwnam(USER)
     except KeyError:
@@ -139,16 +194,8 @@ LogLevel VERBOSE
     write_exact(cfg,config)
     directory(Path('/run/sshd'),mode=0o755)
     run('/usr/sbin/sshd','-t','-f',str(cfg))
-    write_exact(UNIT,f"""[Unit]
-Description=JobbiSoft loopback-only SSH support listener
-After=network.target
-[Service]
-Type=simple
-ExecStart=/usr/sbin/sshd -D -e -f {cfg}
-Restart=on-failure
-[Install]
-WantedBy=multi-user.target
-""",0o644)
+    write_exact(UNIT,listener_unit(),0o644)
+    install_listener_runtime_fix()
     run('/usr/bin/systemctl','daemon-reload')
     run('/usr/bin/systemctl','enable','--now',UNIT.name)
 def apply(instance,assignment):
@@ -173,4 +220,3 @@ def main():
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):sys.exit('Support provisioning stopped; inspect local configuration before retry.')
-

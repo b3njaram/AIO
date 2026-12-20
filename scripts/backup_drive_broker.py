@@ -252,6 +252,15 @@ class Handler(socketserver.StreamRequestHandler):
 def serve():
     config=root_record(CONFIG)
     if os.geteuid()!=0 or config['uid']==0:raise ValueError('Dedicated root service required')
+    # Compatibility migration for older appliances: the signed host updater
+    # swaps the checkout at boot but intentionally retains the original units.
+    # This already-installed root service can repair the old SSH unit once,
+    # even if the SSH service itself failed before its Python worker ran.
+    try:
+        from provision_ssh_support import migrate_listener_boot
+        migrate_listener_boot()
+    except (OSError,ValueError,subprocess.SubprocessError) as exc:
+        print('SSH listener startup migration requires local review: '+str(exc),file=sys.stderr,flush=True)
     secure_dir(STATE,0o700)
     secure_dir(TARGET.parent,0o755)
     secure_dir(SOCKET.parent,0o755)
@@ -296,4 +305,3 @@ def main():
         install(a.operator,a.data)
     else:serve()
 if __name__=='__main__':main()
-
