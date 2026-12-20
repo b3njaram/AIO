@@ -4,6 +4,7 @@ import argparse, fcntl, hashlib, hmac, http.server, http.client, ipaddress, json
 from pathlib import Path
 from private_origins import atomic_write
 from provisioning_retry import run_network
+import owner_auth
 ROOT=Path(__file__).resolve().parents[1]
 PORT=18093
 KEYFILE='.owner-console.json'
@@ -15,10 +16,7 @@ def environment(i):
     if e.get('INSTANCE_DIR')!=str(i) or e.get('OWNER_UID')!=str(os.getuid()) or e.get('BIND_IP')!='127.0.0.1' or e.get('COMPOSE_PROJECT_NAME')!='jobbi-'+i.name:raise ValueError('Invalid instance')
     return e
 def enabled(i):
-    try:
-        p=i/KEYFILE
-        if p.is_symlink() or p.stat().st_mode&0o077 or p.stat().st_size>256:return False
-        return bool(re.fullmatch('[a-f0-9]{64}',json.loads(p.read_text())['sha256']))
+    try:return bool(owner_auth.record(i))
     except (OSError,ValueError,KeyError,TypeError):return False
 def create_code(i):
     environment(i)
@@ -27,8 +25,18 @@ def create_code(i):
     token=secrets.token_urlsafe(32)
     atomic_write(p,json.dumps({'sha256':hashlib.sha256(token.encode()).hexdigest()}).encode(),0o600)
     return token
+def reset_code(i):
+    # Local original OS operator only; never reachable from the HTTP API.
+    environment(i);owner_auth.record(i)
+    token=secrets.token_urlsafe(32)
+    atomic_write(i/KEYFILE,json.dumps({'sha256':hashlib.sha256(token.encode()).hexdigest()}).encode(),0o600)
+    return token
 def valid_token(i,token):
-    return isinstance(token,str) and bool(TOKEN.fullmatch(token)) and enabled(i) and hmac.compare_digest(json.loads((i/KEYFILE).read_text())['sha256'],hashlib.sha256(token.encode()).hexdigest())
+    # Legacy bootstrap code is never an API bearer credential.
+    try:
+        d=owner_auth.record(i)
+        return owner_auth.bootstrap(d) and isinstance(token,str) and bool(TOKEN.fullmatch(token)) and owner_auth.verify(d,'owner',token)
+    except (OSError,ValueError,KeyError,TypeError):return False
 def allowed_host(host):
     try:
         h,p=host.rsplit(':',1)
@@ -217,23 +225,41 @@ class Handler(http.server.BaseHTTPRequestHandler):
         name,mime=files[urllib.parse.urlsplit(self.path).path];self.send(200,(ROOT/'scripts'/name).read_bytes(),mime)
     def do_POST(self):
         host=self.headers.get('Host','')
-        if self.path!='/api/action' or not allowed_host(host) or self.headers.get_all('Origin',[])!=['https://'+host] or self.headers.get_all('X-Jobbi-Owner',[])!=['1'] or self.headers.get('Content-Type')!='application/json' or self.headers.get('Transfer-Encoding'):
+        if self.path not in ('/api/action','/api/auth') or not allowed_host(host) or self.headers.get_all('Origin',[])!=['https://'+host] or self.headers.get_all('X-Jobbi-Owner',[])!=['1'] or self.headers.get('Content-Type')!='application/json' or self.headers.get('Transfer-Encoding'):
             self.send(403,{'error':'Exact private HTTPS origin required'});return
         auth=self.headers.get_all('Authorization',[])
-        if len(auth)!=1 or not auth[0].startswith('Bearer ') or not valid_token(self.server.instance,auth[0][7:]):
-            self.send(401,{'error':'Owner management code required'});return
+        token=auth[0][7:] if len(auth)==1 and auth[0].startswith('Bearer ') else None
         try:
             lengths=self.headers.get_all('Content-Length',[])
             if len(lengths)!=1 or not 0<int(lengths[0])<=4096:raise ValueError('Invalid request')
             data=json.loads(self.rfile.read(int(lengths[0])))
+            if not isinstance(data,dict):raise ValueError('Invalid request')
+            sessions=self.server.sessions
+            if self.path=='/api/auth':
+                action=data.get('action')
+                if action=='login' and set(data)=={'action','username','password'}:
+                    result=sessions.login(data['username'],data['password'])
+                elif action=='session' and set(data)=={'action'}:
+                    result=sessions.info(token)
+                elif action=='change' and set(data)=={'action','username','password'}:
+                    result=sessions.change(token,data['username'],data['password'])
+                elif action=='logout' and set(data)=={'action'}:
+                    sessions.logout(token);result={'signed_out':True}
+                else:raise ValueError('Invalid authentication request')
+                self.send(200,result);return
+            sessions.info(token,require_ready=True)
             self.send(200,operate(self.server.instance,data))
+        except owner_auth.AuthError as exc:
+            self.send(401,{'error':str(exc) if self.path=='/api/auth' else 'Sign in required'})
         except (ValueError,OSError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
             self.send(409,{'error':'Operation failed or maintenance is busy. Check settings or contact support.'})
 def main():
-    p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);p.add_argument('--create-code',action='store_true');a=p.parse_args()
+    p=argparse.ArgumentParser(description=__doc__);p.add_argument('instance',type=Path);m=p.add_mutually_exclusive_group();m.add_argument('--create-code',action='store_true');m.add_argument('--reset-code',action='store_true');p.add_argument('--confirm',action='store_true');a=p.parse_args()
     i=a.instance.resolve();environment(i)
     if a.create_code:
         print(create_code(i));return
-    server=http.server.ThreadingHTTPServer(('127.0.0.1',PORT),Handler);server.instance=i;server.serve_forever()
+    if a.reset_code:
+        if not a.confirm:p.error('Confirm invalidating all Owner Tools sessions and credentials')
+        print(reset_code(i));return
+    server=http.server.ThreadingHTTPServer(('127.0.0.1',PORT),Handler);server.instance=i;server.sessions=owner_auth.Sessions(i);server.serve_forever()
 if __name__=='__main__':main()
-

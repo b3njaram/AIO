@@ -1,9 +1,13 @@
 """Browser fixture for direct update navigation, consent and feed independence."""
-import json
+import json,os
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
 ROOT=Path(__file__).resolve().parent
 token='a'*43
+session_token='b'*43
+authenticated=False
+changed=False
+login_count=0
 calls=[]
 photo_installed=False
 soulseek_installed=False
@@ -19,13 +23,30 @@ ssh_standing=None
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
-    global ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending
+    global ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending,authenticated,changed,login_count
     path=r.request.url.split('jobbi-fixture.test',1)[1]
-    assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
+    assets={'/storage':('owner-console.html','text/html'),'/storage.js':('storage-ui.js','application/javascript'),'/storage.css':('storage-ui.css','text/css'),'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
         name,mime=assets[path];r.fulfill(status=200,content_type=mime,body=(ROOT/name).read_text());return
+    if path=='/api/auth':
+        data=r.request.post_data_json
+        action=data['action']
+        if action=='login':
+            assert data==({'action':'login','username':'benjamin','password':'fixture-password-123'} if changed else {'action':'login','username':'owner','password':token})
+            authenticated=True;login_count+=1
+            payload={'token':session_token,'username':'benjamin' if changed else 'owner','setup_required':not changed}
+        elif action=='session' and authenticated:
+            assert r.request.headers['authorization']=='Bearer '+session_token
+            payload={'username':'benjamin' if changed else 'owner','setup_required':not changed}
+        elif action=='change' and authenticated:
+            assert data=={'action':'change','username':'benjamin','password':'fixture-password-123'}
+            changed=True;payload={'token':session_token,'username':'benjamin','setup_required':False}
+        elif action=='logout':
+            authenticated=False;payload={'signed_out':True}
+        else:r.fulfill(status=401,content_type='application/json',body='{"error":"Sign in required"}');return
+        r.fulfill(status=200,content_type='application/json',body=json.dumps(payload));return
     if path!='/api/action':r.fulfill(status=404);return
-    assert r.request.headers['authorization']=='Bearer '+token
+    assert authenticated and changed and r.request.headers['authorization']=='Bearer '+session_token
     data=r.request.post_data_json;calls.append(data)
     action=data['action'];q=data.get('request',{})
     if action=='status':payload={'tmdb':True,'soulseek':True,'prowlarr':True,'fleet_agent':'disabled'}
@@ -144,12 +165,18 @@ def route(r):
     else:raise AssertionError(action)
     r.fulfill(status=200,content_type='application/json',body=json.dumps(payload))
 with sync_playwright() as pw:
-    browser=pw.chromium.launch()
+    browser=pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None)
     page=browser.new_page(viewport={'width':1440,'height':900})
     errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
     page.route('http://jobbi-fixture.test/**',route)
     page.goto('http://jobbi-fixture.test/updates')
     page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#ownerCredentials')).to_be_visible()
+    expect(page.locator('#tools')).to_be_hidden()
+    page.locator('#newOwner').fill('benjamin')
+    page.locator('#newOwnerPassword').fill('fixture-password-123')
+    page.locator('#confirmOwnerPassword').fill('fixture-password-123')
+    page.locator('#saveOwnerCredentials').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
     expect(page.locator('#hostUpdateInfo')).to_contain_text('cccccccccccc')
     page.once('dialog',lambda d:d.dismiss());page.locator('#hostStage').click()
@@ -172,7 +199,8 @@ with sync_playwright() as pw:
     assert {'action':'updates','request':{'action':'upstream','group':'photos','consent':True}} in calls
     ssh_ready=False
     page.goto('http://jobbi-fixture.test/')
-    page.locator('#code').fill(token);page.locator('#login').click()
+    expect(page.locator('#tools')).to_be_visible()
+    assert login_count==1
     expect(page.locator('#fleetCard')).to_be_visible()
     expect(page.locator('#updates')).to_be_hidden()
     page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
@@ -227,7 +255,9 @@ with sync_playwright() as pw:
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
-    page.goto('http://jobbi-fixture.test/management');page.locator('#code').fill(token);page.locator('#login').click()
+    page.goto('http://jobbi-fixture.test/management')
+    expect(page.locator('#tools')).to_be_visible()
+    assert login_count==1
     expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
@@ -387,6 +417,12 @@ with sync_playwright() as pw:
     page.locator('#logout').click()
     expect(page.locator('#logsRows li')).to_have_count(0)
     expect(page.locator('#logsLive')).not_to_be_checked()
+    expect(page.locator('#unlock')).to_be_visible()
+    assert page.evaluate("localStorage.getItem('jobbi-owner-session-v1')") is None
+    page.locator('#ownerUsername').fill('benjamin');page.locator('#code').fill('fixture-password-123')
+    page.locator('#login').click();expect(page.locator('#tools')).to_be_visible()
+    page.reload();expect(page.locator('#tools')).to_be_visible()
+    assert login_count==2
     assert not errors,errors
     browser.close()
 print('PASS: independent upstream UI, owner consent, dedicated updates route, Fleet enrollment and responsive layout (mock external operations)')
