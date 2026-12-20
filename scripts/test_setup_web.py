@@ -1,6 +1,6 @@
 import contextlib,importlib.util,io,json,tempfile,threading,unittest,urllib.request,urllib.error
 from pathlib import Path
-from unittest.mock import Mock
+from unittest.mock import Mock,patch
 spec=importlib.util.spec_from_file_location('setup_web',Path(__file__).with_name('setup-web.py'));m=importlib.util.module_from_spec(spec);spec.loader.exec_module(m)
 class Tests(unittest.TestCase):
     def test_local_session(self):
@@ -26,6 +26,8 @@ class Tests(unittest.TestCase):
                 self.assertEqual(req('/api/indexers',{'action':'list'},auth=False)[0],401)
                 self.assertEqual(req('/api/indexers',{'action':'list'})[0],400)
                 self.assertEqual(req('/api/tailnet',{'consent':True})[0],400)
+                self.assertEqual(req('/api/tailnet-status')[0],400)
+                self.assertEqual(req('/api/tailnet-status',auth=False)[0],401)
                 self.assertEqual(req('/api/options-recheck',{})[0],400)
                 self.assertEqual(req('/api/finish-tailnet',{'consent':True,'host':'customer.example.ts.net'})[0],400)
                 adapter.create.assert_not_called()
@@ -39,6 +41,24 @@ class Tests(unittest.TestCase):
                 self.assertEqual(req('/api/finish',{})[0],200)
                 self.assertEqual(req('/api/status')[0],410)
             finally:server.shutdown();server.server_close();thread.join()
+    def test_tailnet_connection_independent_of_active_service_operation(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}
+            s=m.Session(Path(tmp),adapter=adapter);s.lan={'address':'192.168.1.168'};s.done=set(s.apps)
+            result={'state':'NeedsLogin','url':'https://login.tailscale.com/a/fixture'}
+            with patch.object(m.pilot_options,'tailnet_connect',return_value=result) as connect,patch.object(m.pilot_options,'tailnet_status',return_value=result):
+                response=[]
+                worker=threading.Thread(target=lambda:response.append(s.enroll({'consent':True})),daemon=True)
+                with s.lock:  # simulate ongoing optional provisioning or provider tests
+                    self.assertEqual(s.tailnet_status(),result)
+                    worker.start();worker.join(2)
+                    self.assertFalse(worker.is_alive(),'Tailscale blocked behind unrelated setup lock')
+                self.assertEqual(response,[{'tailnet':result}])
+                connect.assert_called_once()
+                with self.assertRaises(ValueError):s.enroll({'consent':False})
+                s.closed=True
+                with self.assertRaises(ValueError):s.tailnet_status()
+                with self.assertRaises(ValueError):s.enroll({'consent':True})
     def test_pairing_banner_uses_current_https_identity_and_live_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}

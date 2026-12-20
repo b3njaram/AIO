@@ -19,6 +19,12 @@ class Tests(unittest.TestCase):
         for url,allowed in [('https://login.tailscale.com/a/abc123',True),('https://evil.example/a/abc',False),('https://login.tailscale.com.evil.example/a/abc',False)]:
             with patch.object(p.subprocess,'run',return_value=Mock(stdout=json.dumps({'BackendState':'NeedsLogin','AuthURL':url}))):
                 self.assertEqual('url' in p.tailnet_status(),allowed)
+    def test_login_url_from_cli_is_sanitized(self):
+        for url,allowed in [('https://login.tailscale.com/a/fixture',True),('https://evil.example/a/fixture',False)]:
+            with patch.object(p,'tailnet_status',return_value={'state':'NeedsLogin'}),patch.object(p.subprocess,'run',return_value=Mock(stdout=json.dumps({'AuthURL':url}))) as run:
+                self.assertEqual('url' in p.tailnet_connect(),allowed)
+                self.assertIn('--accept-dns=false',run.call_args.args[0])
+                self.assertIn('--accept-routes=false',run.call_args.args[0])
     def test_existing_account_not_switched(self):
         with patch.object(p,'tailnet_status',return_value={'state':'Running'}),patch.object(p.subprocess,'run') as run:
             self.assertEqual(p.tailnet_connect(),{'state':'Running'})

@@ -92,6 +92,9 @@ def reconcile(i):
         result[k]='ready' if ready else 'review'
     if result:atomic_write(i/'.pilot-options.json',json.dumps(result).encode(),0o600)
     return result
+def valid_tailnet_url(url):
+    return isinstance(url,str) and len(url)<=512 and re.fullmatch(r'https://login\.tailscale\.com/a/[A-Za-z0-9_-]+',url) is not None
+
 def tailnet_status():
     # Only return a bounded, sanitized state and the official short-lived login URL.
     try:
@@ -105,14 +108,25 @@ def tailnet_status():
         try:result['host']=hostname(d.get('Self',{}).get('DNSName'))
         except (ValueError,AttributeError):pass
     url=d.get('AuthURL','')
-    if isinstance(url,str) and len(url)<=512 and re.fullmatch(r'https://login\.tailscale\.com/a/[A-Za-z0-9_-]+',url):result['url']=url
+    if valid_tailnet_url(url):result['url']=url
     return result
 def tailnet_connect():
     status=tailnet_status()
     if status['state']=='Running':return status
     if status['state'] not in ('NeedsLogin','NoState','Stopped','Starting'):raise ValueError('Tailscale unavailable or awaiting administrator approval')
     # Never switch an existing account, accept routes/DNS or use an auth key.
-    if 'url' not in status:
-        try:subprocess.run(['tailscale','up','--json','--timeout=8s','--accept-dns=false','--accept-routes=false'],stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,timeout=12)
-        except (OSError,subprocess.TimeoutExpired):pass
-    return tailnet_status()
+    if 'url' in status:return status
+    raw=''
+    try:
+        completed=subprocess.run(['tailscale','up','--json','--timeout=8s','--accept-dns=false','--accept-routes=false'],capture_output=True,text=True,timeout=12)
+        raw=completed.stdout
+    except subprocess.TimeoutExpired as exc:raw=exc.stdout or ''
+    except OSError:pass
+    result=tailnet_status()
+    # Some CLI versions report the short-lived URL in the enrollment result
+    # before the status response includes it. Return only the official URL.
+    if result['state'] in ('NeedsLogin','NoState','Starting','Stopped') and 'url' not in result:
+        try:url=json.loads(raw).get('AuthURL','')
+        except (ValueError,TypeError,AttributeError):url=''
+        if valid_tailnet_url(url):result['url']=url
+    return result

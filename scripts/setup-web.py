@@ -16,7 +16,7 @@ class Session:
         self.apps=[a for a in SUPPORTED if a in self.env['COMPOSE_PROFILES'].split(',')]
         self.token=secrets.token_urlsafe(32);self.deadline=time.monotonic()+minutes*60
         from account_progress import read
-        self.done=set(read(instance))&set(self.apps);self.failed=[];self.lan=None;self.lock=threading.Lock();self.closed=False
+        self.done=set(read(instance))&set(self.apps);self.failed=[];self.lan=None;self.lock=threading.Lock();self.tailnet_lock=threading.Lock();self.closed=False
     def active(self):return not self.closed and time.monotonic()<self.deadline
     def status(self):
         result={'apps':self.apps,'done':sorted(self.done),'music_username':self.env.get('MUSIC_ADMIN','owner'),'failed':self.failed,'lan':bool(self.lan)}
@@ -45,12 +45,16 @@ class Session:
             self.adapter.env_for(self.instance)
             pilot_options.reconcile(self.instance)
         return self.status()
+    def tailnet_status(self):
+        if not self.lan or not self.active() or self.done!=set(self.apps):raise ValueError('Complete paired core accounts first')
+        return pilot_options.tailnet_status()
     def enroll(self,data):
         if not self.lan or not self.active() or self.done!=set(self.apps) or data!={'consent':True}:raise ValueError('Explicit customer enrollment consent required')
-        with self.lock:
+        # Enrollment only changes the local Tailscale daemon, not app or disk state.
+        # Keep it independent from slow providers; final routing takes both locks.
+        with self.tailnet_lock:
             if not self.active():raise ValueError('Setup expired')
-            pilot_options.tailnet_connect()
-        return self.status()
+            return {'tailnet':pilot_options.tailnet_connect()}
     def fleet_support(self,data):
         if not self.lan or not self.active() or self.done!=set(self.apps):raise ValueError('Complete paired core accounts first')
         import fleet_agent
@@ -73,7 +77,7 @@ class Session:
             return prowlarr_setup.handle(prowlarr_setup.client(self.instance,env),data)
     def finish_tailnet(self,data):
         if not self.lan or not self.active() or self.done!=set(self.apps):raise ValueError('Complete paired core accounts first')
-        with self.lock:
+        with self.lock,self.tailnet_lock:
             if not self.active():raise ValueError('Setup expired')
             self.adapter.env_for(self.instance)
             import pilot_tailnet
@@ -148,6 +152,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send(200,(ROOT/name).read_bytes(),mime);return
         if not self.authorized():self.send(401,{'error':'Local setup code required'});return
         if self.path=='/api/status':self.send(200,self.server.session.status())
+        elif self.path=='/api/tailnet-status':
+            try:self.send(200,self.server.session.tailnet_status())
+            except ValueError:self.send(400,{'error':'Complete paired core accounts first'})
         else:self.send(404,{'error':'Not found'})
     def do_POST(self):
         if not self.host_ok() or self.headers.get_all('Origin',[])!=[self.server.origin] or self.headers.get_all('X-Jobbi-Setup',[])!=['1'] or self.headers.get('Content-Type')!='application/json' or self.headers.get('Transfer-Encoding'):
@@ -179,7 +186,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             elif self.path=='/api/finish-tailnet':
                 self.send(200,self.server.session.finish_tailnet(data))
             elif self.path=='/api/finish' and data=={}:
-                with self.server.session.lock:
+                with self.server.session.lock,self.server.session.tailnet_lock:
                     session=self.server.session
                     if not session.active():raise ValueError('Setup session expired')
                     if session.lan:
