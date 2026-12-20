@@ -301,6 +301,9 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
                     result.add((int(p['published']),p.get('protocol','tcp')))
             return result
         if bindings(source)&bindings(target):raise ValueError('Trial shares a production port')
+        # Keep the same per-service storage on a stopped verified candidate.
+        from storage_client import inherit
+        inherit(source,target)
         prior=read(anchor)
         if prior:
             write_cutover_history(anchor,json.dumps(prior,indent=2).encode())

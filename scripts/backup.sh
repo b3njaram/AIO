@@ -6,6 +6,8 @@ if [[ "${2:-}" == "--resume" && -e "$INSTANCE/.production-cutover.json" ]]; then
 [[ ! -e "$INSTANCE/.production-hold.json" ]] || { echo "Retained production instance is held" >&2; exit 1; }
 if [[ "${2:-}" != "--resume" ]]; then DEST="$(realpath "$2")"; else DEST=""; fi
 [[ -f "$INSTANCE/.env" ]] || exit 1
+python3 "$ROOT/scripts/storage_client.py" "$INSTANCE"
+if [[ -n "$DEST" ]]; then python3 "$ROOT/scripts/storage_client.py" independent "$DEST"; fi
 umask 077
 PROJECT="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$INSTANCE/.env")"
 [[ "$PROJECT" =~ ^jobbi-[a-z0-9-]+$ ]] || exit 1

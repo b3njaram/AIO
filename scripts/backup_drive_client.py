@@ -3,14 +3,15 @@ import json,socket,struct,os,sys
 from pathlib import Path
 SOCKET=Path('/run/jobbi-backup-drive/broker.sock')
 TARGET=Path('/mnt/jobbi-managed-backup')
-def call(request):
+def call(request,timeout=90):
     with socket.socket(socket.AF_UNIX,socket.SOCK_STREAM) as s:
-        s.settimeout(90);s.connect(str(SOCKET))
+        s.settimeout(timeout);s.connect(str(SOCKET))
         _,uid,_=struct.unpack('3i',s.getsockopt(socket.SOL_SOCKET,socket.SO_PEERCRED,struct.calcsize('3i')))
         if uid!=0:raise ValueError('Invalid backup drive broker identity')
         s.sendall(json.dumps(request).encode()+b'\n')
-        with s.makefile('rb') as f:raw=f.readline(65537)
-    if len(raw)>65536 or not raw.endswith(b'\n'):raise ValueError('Invalid drive broker response')
+        limit=1024*1024 if request.get('operation')=='storage-pool' else 65536
+        with s.makefile('rb') as f:raw=f.readline(limit+1)
+    if len(raw)>limit or not raw.endswith(b'\n'):raise ValueError('Invalid drive broker response')
     result=json.loads(raw)
     if 'error' in result:raise ValueError(result['error'])
     return result

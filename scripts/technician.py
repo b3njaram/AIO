@@ -77,6 +77,8 @@ def install_cli():
     h.secure(ROOT, stat.S_ISDIR)
     h.secure(ROOT/'scripts/technician.py',stat.S_ISREG)
     guard.install()
+    import storage_pool
+    storage_pool.install()
     h.atomic(Path('/usr/local/bin/jobbi-maintain'),b'#!/bin/sh\nexec /usr/bin/python3 /opt/jobbi-aio/scripts/technician.py "$@"\n',0o755)
 def failure(e,data):
     # Validation errors contain actionable preflight conditions. Do not dump

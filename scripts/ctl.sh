@@ -6,6 +6,13 @@ test -f "$INSTANCE/.env" || { echo "Instance .env not found" >&2; exit 1; }
 PROJECT="$(sed -n 's/^COMPOSE_PROJECT_NAME=//p' "$INSTANCE/.env")"
 [[ "$PROJECT" =~ ^jobbi-[a-z0-9-]+$ ]] || { echo "Invalid project" >&2; exit 1; }
 [[ "$(sed -n 's/^INSTANCE_DIR=//p' "$INSTANCE/.env")" == "$INSTANCE" ]] || { echo "Instance path mismatch" >&2; exit 1; }
+# Do not write to an unmounted application directory or run a conflicting
+# operation during a storage migration. Read/stop commands remain available.
+case "${1:-}" in ps|config|logs|images|stop) ;; *)
+  if [[ -f "$ROOT/scripts/storage_client.py" ]]; then
+    python3 "$ROOT/scripts/storage_client.py" "$INSTANCE"
+  fi ;;
+esac
 # Production handoff never restarts the retained original.
 if [[ -e "$INSTANCE/.production-hold.json" || -L "$INSTANCE/.production-hold.json" ]]; then
   case "${1:-}" in ps|config|logs|images|stop) ;; *) echo 'Retained production project is held; use recovery rollback' >&2; exit 1;; esac

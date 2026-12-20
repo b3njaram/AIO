@@ -95,6 +95,16 @@ def operate(i,data):
     # Share a stable anchor lock across the GUI, scheduled requests and
     # detached technician jobs. Read-only status remains available.
     action=data.get('action') if isinstance(data,dict) else None
+    if action=='storage' and set(data)=={'action','request'}:
+        environment(i)
+        from storage_client import request
+        try:return request(data['request'])
+        except (OSError,ValueError) as exc:return {'error':str(exc)[:400]}
+    if action in ('management','indexers','tmdb','refresh','host_update','updates','recovery'):
+        from storage_client import busy
+        q=data.get('request',{})
+        readonly=q in ({'action':'status'},{'operation':'status'},{'action':'service-catalog'},{'action':'service-progress'},{'action':'capabilities'})
+        if not readonly and busy():raise ValueError('Storage maintenance pending')
     q=data.get('request',{}) if isinstance(data,dict) else {}
     read_only=action=='management' and q in ({'action':'service-catalog'},{'action':'service-progress'},{'action':'capabilities'})
     if action in ('management','indexers','tmdb','refresh','host_update') and not read_only:
@@ -202,7 +212,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/healthz':self.send(200,b'ok','text/plain');return
         if not allowed_host(self.headers.get('Host','')):self.send(403,{'error':'Private HTTPS only'});return
-        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/management':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
+        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/management':('owner-console.html','text/html; charset=utf-8'),'/storage.js':('storage-ui.js','application/javascript; charset=utf-8'),'/storage.css':('storage-ui.css','text/css; charset=utf-8'),'/storage':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
         if urllib.parse.urlsplit(self.path).path not in files:self.send(404,{'error':'Not found'});return
         name,mime=files[urllib.parse.urlsplit(self.path).path];self.send(200,(ROOT/'scripts'/name).read_bytes(),mime)
     def do_POST(self):

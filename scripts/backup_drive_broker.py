@@ -84,6 +84,10 @@ def inventory(config):
         parents=disk_parents(nodes,key)
         if not parents:raise ValueError('Cannot identify protected physical disks')
         protected.update(parents)
+    # A registered service drive is never eligible as an independent backup, even when disconnected.
+    from storage_pool import layout
+    reserved={v['identity']['hardware'] for v in layout()['volumes'].values()}
+    protected|={k for k,d in nodes.items() if d['type']=='disk' and (d.get('wwn') or d.get('serial')) in reserved}
     return select_devices(nodes,identify_aliases(),protected,fstab_devices())
 def mounted():
     result=subprocess.run(['findmnt','--json','--mountpoint',str(TARGET),'--output','TARGET,MAJ:MIN,FSTYPE,UUID,OPTIONS'],capture_output=True,text=True,timeout=10)
@@ -151,6 +155,12 @@ def reconcile(config):
 def response(config,request):
     if not isinstance(request,dict):raise ValueError('Invalid request')
     op=request.get('operation')
+    if op=='storage-pool' and set(request)=={'operation','request'}:
+        import storage_pool
+        if not storage_pool.PUBLIC.exists():return {'available':False,'message':'Install the storage manager on the appliance first.'}
+        try:return storage_pool.response(config,request['request'])
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError) as e:
+            return {'error':str(e)[:400] if isinstance(e,ValueError) else 'Storage unavailable or busy; refresh and check the disk.'}
     if request=={'operation':'ssh-listener-prepare','consent':True} and request['consent'] is True:
         from provision_ssh_support import ensure_host
         return {'host_key':ensure_host()}
@@ -171,7 +181,13 @@ def response(config,request):
         else:disable()
         return {'accepted':True}
     if op == 'host-update':
-        from host_update import owner_operation
+        from host_update import owner_operation,state as host_state,slot
+        from storage_pool import layout,job,PENDING
+        if job()['phase'] in PENDING or job()['phase']=='review':raise ValueError('Finish storage maintenance before a host update')
+        if layout()['bindings'] and request.get('command') in ('rollback','reboot'):
+            h=host_state()
+            if h['phase'] in ('installed','staged','rolling_back') and not (slot(h['sequence'])/'scripts/storage_pool.py').is_file():
+                raise ValueError('Move application storage back before activating a host revision without Storage Manager')
         return owner_operation(request)
     if op=='status' and set(request)=={'operation'}:
         selected=state()
@@ -187,6 +203,9 @@ def response(config,request):
             result['selected_mount']=hashlib.sha256(json.dumps([str(TARGET),identity['fstype'],identity['uuid']]).encode()).hexdigest()
         if current=='mounted':result['mount']=mount_identity(TARGET)
         return result
+    if op in ('approve','eject'):
+        from storage_pool import job,PENDING
+        if job()['phase'] in PENDING or job()['phase']=='review':raise ValueError('Finish application storage maintenance first')
     if op=='approve' and set(request)=={'operation','id','consent'} and request['consent'] is True and isinstance(request['id'],str) and IDENT.fullmatch(request['id']):
         d=inventory(config).get(request['id'])
         if not d:raise ValueError('Selected independent drive not available')
@@ -244,7 +263,10 @@ def serve():
         next_check=0
         while True:
             if time.monotonic()>=next_check:
-                try:reconcile(config)
+                try:
+                    reconcile(config)
+                    from storage_pool import PUBLIC,reconcile_unused
+                    if PUBLIC.exists():reconcile_unused(config)
                 except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
                 next_check=time.monotonic()+15
             server.handle_request()

@@ -1,0 +1,31 @@
+.storage-workspace #tools>section:not(#storageManager){display:none!important}
+.owner-workspace #storageManager{grid-column:1/-1;background:transparent;border:0;padding:0}
+#storageManager[hidden]{display:none!important}
+#storageManager .storage-heading{display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap}
+#storageManager .storage-heading button{width:auto;min-width:145px}
+#storageManager h3{margin-top:22px}
+.storage-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,275px),1fr));gap:12px}
+.storage-panel,.storage-card,.storage-job{padding:16px;border:1px solid var(--line,#394455);border-radius:16px;background:var(--card,#17202d);min-width:0}
+.storage-panel{margin-top:20px}
+.storage-panel h3{margin-top:0!important}
+.storage-card{border-left:4px solid #6ea8fd}
+.storage-card.ready{border-left-color:#41cda0}.storage-card.protected{border-left-color:#8c9db8}.storage-card.warning{border-left-color:#e4ab55}
+.storage-card h4{margin:6px 0;font-size:1.08rem;overflow-wrap:anywhere}
+.storage-card p{margin:6px 0;overflow-wrap:anywhere}
+.storage-card .storage-icon{display:inline-grid;place-items:center;width:34px;height:34px;border-radius:10px;background:#3768bd30;color:#82b4ff;font-size:21px}
+.storage-card .storage-badge{display:inline-block;margin-left:10px;color:#a2b9da;font-weight:650;font-size:.8rem}
+.storage-card progress{width:100%;accent-color:#41cda0}
+.storage-card button{margin-top:10px}
+.storage-card .danger{background:#802d33;color:#fff;border-color:#d3656b}
+.storage-card .storage-entries{max-height:260px;overflow:auto;padding:8px;background:#0002;border-radius:8px}
+.storage-card .storage-entries p{font-size:.9rem}
+.storage-job{border-left:4px solid #e4ab55;margin:10px 0}
+.storage-notice{padding:8px 0;min-height:20px;overflow-wrap:anywhere}
+.storage-notice.error{color:#ef858b}
+#stGroups label{display:flex;align-items:center;gap:10px;margin:0;cursor:pointer}
+#stGroups input{flex:0 0 auto;min-width:18px;width:18px;height:18px}
+#stGroups small{display:block;opacity:.8;margin-top:5px;overflow-wrap:anywhere}
+#storageManager .storage-actions{display:flex;flex-wrap:wrap;gap:8px}
+#storageManager .storage-actions button{flex:1 1 110px;width:auto}
+#storageView[aria-current=page]{font-weight:700;color:var(--accent,#9abaff)}
+@media(max-width:650px){#storageManager .storage-grid{grid-template-columns:minmax(0,1fr)}#storageManager .storage-heading button{width:100%}.storage-card,.storage-panel{padding:13px}}
