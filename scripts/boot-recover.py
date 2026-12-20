@@ -39,15 +39,26 @@ def main():
     from active_instance import resolve,read
     anchor=a.instance.resolve()
     if mount_identity(anchor)!=a.expected_mount:raise ValueError("Approved data filesystem unavailable")
-    state=read(anchor)
-    if state and state["state"] not in ("active","rolled-back"):
-        print("Interrupted production handoff; original and candidate remain held for review");return
+    reconcile(anchor,a.expected_mount)
+
+def reconcile(anchor,expected_mount):
+    from active_instance import resolve,read
     from production_cutover import recover_boot
-    from release_updates import pending
-    update=pending(anchor)
-    if update and not (state and state['state']=='active' and state['target']==update['candidate']):
-        print('Interrupted application update; reconcile from owner tools');return
-    if not recover_boot(anchor):recover(resolve(anchor),a.expected_mount)
+    from release_updates import pending,resume_original
+    # Use the same interprocess lock as the management API and terminal jobs.
+    from owner_recovery import operation_lock
+    with operation_lock(anchor):
+        state=read(anchor)
+        if state and state['state'] not in ('active','rolled-back','prepared','held','trial'):
+            if not (state['state']=='rolling-back' and state.get('safe_auto_rollback') is True):
+                print('Production publication may have received writes; review retained projects remotely')
+                return
+        recovered=recover_boot(anchor)
+        if pending(anchor):
+            # The update journal identifies the exact original project. This
+            # also clears an interrupted final acknowledgement of a cutover.
+            resume_original(anchor)
+        if not recovered:recover(resolve(anchor),expected_mount)
 if __name__=='__main__':
     try:main()
     except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:sys.exit('Boot recovery stopped: '+str(e))

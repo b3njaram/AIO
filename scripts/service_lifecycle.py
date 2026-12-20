@@ -371,9 +371,11 @@ def prepare_source(i, group, pin):
         subprocess.run(['git', '-C', str(target), 'remote', 'add', 'origin',
                         'https://github.com/b3njaram/' + repo + '.git'],
                        check=True, timeout=30, umask=0o022)
-        subprocess.run(['git', '-C', str(target), 'fetch', '--depth=1', 'origin', pin],
+        from update_credentials import read_token,git_args
+        git=git_args() if read_token() else ['git']
+        subprocess.run([*git, '-C', str(target), 'fetch', '--depth=1', 'origin', pin],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-                       timeout=600, umask=0o022)
+                       timeout=600, umask=0o022, env={**os.environ,'GIT_TERMINAL_PROMPT':'0'})
         subprocess.run(['git', '-C', str(target), 'checkout', '--detach', pin],
                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                        timeout=60, umask=0o022)

@@ -216,6 +216,8 @@ def hold_source(s,j):
     if any(x['running'] for x in snapshot(s)):raise ValueError('Original still running')
 def restore_source(anchor,j,s,t):
     # Never re-enable old restart policy until all candidate containers are stopped.
+    if j.get('state') in ('prepared','held','trial'):
+        j['safe_auto_rollback']=True
     state(anchor,j,'rolling-back');stop(t)
     set_candidate(t,'retained')
     policies(s,j['source_rows'],True)
@@ -331,7 +333,7 @@ def promote(anchor,source,name,b,confirmed,update_rows=None):
             policies(target,tr)
             j['restart_restored']=True;save(anchor,j)
         except BaseException:
-            if j['state'] in ('prepared','held','trial'):
+            if j.get('state') in ('prepared','held','trial'):
                 try:restore_source(anchor,j,source,target)
                 except BaseException:state(anchor,j,'review')
             else:
@@ -352,6 +354,15 @@ def rollback(anchor,confirmed):
 def recover_boot(anchor):
     j=read(anchor)
     if not j:return False
+    if j['state'] in ('prepared','held','trial') or (j['state']=='rolling-back' and j.get('safe_auto_rollback') is True):
+        # A durable publishing state is written BEFORE a candidate can serve
+        # production traffic. Only pre-publication interruption is safe to undo.
+        s=sibling(anchor,j['source']);t=sibling(anchor,j['target'])
+        with contextlib.ExitStack() as stack:
+            if anchor!=s:lock(anchor,stack)
+            lock(s,stack);lock(t,stack)
+            restore_source(anchor,j,s,t)
+        return False
     if j['state'] not in ('active','rolled-back'):return True
     if j['state']=='rolled-back' or j.get('restart_restored') is True:return False
     i=resolve(anchor)

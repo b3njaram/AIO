@@ -33,16 +33,23 @@ def validate_manifest(m,tag):
         if not isinstance(c,dict) or set(c)!={'aio_commit','customer_patch_version','source_pins'} or not SHA.fullmatch(c['aio_commit']) or type(c['customer_patch_version']) is not int or c['customer_patch_version'] not in (1,2,3,4,5,6,7,8) or not isinstance(c['source_pins'],dict) or any(k not in ('navidrome','movies') or not SHA.fullmatch(v) for k,v in c['source_pins'].items()):raise ValueError('Invalid deployment compatibility contract')
     if not isinstance(m['images'],dict) or not 1<=len(m['images'])<=64 or any(not SERVICE.fullmatch(k) or not isinstance(v,str) or not DIGEST.fullmatch(v) for k,v in m['images'].items()):raise ValueError('Invalid immutable image map')
     return m
-def fetch_json(url,limit):
+def fetch_json(url,limit,token=None):
     # Only call with the fixed GitHub API or a fixed repository asset URL.
     req=urllib.request.Request(url,headers={'User-Agent':'JobbiSoft-Home-Update/1','Accept':'application/json'})
-    with urllib.request.urlopen(req,timeout=20) as r:
+    if token:
+        from update_credentials import open_asset
+        req.add_unredirected_header('Authorization','Bearer '+token)
+        response=open_asset(req)
+    else:response=urllib.request.urlopen(req,timeout=20)
+    with response as r:
         if not r.geturl().startswith('https://'):raise ValueError('HTTPS required')
         data=r.read(limit+1)
         if len(data)>limit:raise ValueError('Oversized release response')
         return json.loads(data)
 def fetch_manifest():
-    try:r=fetch_json(API,524288)
+    from update_credentials import read_token,open_asset
+    token=read_token()
+    try:r=fetch_json(API,524288,token) if token else fetch_json(API,524288)
     except urllib.error.HTTPError as e:
         if e.code==404:return None
         raise
@@ -55,7 +62,14 @@ def fetch_manifest():
     if a.get('browser_download_url')!=url or not 0<a['size']<=131072:raise ValueError('Invalid release asset')
     # Fetch only the fixed repository asset, never a manifest-supplied URL.
     req=urllib.request.Request(url,headers={'User-Agent':'JobbiSoft-Home-Update/1'})
-    with urllib.request.urlopen(req,timeout=20) as response:
+    if token:
+        if type(a.get('id')) is not int or a['id']<=0:raise ValueError('Invalid release asset ID')
+        req=urllib.request.Request('https://api.github.com/repos/b3njaram/AIO/releases/assets/'+str(a['id']),
+            headers={'User-Agent':'JobbiSoft-Home-Update/1','Accept':'application/octet-stream'})
+        req.add_unredirected_header('Authorization','Bearer '+token)
+        stream=open_asset(req)
+    else:stream=urllib.request.urlopen(req,timeout=20)
+    with stream as response:
         if not response.geturl().startswith('https://'):raise ValueError('HTTPS required')
         raw=response.read(131073)
     if len(raw)!=a['size'] or len(raw)>131072:raise ValueError('Release asset size mismatch')
@@ -348,17 +362,27 @@ def resume_original(anchor):
     with contextlib.ExitStack() as stack:
         cutover.lock(i,stack)
         if (i/'.production-hold.json').exists():raise ValueError('Use production rollback')
+        names=[x['service'] for x in p['source_rows'] if x['running']]
+        current=cutover.snapshot(i)
+        if {(x['service'],x['id']) for x in current}!={(x['service'],x['id']) for x in p['source_rows']}:
+            raise ValueError('Original container identities changed; cannot recover automatically')
+        journal=i/'.backup-running-services'
+        if journal.exists() or journal.is_symlink():
+            from recovery_fs import read_record
+            if sorted(read_record(journal,private=True).decode().splitlines())!=sorted(names):
+                raise ValueError('Interrupted backup service set differs')
         hold=i/'.upgrade-hold.json'
         if hold.exists():
             h=cutover.private_json(hold)
             if h.get('update') is not True:raise ValueError('Unrelated upgrade hold')
-            names=[x['service'] for x in p['source_rows'] if x['running']]
-            if sorted(h['services'])!=sorted(names):raise ValueError('Source hold mismatch')
-            cutover.run(cutover.ctl(i,'--resume-held','start',*names),300)
+            if h.get('state')!='held' or sorted(h['services'])!=sorted(names):raise ValueError('Source hold mismatch')
+            # backup.sh can be interrupted between publishing the hold and
+            # deleting its exact duplicate journal. The hold remains durable.
+            journal.unlink(missing_ok=True)
+            if names:cutover.run(cutover.ctl(i,'--resume-held','start',*names),300)
             hold.unlink()
         else:
-            names=[x['service'] for x in p['source_rows'] if x['running']]
-            cutover.run(cutover.ctl(i,'start',*names),300)
+            if names:cutover.run(cutover.ctl(i,'start',*names),300)
         cutover.policies(i,p['source_rows'])
         cutover.ready(i)
         (i/'.backup-running-services').unlink(missing_ok=True)

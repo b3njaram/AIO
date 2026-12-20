@@ -1,5 +1,5 @@
 """Authenticated recovery tools for already-mounted private independent disks."""
-import fcntl,json,os,re,shutil,subprocess,sys,threading
+import contextlib,fcntl,json,os,re,shutil,subprocess,sys,threading
 import backup_drive_client as drives
 from pathlib import Path
 from backup_mount import mount_identity
@@ -50,12 +50,28 @@ def status(anchor):
         p=i/'.owner-recovery-job.json'
         if not p.is_symlink():state=json.loads(p.read_text())
     except (OSError,ValueError):pass
-    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'operation_running':guard.locked(),'drive_management':drives.status(),'candidates':[] if pending else candidates(anchor,i)}
+    return {'mounts':[{'id':k,'label':str(v),'free':shutil.disk_usage(v).free} for k,v in mounts(i).items()],'configured':bool(b),'backups':catalog(i,b),'job':state,'cutover':{'state':journal['state'],'source':journal['source'],'target':journal['target']} if journal else None,'production':i.name,'operation_running':operation_running(anchor),'drive_management':drives.status(),'candidates':[] if pending else candidates(anchor,i)}
 def write_job(i,kind,state):
     atomic_write(i/'.owner-recovery-job.json',json.dumps({'kind':kind,'state':state}).encode(),0o600)
 # Serialize requests across HTTP threads. Operations survive the browser closing,
 # not a host reboot; incomplete backups retain their existing recovery journal.
 guard=threading.Lock()
+
+@contextlib.contextmanager
+def operation_lock(anchor):
+    if not guard.acquire(blocking=False):raise ValueError('Recovery operation already running')
+    try:
+        with lock_record(anchor/'.owner-operation.lock') as lock:
+            try:fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            except BlockingIOError:raise ValueError('Recovery operation already running in another process') from None
+            yield
+    finally:guard.release()
+
+def operation_running(anchor):
+    try:
+        with operation_lock(anchor):return False
+    except (ValueError,BlockingIOError):return True
+
 def request(anchor,data):
     from active_instance import resolve
     from production_cutover import promote,rollback,record_candidate
@@ -63,9 +79,8 @@ def request(anchor,data):
     if op=='status' and set(data)=={'operation'}:return status(anchor)
     if op=='updates' and data.get('request')=={'action':'status'}:
         from release_updates import job,pending
-        return {**job(anchor),'pending':bool(pending(anchor)),'running':guard.locked()}
-    if not guard.acquire(blocking=False):raise ValueError('Recovery operation already running')
-    try:
+        return {**job(anchor),'pending':bool(pending(anchor)),'running':operation_running(anchor)}
+    with operation_lock(anchor):
         if op=='updates' and set(data)=={'operation','request'}:
             import release_updates as updates
             q=data['request']
@@ -186,4 +201,3 @@ def request(anchor,data):
         except BaseException:
             write_job(i,op,'review');raise
         return status(anchor)
-    finally:guard.release()

@@ -34,7 +34,7 @@ def member(path):
 RECORD_NAMES=(
     '.env','compose.yaml','dashboard.json','pilot-media.json','manifest.json',
     '.production-cutover.json','.cutover-candidate.json','.production-hold.json',
-    '.upgrade-hold.json','.optional-recovery.json','.owner-console.json',
+    '.upgrade-hold.json','.backup-running-services','.optional-recovery.json','.owner-console.json',
     '.owner-backup.json','.owner-recovery-job.json','.owner-tmdb-pending',
     '.private-serve.json','.pilot-lan-client.json','.app-update-job.json',
     '.app-update-pending.json','.app-update-intent.json','maintenance.json',
@@ -98,8 +98,8 @@ def _atomic_at(parent,destination,data,mode):
 def lock_record(path):
     path=member(path)
     with directory(path.parent) as parent:
-        if path.name!='.backup.lock':raise ValueError('Unexpected lock member')
-        fd=os.open('.backup.lock',os.O_WRONLY|os.O_CREAT|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600,dir_fd=parent)
+        if path.name not in ('.backup.lock','.owner-operation.lock'):raise ValueError('Unexpected lock member')
+        fd=os.open(path.name,os.O_WRONLY|os.O_CREAT|os.O_APPEND|os.O_NOFOLLOW|os.O_NONBLOCK|os.O_CLOEXEC,0o600,dir_fd=parent)
         with os.fdopen(fd,'a') as stream:
             info=os.fstat(stream.fileno())
             if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or info.st_uid!=os.fstat(parent).st_uid:

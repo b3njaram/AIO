@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Standing administrative support, explicitly enabled by the local owner."""
-import argparse, datetime as dt, os, pwd, re, signal, stat, subprocess, sys, time
+import argparse, datetime as dt, json, os, pwd, re, signal, stat, subprocess, sys, tempfile, time
 from pathlib import Path
 from provision_ssh_support import ROOT, UNIT as LISTENER, USER, operator, key
 from host_update import atomic, secure
@@ -185,28 +185,52 @@ def worker():
         a=fleet_agent.read(INSTANCE)
         if not a or a['state']!='enabled':raise ValueError('Fleet enrollment withdrawn')
         ssh_support.report(INSTANCE,c,True,(ssh_support.now()+dt.timedelta(minutes=8)).isoformat(),mode='admin')
+    # Confirm eligibility over the authenticated enrollment channel before
+    # initiating the tunnel. Only report it online after sshd accepts -R.
+    ssh_support.guided_request(INSTANCE,'status')
     child=None
+    heartbeat=INSTANCE/'.standing-relay-health.json'
     def stop(signum,frame):
         raise SystemExit(0)
     signal.signal(signal.SIGTERM,stop)
     signal.signal(signal.SIGINT,stop)
-    try:
-        renew()
-        child=subprocess.Popen(argv,stdin=subprocess.DEVNULL)
-        deadline=time.monotonic()+120
-        while child.poll() is None:
-            time.sleep(2)
-            if not enabled():return
-            if time.monotonic()>=deadline:
-                renew();deadline=time.monotonic()+120
-        raise ValueError('Relay disconnected')
-    finally:
-        if child is not None and child.poll() is None:
-            child.terminate()
-            try:child.wait(timeout=5)
-            except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
-        try:ssh_support.report(INSTANCE,c,False)
-        except Exception:pass
+    with tempfile.TemporaryDirectory(prefix='jobbi-support-',dir='/tmp') as tmp:
+        socket=Path(tmp)/'control'
+        at=argv.index('-R')
+        forward=argv[at+1]
+        destination=argv[-1]
+        master=[*argv[:at],'-M','-S',str(socket),destination]
+        control=['/usr/bin/ssh','-F','/dev/null','-S',str(socket)]
+        try:
+            heartbeat.unlink(missing_ok=True)
+            child=subprocess.Popen(master,stdin=subprocess.DEVNULL)
+            deadline=time.monotonic()+45
+            while not socket.exists():
+                if child.poll() is not None or time.monotonic()>=deadline:raise ValueError('Relay handshake failed')
+                time.sleep(0.5)
+            subprocess.run([*control,'-O','forward','-R',forward,destination],check=True,timeout=15,stdin=subprocess.DEVNULL)
+            def online():
+                subprocess.run([*control,'-O','check',destination],check=True,timeout=10,
+                               stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+                renew()
+                atomic(heartbeat,json.dumps({'boot':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
+                    'at':time.time()}).encode())
+            online()
+            deadline=time.monotonic()+120
+            while child.poll() is None:
+                time.sleep(2)
+                if not enabled():return
+                if time.monotonic()>=deadline:
+                    online();deadline=time.monotonic()+120
+            raise ValueError('Relay disconnected')
+        finally:
+            heartbeat.unlink(missing_ok=True)
+            if child is not None and child.poll() is None:
+                child.terminate()
+                try:child.wait(timeout=5)
+                except subprocess.TimeoutExpired:child.kill();child.wait(timeout=5)
+            try:ssh_support.report(INSTANCE,c,False)
+            except Exception:pass
 
 def main():
     p=argparse.ArgumentParser(description=__doc__)

@@ -170,13 +170,9 @@ def operate(i,data):
             request = data['request']
             if not isinstance(request, dict) or set(request) != {'command', 'sequence', 'installed', 'consent'}:
                 raise ValueError('Invalid host update request')
-            from owner_recovery import guard
-            if not guard.acquire(blocking=False):
-                raise ValueError('Recovery operation already running')
-            try:
+            from owner_recovery import operation_lock
+            with operation_lock(anchor):
                 return call({**request, 'operation': 'host-update'})
-            finally:
-                guard.release()
         if action=='management' and set(data)=={'action','request'} and isinstance(data['request'],dict):
             from owner_management import handle
             return handle(i,data['request'])
