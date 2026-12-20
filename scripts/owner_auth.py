@@ -37,7 +37,11 @@ def verify(d,user,password):
         expected=d['sha256'];actual=hashlib.sha256(password.encode()).hexdigest()
     else:
         expected=d['hash'];actual=derive(password,d['salt'])
-    return hmac.compare_digest(expected,actual) and hmac.compare_digest(username(d).encode(),user.encode())
+    matches_user=hmac.compare_digest(username(d).encode(),user.encode())
+    # The localized initial username is an alias only for the one-time bootstrap.
+    # Named owner accounts remain exact and are never silently renamed.
+    if bootstrap(d):matches_user=matches_user or hmac.compare_digest(b'propietario',user.encode())
+    return hmac.compare_digest(expected,actual) and matches_user
 
 def new_record(user,password):
     if not isinstance(user,str) or not USERNAME.fullmatch(user):raise ValueError('Choose a username of 3–40 letters, digits, dots, underscores or hyphens')

@@ -80,6 +80,8 @@ class Session:
         with self.lock,self.tailnet_lock:
             if not self.active():raise ValueError('Setup expired')
             self.adapter.env_for(self.instance)
+            from owner_console import enabled
+            if not enabled(self.instance):raise ValueError('Generate Owner Tools credentials before finishing setup')
             import pilot_tailnet
             url=pilot_tailnet.finish(self.instance,data,pilot_options.tailnet_status(),pilot_options.read(self.instance))
             self.closed=True
@@ -190,6 +192,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
                     session=self.server.session
                     if not session.active():raise ValueError('Setup session expired')
                     if session.lan:
+                        from owner_console import enabled
+                        if not enabled(session.instance):raise ValueError('Generate Owner Tools credentials before finishing setup')
                         # Never layer a LAN gateway over an unfinished tailnet transaction.
                         import pilot_tailnet
                         if any((session.instance/n).exists() or (session.instance/n).is_symlink() for n in (pilot_tailnet.APPROVAL,'.private-serve.json','.private-origins','.nextcloud-origin.json')):raise ValueError('Review existing private access transaction before LAN setup')

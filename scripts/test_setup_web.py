@@ -59,6 +59,14 @@ class Tests(unittest.TestCase):
                 s.closed=True
                 with self.assertRaises(ValueError):s.tailnet_status()
                 with self.assertRaises(ValueError):s.enroll({'consent':True})
+    def test_paired_finish_requires_owner_credentials(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}
+            s=m.Session(Path(tmp),adapter=adapter);s.lan={'address':'192.168.1.168','network':'192.168.1.0/24'};s.done=set(s.apps)
+            with patch('owner_console.enabled',return_value=False),patch('pilot_tailnet.finish') as finish:
+                with self.assertRaisesRegex(ValueError,'Owner Tools'):s.finish_tailnet({'consent':True,'host':'customer.example.ts.net'})
+                finish.assert_not_called()
+            self.assertFalse(s.closed)
     def test_pairing_banner_uses_current_https_identity_and_live_code(self):
         with tempfile.TemporaryDirectory() as tmp:
             adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music','MUSIC_ADMIN':'owner'}

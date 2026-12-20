@@ -96,17 +96,21 @@ with tempfile.TemporaryDirectory() as tmp:
     adapter=Mock();adapter.env_for.return_value={'COMPOSE_PROFILES':'music,passwords','MUSIC_ADMIN':'owner'}
     instance=Path(tmp);session=m.Session(instance,adapter=adapter);session.done=set(session.apps);session.lan={'address':'192.168.1.168'}
     host='customer.example.ts.net';url='https://'+host+':19443/'
-    import pilot_tailnet
+    import pilot_tailnet,owner_console
     server=m.Server(0,session);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
     try:
-        with patch.object(m.pilot_options,'read',return_value={}),patch.object(m.pilot_options,'tailnet_status',return_value={'state':'Running','host':host}),patch.object(pilot_tailnet,'finish',return_value=url) as finish_mock,sync_playwright() as pw:
+        with patch.object(m.pilot_options,'read',return_value={}),patch.object(m.pilot_options,'tailnet_status',return_value={'state':'Running','host':host}),patch.object(pilot_tailnet,'finish',return_value=url) as finish_mock,patch.object(owner_console,'enabled',return_value=False) as owner_enabled,patch.object(owner_console,'create_code',return_value='fixture-initial-password') as owner_create,sync_playwright() as pw:
             browser=pw.chromium.launch();page=browser.new_page(viewport={'width':390,'height':844})
             page.goto(server.origin);page.locator('#code').fill(session.token);page.locator('#unlockButton').click()
             expect(page.locator('#tailnetFinish')).to_be_visible()
             expect(page.locator('#tailnetHost')).to_have_text(host)
             expect(page.locator('#finishTailnetButton')).to_be_disabled()
             finish_mock.assert_not_called()
-            page.locator('#tailnetConsent').check();page.locator('#finishTailnetButton').click()
+            page.locator('#tailnetConsent').check();expect(page.locator('#finishTailnetButton')).to_be_disabled();expect(page.locator('#finish')).to_be_disabled()
+            page.locator('#lang').click();expect(page.locator('#ownerHelp')).to_contain_text('Inicia sesión como propietario');page.locator('#lang').click()
+            page.locator('#ownerCreate').click();expect(page.locator('#ownerCode')).to_have_text('fixture-initial-password');owner_create.assert_called_once_with(instance)
+            owner_enabled.return_value=True
+            expect(page.locator('#finishTailnetButton')).to_be_enabled();page.locator('#finishTailnetButton').click()
             expect(page.locator('#finishedUrl')).to_have_attribute('href',url)
             expect(page.locator('#wizard')).to_be_hidden()
             finish_mock.assert_called_once_with(instance,{'consent':True,'host':host},{'state':'Running','host':host},{})

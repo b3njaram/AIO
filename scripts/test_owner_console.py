@@ -55,6 +55,13 @@ class OwnerSessionTests(unittest.TestCase):
         self.sessions.logout(token)
         with self.assertRaises(AuthError):self.sessions.info(token)
 
+    def test_spanish_initial_username_only_until_rotation(self):
+        from owner_auth import AuthError
+        initial=self.sessions.login('propietario',self.code)
+        self.assertTrue(initial['setup_required'])
+        self.sessions.change(initial['token'],'benjamin','my-new-password-123')
+        with self.assertRaises(AuthError):self.sessions.login('propietario','my-new-password-123')
+        self.assertFalse(self.sessions.login('benjamin','my-new-password-123')['setup_required'])
     def test_rate_limit_and_credential_change_revokes_other_sessions(self):
         from owner_auth import AuthError
         for _ in range(5):
