@@ -128,6 +128,9 @@ def route(r):
             assert q=={'action':'prepare','consent':True};payload=ssh_setup_fixture
         elif q['action']=='apply':
             assert q=={'action':'apply','assignment':{'fixture':True},'consent':True};ssh_ready=True;payload={'state':'ready','relay':'relay.example.com'}
+        elif q['action']=='standing-enable':
+            assert q=={'action':'standing-enable','consent':True}
+            payload={'state':'standing','relay':'relay.example.com','running':True}
         elif q['action']=='start':
             assert q=={'action':'start','minutes':30,'consent':True}
             payload={'state':'active','relay':'relay.example.com','expires':'fixture expiry'}
@@ -191,6 +194,14 @@ with sync_playwright() as pw:
     page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
     page.locator('#sshStart').click();expect(page.locator('#sshState')).to_contain_text('reachability unverified')
     expect(page.locator('#sshStop')).to_be_enabled();page.locator('#sshStop').click()
+    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    expect(page.locator('#sshStanding')).to_be_visible()
+    page.once('dialog',lambda d:d.dismiss());page.locator('#sshStanding').click()
+    assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='standing-enable' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#sshStanding').click()
+    expect(page.locator('#sshState')).to_contain_text('Standing full administrator access authorized')
+    expect(page.locator('#sshStanding')).to_be_hidden()
+    page.locator('#sshStop').click()
     expect(page.locator('#sshState')).to_contain_text('Relay configured')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})

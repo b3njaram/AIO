@@ -56,11 +56,12 @@ def state(i):
         except (OSError,ValueError,KeyError,TypeError):expires=None
         return {'state':'active','relay':c['relay'] if c else None,'expires':expires}
     return {'state':'ready','relay':c['relay']} if c else {'state':'not_configured'}
-def report(i,c,active,expires=None):
+def report(i,c,active,expires=None,mode=None):
     a=fleet_agent.read(i)
     if not a or a['state']!='enabled':raise ValueError('Enroll with Fleet first')
     data={'id':a['id'],'state':'active' if active else 'closed'}
     if active:data.update(relay=c['relay'],relay_port=c['relay_port'],forward_port=c['forward_port'],support_user=c['support_user'],expires=expires)
+    if active and mode is not None:data['mode']=mode
     fleet_agent.request('/v1/agent/ssh-support',a['token'],data)
 def audit(i,event):
     fd=os.open(i/'.ssh-support-audit.jsonl',os.O_WRONLY|os.O_APPEND|os.O_CREAT|os.O_NOFOLLOW|os.O_NONBLOCK,0o600)
@@ -110,10 +111,12 @@ def guided_status(i):
     d=r.get('assignment')
     out={k:r[k] for k in ('phase','request','message') if k in r}
     if d:
-        from provision_ssh_support import key
+        from provision_ssh_support import key,validate_assignment
+        if r['phase']=='assigned':validate_assignment(d,prepare_assignment(i))
         def fp(k):return 'SHA256:'+base64.b64encode(hashlib.sha256(base64.b64decode(key(d[k]).split()[1])).digest()).decode().rstrip('=')
         out.update(relay=d['relay'],port=d['forward_port'],fingerprints={k:fp(k) for k in ('relay_host_key','appliance_host_key','technician_key')},
-                   digest=hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest())
+                   digest=hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest(),
+                   verification='authenticated-assignment')
     return out
 
 def guided(i,q):
@@ -159,12 +162,16 @@ def operate(i,q):
             if not c or unit_active():raise ValueError('Provision relay and end temporary session first')
             if c.get('transport')!='cloudflare':raise ValueError('Standing support requires Cloudflare relay')
             call({'operation':'ssh-standing-enable','consent':True})
+            audit(i,'administrator_access_authorized')
             return state(i)
         if q=={'action':'stop'}:
             from standing_support import enabled
             if enabled():
                 from backup_drive_client import call
                 call({'operation':'ssh-standing-disable','consent':True})
+                audit(i,'administrator_access_revoked')
+                try:report(i,c,False)
+                except (OSError,ValueError,KeyError,TypeError,http.client.HTTPException):pass
                 return state(i)
             stop_unit()
             (i/STATE).unlink(missing_ok=True)

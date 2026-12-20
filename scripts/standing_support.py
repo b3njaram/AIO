@@ -184,7 +184,7 @@ def worker():
         if not enabled():raise ValueError('Standing authorization withdrawn')
         a=fleet_agent.read(INSTANCE)
         if not a or a['state']!='enabled':raise ValueError('Fleet enrollment withdrawn')
-        ssh_support.report(INSTANCE,c,True,(ssh_support.now()+dt.timedelta(minutes=8)).isoformat())
+        ssh_support.report(INSTANCE,c,True,(ssh_support.now()+dt.timedelta(minutes=8)).isoformat(),mode='admin')
     child=None
     def stop(signum,frame):
         raise SystemExit(0)

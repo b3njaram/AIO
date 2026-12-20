@@ -30,3 +30,12 @@ class GuidedApprovalTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp,patch.object(s,'guided_request',return_value={'phase':'assigned','request':req}),patch.object(s,'guided_status',return_value={'phase':'denied'}),patch.object(s,'apply_assignment') as apply:
             self.assertEqual(s.guided(Path(tmp),{'action':'guided-deny','request':req,'consent':True})['phase'],'denied')
             apply.assert_not_called()
+
+    def test_authenticated_assignment_checked_without_manual_comparison(self):
+        from test_provision_ssh_support import pub
+        prepared={'schema':1,'agent':'a'*32,'relay_client_key':pub(1),'appliance_host_key':pub(2)}
+        d={**prepared,'relay':'relay.example.com','forward_port':20000,'relay_port':2222,'transport':'cloudflare','relay_user':'jbr_'+'a'*24,'jump_user':'jbj_'+'a'*24,'support_user':'jobbi-support','technician_key':pub(3),'relay_host_key':pub(4)}
+        with tempfile.TemporaryDirectory() as tmp,patch.object(s,'guided_request',return_value={'phase':'assigned','request':'b'*32,'assignment':d}),patch.object(s,'prepare_assignment',return_value=prepared):
+            self.assertEqual(s.guided_status(Path(tmp))['verification'],'authenticated-assignment')
+            d['appliance_host_key']=pub(5)
+            with self.assertRaises(ValueError):s.guided_status(Path(tmp))
