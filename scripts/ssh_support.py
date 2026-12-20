@@ -1,5 +1,5 @@
 """Customer-initiated, bounded OpenSSH relay session; never accepts remote commands."""
-import datetime as dt, fcntl, http.client, json, os, re, stat, subprocess
+import datetime as dt, fcntl, http.client, json, os, re, stat, subprocess, time
 from pathlib import Path
 import fleet_agent
 from maintenance_alerts import atomic, private_read
@@ -50,7 +50,17 @@ def state(i):
     c=configured(i)
     from standing_support import enabled, running
     if enabled():
-        return {'state':'standing','relay':c['relay'] if c else None,'running':running()}
+        worker_running=running()
+        verified=None
+        if worker_running:
+            try:
+                h=private_read(i/'.standing-relay-health.json',os.getuid())
+                if (h.get('boot')==Path('/proc/sys/kernel/random/boot_id').read_text().strip()
+                        and type(h.get('at')) in (int,float) and 0<=time.time()-h['at']<=180):
+                    verified=dt.datetime.fromtimestamp(h['at'],dt.timezone.utc).isoformat()
+            except (OSError,ValueError,TypeError,KeyError):pass
+        return {'state':'standing','relay':c['relay'] if c else None,'running':worker_running,
+                'forward_confirmed':bool(verified),'last_confirmed':verified}
     if unit_active():
         try:s=private_read(i/STATE,os.getuid());expires=s['expires']
         except (OSError,ValueError,KeyError,TypeError):expires=None

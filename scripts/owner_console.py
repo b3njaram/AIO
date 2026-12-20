@@ -92,6 +92,16 @@ def soulseek(i):
     if not re.fullmatch('[a-z0-9-]{16,80}',data['ui_password']):raise ValueError('Invalid provider credential')
     return {'username':'jobbi-local','password':data['ui_password']}
 def operate(i,data):
+    # Share a stable anchor lock across the GUI, scheduled requests and
+    # detached technician jobs. Read-only status remains available.
+    action=data.get('action') if isinstance(data,dict) else None
+    q=data.get('request',{}) if isinstance(data,dict) else {}
+    read_only=action=='management' and q in ({'action':'service-catalog'},{'action':'service-progress'},{'action':'capabilities'})
+    if action in ('management','indexers','tmdb','refresh','host_update') and not read_only:
+        from owner_recovery import operation_lock
+        with operation_lock(i):return _operate(i,data)
+    return _operate(i,data)
+def _operate(i,data):
     environment(i)
     if not isinstance(data,dict):raise ValueError('Invalid request')
     action=data.get('action')
@@ -170,9 +180,7 @@ def operate(i,data):
             request = data['request']
             if not isinstance(request, dict) or set(request) != {'command', 'sequence', 'installed', 'consent'}:
                 raise ValueError('Invalid host update request')
-            from owner_recovery import operation_lock
-            with operation_lock(anchor):
-                return call({**request, 'operation': 'host-update'})
+            return call({**request, 'operation': 'host-update'})
         if action=='management' and set(data)=={'action','request'} and isinstance(data['request'],dict):
             from owner_management import handle
             return handle(i,data['request'])

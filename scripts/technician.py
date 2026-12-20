@@ -33,7 +33,8 @@ def worker(data):
         result={k:operate(ANCHOR,v) for k,v in (
             ('recovery',{'action':'recovery','request':{'operation':'status'}}),
             ('updates',{'action':'updates','request':{'action':'status'}}),
-            ('host',{'action':'host_update_status'}))}
+            ('host',{'action':'host_update_status'}),
+            ('ssh',{'action':'ssh_support','request':{'action':'status'}}))}
         try:
             result['storage']=snapshot(resolve(ANCHOR))
             result['services']=operate(ANCHOR,{'action':'management','request':{'action':'service-catalog'}})
