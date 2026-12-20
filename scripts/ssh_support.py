@@ -174,6 +174,13 @@ def operate(i,q):
             call({'operation':'ssh-standing-enable','consent':True})
             audit(i,'administrator_access_authorized')
             return state(i)
+        if q=={'action':'standing-reconnect','consent':True} and q['consent'] is True:
+            from standing_support import enabled
+            from backup_drive_client import call
+            if not c or not enabled():raise ValueError('Standing authorization required')
+            call({'operation':'ssh-standing-reconnect','consent':True})
+            audit(i,'administrator_reconnect_requested')
+            return state(i)
         if q=={'action':'stop'}:
             from standing_support import enabled
             if enabled():

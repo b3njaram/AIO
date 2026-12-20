@@ -173,11 +173,12 @@ def response(config,request):
         install_listener(key(request['technician_key']))
         run('/usr/bin/loginctl','enable-linger',pwd.getpwuid(config['uid']).pw_name)
         return {'configured':True}
-    if op in ('ssh-standing-enable','ssh-standing-disable') and set(request)=={'operation','consent'} and request['consent'] is True:
-        from standing_support import enable,disable
+    if op in ('ssh-standing-enable','ssh-standing-disable','ssh-standing-reconnect') and set(request)=={'operation','consent'} and request['consent'] is True:
+        from standing_support import enable,disable,reconnect
         instance=Path(config['data'])/'laptop-test'
         if instance.stat().st_uid!=config['uid']:raise ValueError('Unexpected operator')
         if op=='ssh-standing-enable':enable(instance)
+        elif op=='ssh-standing-reconnect':reconnect()
         else:disable()
         return {'accepted':True}
     if op == 'host-update':

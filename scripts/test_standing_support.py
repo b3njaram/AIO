@@ -51,3 +51,12 @@ class Tests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'did not drain'):
                 m.stop_support_sessions()
         system.assert_called_once_with('stop',m.LISTENER.name)
+
+
+    def test_reconnect_requires_existing_consent_and_fixed_units(self):
+        with patch.object(m.os,'geteuid',return_value=0),patch.object(m,'enabled',return_value=False),patch.object(m,'system') as system:
+            with self.assertRaises(ValueError):m.reconnect()
+            system.assert_not_called()
+        with patch.object(m.os,'geteuid',return_value=0),patch.object(m,'enabled',return_value=True),patch.object(m,'secure'),patch.object(m,'system') as system:
+            m.reconnect()
+            self.assertEqual([x.args for x in system.call_args_list],[('reset-failed',m.UNIT.name,m.LISTENER.name),('--no-block','restart',m.UNIT.name)])

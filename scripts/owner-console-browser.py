@@ -15,10 +15,11 @@ config_pending=False
 maintenance_fixture={'id':'d'*32,'operation':'restart','target':'backend','expires':'fixture expiry'}
 ssh_setup_fixture={'schema':1,'agent':'a'*32,'relay_client_key':'fixture-client-public','appliance_host_key':'fixture-host-public'}
 ssh_ready=True
+ssh_standing=None
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
 def route(r):
-    global ssh_ready,photo_installed,soulseek_installed,validation_review,route_pending,config_pending
+    global ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending
     path=r.request.url.split('jobbi-fixture.test',1)[1]
     assets={'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
@@ -123,18 +124,22 @@ def route(r):
         else:raise AssertionError(q)
         payload={'accepted':True}
     elif action=='ssh_support':
-        if q['action']=='status':payload={'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
+        if q['action']=='status':payload=ssh_standing or {'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
+        elif q['action']=='guided-status':payload={'phase':'configured','relay':'relay.example.com','port':20000,'fingerprints':{k:'SHA256:'+'a'*64 for k in ('relay_host_key','appliance_host_key','technician_key')}}
         elif q['action']=='prepare':
             assert q=={'action':'prepare','consent':True};payload=ssh_setup_fixture
         elif q['action']=='apply':
             assert q=={'action':'apply','assignment':{'fixture':True},'consent':True};ssh_ready=True;payload={'state':'ready','relay':'relay.example.com'}
         elif q['action']=='standing-enable':
             assert q=={'action':'standing-enable','consent':True}
-            payload={'state':'standing','relay':'relay.example.com','running':True}
+            ssh_standing=payload={'state':'standing','relay':'relay.example.com','running':False,'forward_confirmed':False}
+        elif q['action']=='standing-reconnect':
+            assert q=={'action':'standing-reconnect','consent':True}
+            ssh_standing=payload={'state':'standing','relay':'relay.example.com','running':True,'forward_confirmed':True,'last_confirmed':'2026-12-19T20:00:00Z'}
         elif q['action']=='start':
             assert q=={'action':'start','minutes':30,'consent':True}
             payload={'state':'active','relay':'relay.example.com','expires':'fixture expiry'}
-        elif q['action']=='stop':payload={'state':'ready','relay':'relay.example.com'}
+        elif q['action']=='stop':ssh_standing=None;payload={'state':'ready','relay':'relay.example.com'}
         else:raise AssertionError(q)
     else:raise AssertionError(action)
     r.fulfill(status=200,content_type='application/json',body=json.dumps(payload))
@@ -189,20 +194,36 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.dismiss());page.locator('#sshApply').click()
     assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='apply' for x in calls)
     page.once('dialog',lambda d:d.accept());page.locator('#sshApply').click()
-    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
     expect(page.locator('#sshStart')).to_be_disabled()
     page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
-    page.locator('#sshStart').click();expect(page.locator('#sshState')).to_contain_text('reachability unverified')
+    page.locator('#sshStart').click();expect(page.locator('#sshStatusBadge')).to_have_text('Temporary session')
     expect(page.locator('#sshStop')).to_be_enabled();page.locator('#sshStop').click()
-    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
     expect(page.locator('#sshStanding')).to_be_visible()
     page.once('dialog',lambda d:d.dismiss());page.locator('#sshStanding').click()
     assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='standing-enable' for x in calls)
     page.once('dialog',lambda d:d.accept());page.locator('#sshStanding').click()
-    expect(page.locator('#sshState')).to_contain_text('Standing full administrator access authorized')
+    expect(page.locator('#sshAuthorization')).to_have_text('Administrator authorized')
+    expect(page.locator('#sshStatusBadge')).to_have_text('Relay offline')
     expect(page.locator('#sshStanding')).to_be_hidden()
-    page.locator('#sshStop').click()
-    expect(page.locator('#sshState')).to_contain_text('Relay configured')
+    expect(page.locator('#sshTemporary')).to_be_hidden()
+    page.locator('#sshGuidedCheck').click()
+    expect(page.locator('#sshGuidedStatus')).to_contain_text('already authorized')
+    expect(page.locator('#sshGuidedKeys')).to_be_hidden()
+    page.locator('#sshGuidedTechnicalTitle').click()
+    expect(page.locator('#sshGuidedKeys')).to_be_visible()
+    for width in (1440,1000,820,650,390,320):
+        page.set_viewport_size({'width':width,'height':900})
+        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
+        assert page.locator('#sshGuided').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'),width
+    page.once('dialog',lambda d:d.dismiss());page.locator('#sshReconnect').click()
+    assert not any(x.get('request',{}).get('action')=='standing-reconnect' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#sshReconnect').click()
+    expect(page.locator('#sshStatusBadge')).to_have_text('Relay connected')
+    expect(page.locator('#sshReconnect')).to_be_hidden()
+    page.once('dialog',lambda d:d.accept());page.locator('#sshStop').click()
+    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width

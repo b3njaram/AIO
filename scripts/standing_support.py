@@ -167,6 +167,17 @@ def disable():
     for p in (BACKUP/'sshd_config',BACKUP/'authorized_keys'):p.unlink()
     BACKUP.rmdir()
 
+def reconnect():
+    """Retry the fixed relay only under existing local standing consent."""
+    if os.geteuid()!=0 or not enabled():raise ValueError('Standing authorization required')
+    secure(UNIT,stat.S_ISREG)
+    secure(LISTENER,stat.S_ISREG)
+    # The caller explicitly requested a reconnect. Preserve the enrolled
+    # identity, listener policy, user account, keys and owner authorization.
+    system('reset-failed',UNIT.name,LISTENER.name)
+    system('--no-block','restart',UNIT.name)
+
+
 def probe():
     import ssh_support, fleet_agent
     c=ssh_support.configured(INSTANCE)
@@ -178,6 +189,7 @@ def probe():
 def worker():
     import ssh_support, fleet_agent
     if os.geteuid()==0 or not enabled():raise ValueError('Standing authorization required')
+    print('Standing relay: checking local configuration and pinned client',flush=True)
     c,argv=probe()
     # A current authenticated Fleet report is required before opening access.
     def renew():
@@ -187,6 +199,7 @@ def worker():
         ssh_support.report(INSTANCE,c,True,(ssh_support.now()+dt.timedelta(minutes=8)).isoformat(),mode='admin')
     # Confirm eligibility over the authenticated enrollment channel before
     # initiating the tunnel. Only report it online after sshd accepts -R.
+    print('Standing relay: checking authenticated Fleet enrollment',flush=True)
     ssh_support.guided_request(INSTANCE,'status')
     child=None
     heartbeat=INSTANCE/'.standing-relay-health.json'
@@ -203,11 +216,13 @@ def worker():
         control=['/usr/bin/ssh','-F','/dev/null','-S',str(socket)]
         try:
             heartbeat.unlink(missing_ok=True)
+            print('Standing relay: connecting using existing verified host keys',flush=True)
             child=subprocess.Popen(master,stdin=subprocess.DEVNULL)
             deadline=time.monotonic()+45
             while not socket.exists():
                 if child.poll() is not None or time.monotonic()>=deadline:raise ValueError('Relay handshake failed')
                 time.sleep(0.5)
+            print('Standing relay: requesting assigned reverse port',flush=True)
             subprocess.run([*control,'-O','forward','-R',forward,destination],check=True,timeout=15,stdin=subprocess.DEVNULL)
             def online():
                 subprocess.run([*control,'-O','check',destination],check=True,timeout=10,
@@ -216,6 +231,7 @@ def worker():
                 atomic(heartbeat,json.dumps({'boot':Path('/proc/sys/kernel/random/boot_id').read_text().strip(),
                     'at':time.time()}).encode())
             online()
+            print('Standing relay: reverse forward confirmed and Fleet notified',flush=True)
             deadline=time.monotonic()+120
             while child.poll() is None:
                 time.sleep(2)

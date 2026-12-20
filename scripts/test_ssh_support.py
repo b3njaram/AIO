@@ -43,3 +43,13 @@ class Tests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d,patch.object(m.fleet_agent,'identity'),patch.object(m,'configured',return_value=self.config()),patch.object(m.fleet_agent,'read',return_value={'state':'enabled'}),patch.object(m,'unit_active',side_effect=[False,True]),patch.object(socket,'create_connection',return_value=conn),patch.object(m,'command',return_value=['ssh']),patch.object(m.subprocess,'run') as run,patch.object(m,'stop_unit') as stop,patch.object(m,'report',side_effect=ValueError('receiver rejected')):
             with self.assertRaises(ValueError):m.operate(Path(d),{'action':'start','minutes':30,'consent':True})
             self.assertIn('--property=RuntimeMaxSec=1800s',run.call_args.args[0]);stop.assert_called_once();self.assertFalse((Path(d)/m.STATE).exists())
+
+
+    def test_reconnect_reuses_standing_grant_only(self):
+        import tempfile,standing_support,backup_drive_client
+        with tempfile.TemporaryDirectory() as d,patch.object(m.fleet_agent,'identity'),patch.object(m,'configured',return_value=self.config()),patch.object(standing_support,'enabled',return_value=False),patch.object(backup_drive_client,'call') as call:
+            with self.assertRaisesRegex(ValueError,'Standing authorization'):m.operate(Path(d),{'action':'standing-reconnect','consent':True})
+            call.assert_not_called()
+        with tempfile.TemporaryDirectory() as d,patch.object(m.fleet_agent,'identity'),patch.object(m,'configured',return_value=self.config()),patch.object(standing_support,'enabled',return_value=True),patch.object(backup_drive_client,'call') as call,patch.object(m,'state',return_value={'state':'standing'}):
+            self.assertEqual(m.operate(Path(d),{'action':'standing-reconnect','consent':True})['state'],'standing')
+            call.assert_called_once_with({'operation':'ssh-standing-reconnect','consent':True})
