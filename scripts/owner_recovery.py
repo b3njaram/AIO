@@ -80,10 +80,18 @@ def request(anchor,data):
     if op=='updates' and data.get('request')=={'action':'status'}:
         from release_updates import job,pending
         return {**job(anchor),'pending':bool(pending(anchor)),'running':operation_running(anchor)}
+    if op=='updates' and set(data)=={'operation','request'} and data['request']=={'action':'update-all','consent':True}:
+        from update_center import launch
+        return launch(anchor,destination)
     with operation_lock(anchor):
         if op=='updates' and set(data)=={'operation','request'}:
             import release_updates as updates
             q=data['request']
+            import update_center as center
+            if q=={'action':'center'}:return center.state(anchor)
+            if isinstance(q,dict) and set(q)=={'action','enabled'} and q['action']=='schedule':return center.preference(anchor,q['enabled'])
+            if isinstance(q,dict) and set(q)=={'action','enabled'} and q['action']=='auto-install':return center.install_preference(anchor,q['enabled'])
+            if q=={'action':'check-all'}:return center.check_now(anchor)
             if q=={'action':'check'}:return updates.check(anchor)
             if q=={'action':'groups'}:
                 try:manifest=updates.fetch_manifest()

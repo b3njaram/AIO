@@ -24,11 +24,16 @@ def units(i,b,user,devices,update,weekly=False):
     if devices and (ROOT.stat().st_uid!=0 or any(p.stat().st_uid!=0 or p.stat().st_mode&0o022 for p in (ROOT/'scripts').glob('*.py'))):raise ValueError('SMART timer requires reviewed root-owned non-writable release checkout')
     identity=mount_identity(Path(b)) if b else None
     backup_args=(' '+b+' --expected-backup-mount '+identity) if b else ' --no-backup'
-    health='[Unit]\nDescription=Jobbi health snapshot\nAfter=docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUMask=0077\n'+('' if devices else 'User='+user+'\n')+'ExecStart='+python+' '+root+'/scripts/health-snapshot.py '+i +backup_args+''.join(' --smart-device '+d for d in devices)+(' --check-updates' if update else '')+'\n'
+    health='[Unit]\nDescription=Jobbi health snapshot\nAfter=docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUMask=0077\n'+('' if devices else 'User='+user+'\n')+'ExecStart='+python+' '+root+'/scripts/health-snapshot.py '+i +backup_args+''.join(' --smart-device '+d for d in devices)+'\n'
     timer='[Unit]\nDescription=Refresh Jobbi health\n[Timer]\nOnBootSec=2min\nOnUnitActiveSec=15min\nUnit='+name+'-health.service\n[Install]\nWantedBy=timers.target\n'
     recovery='[Unit]\nDescription=Resume interrupted Jobbi backup\nAfter=docker.service\nRequires=docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nExecStart=/bin/bash '+root+'/scripts/backup.sh '+i+' --resume\n[Install]\nWantedBy=multi-user.target\n'
     boot='[Unit]\nDescription=Recover existing Jobbi launcher at boot\nAfter=docker.service '+name+'-backup-resume.service\nRequires=docker.service\nWants='+name+'-backup-resume.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nTimeoutStartSec=420\nExecStart='+python+' '+root+'/scripts/boot-recover.py '+i+' --expected-mount '+mount_identity(Path(i))+'\n[Install]\nWantedBy=multi-user.target\n'
     result={name+'-health.service':health,name+'-health.timer':timer,name+'-backup-resume.service':recovery,name+'-boot-recover.service':boot}
+    if update:
+        # Poll the local due flag daily; actual network checks run every 30 days.
+        # The owner toggle is persisted at the stable instance anchor.
+        result[name+'-update-check.service']='[Unit]\nDescription=Check approved application updates when due\nAfter=network-online.target docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nNoNewPrivileges=true\nTimeoutStartSec=infinity\nExecStart='+python+' '+root+'/scripts/update_center.py '+i+'\n'
+        result[name+'-update-check.timer']='[Unit]\nDescription=Monthly owner update checks\n[Timer]\nOnBootSec=5min\nOnCalendar=daily\nPersistent=true\nUnit='+name+'-update-check.service\n[Install]\nWantedBy=timers.target\n'
     # The agent is inert until the local owner explicitly enrolls it.
     result[name+'-fleet-agent.service']='[Unit]\nDescription=JobbiSoft opt-in fleet reporting\nAfter=network-online.target '+name+'-health.service\nRequiresMountsFor='+i+'\nConditionPathExists='+i+'/.fleet-agent.json\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nNoNewPrivileges=true\nTimeoutStartSec=infinity\nEnvironment=JOBBI_FLEET_ROUTINE=1\nExecStart='+python+' '+root+'/scripts/fleet_agent.py '+i+' send\n'
     result[name+'-fleet-agent.timer']='[Unit]\nDescription=Check for opted-in fleet reporting\n[Timer]\nOnBootSec=4min\nOnCalendar=*:0/15\nUnit='+name+'-fleet-agent.service\n[Install]\nWantedBy=timers.target\n'

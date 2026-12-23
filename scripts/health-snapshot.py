@@ -84,6 +84,20 @@ def main():
         except (OSError,ValueError,KeyError,subprocess.SubprocessError):pass
     if not out.is_dir() or out.is_symlink():p.error('Metrics directory missing or unsafe')
     payload=summarize(i,a.backup.resolve() if a.backup else None,a.expected_backup_mount,a.smart_device,a.check_updates)
+    # Fresh connected installers use the operator-owned monthly cache rather
+    # than querying GitHub every 15 minutes from the privileged health job.
+    if not a.check_updates:
+        try:
+            from recovery_fs import read_record
+            cached=json.loads(read_record(a.instance.resolve()/'.update-center.json',private=True))
+            plan=cached.get('plan') or {}
+            if cached.get('enabled') and cached.get('status') in ('checked','partial'):
+                label={'available':'review_available','current':'current','no_release':'no_approved_release','unknown':'unknown'}.get(plan.get('state'),'unknown')
+                payload['updates']={'state':label}
+                tag=plan.get('available')
+                if isinstance(tag,str) and re.fullmatch(r'jobbi-home-v[0-9]+\.[0-9]+\.[0-9]+',tag):
+                    payload['updates']['release']=tag
+        except (OSError,ValueError,TypeError,KeyError):pass
     payload['power']=power_snapshot(i)
     payload['notifications']={'active':alerts(payload)}
     with tempfile.NamedTemporaryFile(dir=out,delete=False) as tmp:

@@ -193,6 +193,7 @@ services:
       JWT_SECRET: ${MOVIE_SECRET}
       DB_PATH: /app/data/streamhub.db
       TMDB_API_KEY: ${TMDB_API_KEY:-}
+      STREAMHUB_AUTO_WEB: "1"
     volumes: ["${INSTANCE_DIR}/data/movies:/app/data"]
     depends_on: [prowlarr, torrserver]
   frontend:

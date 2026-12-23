@@ -265,10 +265,10 @@ def upstream_info(key,rows):
         latest=latest_release(repo)
     except (OSError,ValueError,TypeError):pass
     return {'upstream_installed':current,'upstream_latest':latest,'upstream_newer':bool(current and latest and numeric_version(latest)>numeric_version(current))}
-def groups(i,manifest=None):
+def groups(i,manifest=None,running_only=False):
     r=json.loads((i/'release.json').read_text())
     rows=cutover.snapshot(i)
-    names={x['service'] for x in rows}
+    names={x['service'] for x in rows if not running_only or x['running']}
     with ThreadPoolExecutor(max_workers=4) as pool:
         keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
         upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r,i)},keys)))
@@ -277,15 +277,16 @@ def groups(i,manifest=None):
         chosen=names&services
         if not chosen:continue
         versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
-        p=plan(i,manifest,key,rows=rows) if manifest else {'state':'no_release'}
+        p=plan(i,manifest,key,rows=rows,running_only=running_only) if manifest else {'state':'no_release'}
         result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),'vendor_services':sorted(chosen&set(VENDOR_IMAGES.get(key,{}))),'vendor_images':{k:v for k,v in r.get('upstream_image_refs',{}).items() if k in chosen},**upstream.get(key,{})})
     return result
-def plan(i,m,group=None,rows=None):
+def plan(i,m,group=None,rows=None,running_only=False):
     r=json.loads((i/'release.json').read_text())
     installed=r.get('image_release')
     if installed and not r.get('upstream_image_refs') and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
-    rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows};selected=selected_services(names,group)
+    rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows}
+    selected=selected_services({x['service'] for x in rows if x['running']} if running_only else names,group)
     tags=[installed_tag(r,n) for n in selected]
     if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
@@ -388,7 +389,7 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running_only=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor)
@@ -404,7 +405,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False):
     else:
         m=manifest if manifest is not None else fetch_manifest()
         if m is None or m['tag']!=tag:raise ValueError('Release changed; check again')
-        validate_manifest(m,tag);p=plan(i,m,group)
+        validate_manifest(m,tag);p=plan(i,m,group,running_only=running_only)
         if p['state']!='available':raise ValueError('No compatible newer release')
         images={k:m['images'][k] for k in p['services']}
     preflight(i,b)

@@ -22,6 +22,8 @@ ssh_ready=True
 ssh_standing=None
 host={'phase':'idle','sequence':0,'installed':'c'*40,'trust_configured':True,'package_available':True}
 group={'id':'photos','name':'Immich','installed':'old','state':'no_release','vendor_services':['immich-server','immich-machine-learning'],'vendor_state':'available','vendor_images':{},'upstream_installed':'v3.4.2','upstream_latest':'v3.4.3','upstream_newer':True}
+center_fixture={'enabled':True,'auto_install':False,'last_attempt':0,'last_success':0,'status':'not_checked','groups':[group],'sources':[],'plan':{'state':'no_release','installed':'fixture','services':[]}}
+update_fixture={'state':'idle','running':False,'pending':False}
 def route(r):
     global ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending,authenticated,changed,login_count
     path=r.request.url.split('jobbi-fixture.test',1)[1]
@@ -54,7 +56,15 @@ def route(r):
     elif action=='updates':
         if q['action']=='check':r.fulfill(status=503);return
         if q['action']=='groups':payload={'groups':[group]}
-        elif q['action']=='status':payload={'state':'idle','running':False,'pending':False}
+        elif q['action']=='status':payload=update_fixture
+        elif q['action'] in ('center','check-all'):payload=center_fixture
+        elif q['action']=='schedule':
+            center_fixture['enabled']=q['enabled'];payload=center_fixture
+        elif q['action']=='auto-install':
+            center_fixture['auto_install']=q['enabled'];payload=center_fixture
+        elif q['action']=='update-all':
+            assert q=={'action':'update-all','consent':True}
+            update_fixture.update(state='refreshed',detail='4');payload=update_fixture
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
@@ -177,6 +187,19 @@ with sync_playwright() as pw:
     page.locator('#newOwnerPassword').fill('fixture-password-123')
     page.locator('#confirmOwnerPassword').fill('fixture-password-123')
     page.locator('#saveOwnerCredentials').click()
+    expect(page.locator('#updateSummary')).to_contain_text('Immich')
+    expect(page.locator('#monthlyUpdates')).to_be_checked()
+    page.locator('#monthlyUpdates').uncheck()
+    expect(page.locator('#monthlyStatus')).to_contain_text('Automatic checks off')
+    page.reload();expect(page.locator('#monthlyUpdates')).not_to_be_checked()
+    page.locator('#monthlyUpdates').check()
+    expect(page.locator('#monthlyStatus')).to_contain_text('Automatic checks on')
+    expect(page.locator('#autoInstallUpdates')).not_to_be_checked()
+    page.locator('#autoInstallUpdates').check();expect(page.locator('#autoInstallUpdates')).to_be_checked()
+    page.locator('#autoInstallUpdates').uncheck()
+    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Installed versions refreshed')
+    assert {'action':'updates','request':{'action':'update-all','consent':True}} in calls
+    page.locator('#updateAdvanced summary').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
     expect(page.locator('#hostUpdateInfo')).to_contain_text('cccccccccccc')
     page.once('dialog',lambda d:d.dismiss());page.locator('#hostStage').click()

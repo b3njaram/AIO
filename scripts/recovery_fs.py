@@ -37,7 +37,7 @@ RECORD_NAMES=(
     '.upgrade-hold.json','.backup-running-services','.optional-recovery.json','.owner-console.json',
     '.owner-backup.json','.owner-recovery-job.json','.owner-tmdb-pending',
     '.private-serve.json','.pilot-lan-client.json','.app-update-job.json',
-    '.app-update-pending.json','.app-update-intent.json','maintenance.json',
+    '.app-update-pending.json','.app-update-intent.json','.update-center.json','maintenance.json',
     'release.json','image-inventory.json','recovery-images.json','SHA256SUMS',
     'soulseek.json','index.js','invidious.js','jobbi-local-transfers.mjs',
     '.pilot-options.json','.pilot-tailnet-approval.json','.nextcloud-origin.json',

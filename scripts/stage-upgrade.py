@@ -20,30 +20,33 @@ from music_stats_storage import initialize as initialize_music_stats
 
 ROOT=Path(__file__).resolve().parents[1]
 PREVIOUS_MUSIC_PIN='aa8c8083e33ce24236c38558c71a556e4910299f'
+PREVIOUS_MOVIES_PIN='13d6790c7aedac82930e1f09d372a4c72d84c6e0'
+PREVIOUS_PINS={'navidrome':PREVIOUS_MUSIC_PIN,'movies':PREVIOUS_MOVIES_PIN}
 
 def compatible_pins(pins,version):
-    return all(PINS.get(k)==v or (k=='navidrome' and v==PREVIOUS_MUSIC_PIN and version==8)
+    return all(PINS.get(k)==v or (k in PREVIOUS_PINS and v==PREVIOUS_PINS[k] and version==8)
                for k,v in pins.items())
 
 def migrate_sources(target,release):
     pins=dict(release['source_pins'])
     previous=release['customer_patch_version']
     if not compatible_pins(pins,previous):raise ValueError('Unreviewed source migration')
-    if pins.get('navidrome')==PREVIOUS_MUSIC_PIN:
-        source=target/'sources/navidrome'
-        # Exact restored source, not the live customer's checkout. Refetch
-        # only the new immutable pin and reapply the same reviewed patches.
+    updated=set()
+    for repo,old in PREVIOUS_PINS.items():
+        if pins.get(repo)!=old:continue
+        source=target/'sources'/repo
+        # Only the stopped restored candidate, never the live source.
         oldmask=os.umask(0o022)
         try:
-            run_network(['git','-C',str(source),'fetch','--depth=1','origin',PINS['navidrome']],phase='Fetching reviewed removal upgrade')
+            run_network(['git','-C',str(source),'fetch','--depth=1','origin',PINS[repo]],phase='Fetching reviewed '+repo+' upgrade')
             subprocess.run(['git','-C',str(source),'checkout','--detach','--force','FETCH_HEAD'],check=True)
-            if subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()!=PINS['navidrome']:
-                raise ValueError('New music source identity mismatch')
-            apply(target,'navidrome')
+            if subprocess.check_output(['git','-C',str(source),'rev-parse','HEAD'],text=True).strip()!=PINS[repo]:
+                raise ValueError('New source identity mismatch')
+            apply(target,repo)
         finally:os.umask(oldmask)
-        pins['navidrome']=PINS['navidrome']
-        migrate(target,{k:v for k,v in pins.items() if k!='navidrome'},previous)
-    else:migrate(target,pins,previous)
+        pins[repo]=PINS[repo]
+        updated.add(repo)
+    migrate(target,{k:v for k,v in pins.items() if k not in updated},previous)
     release['source_pins']=pins
     release['customer_patch_version']=VERSION
     # Generate only on this stopped candidate. No plaintext secret in logs.
