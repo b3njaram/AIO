@@ -40,7 +40,7 @@ class Tests(unittest.TestCase):
                  patch.object(m.pwd,'getpwnam',return_value=user),patch.object(m.os,'getgrouplist',return_value=[123]), \
                  patch.object(m,'write',side_effect=lambda path,data,*a,**k: calls.append(('write',path,data))), \
                  patch.object(m,'write_exact',side_effect=lambda path,data,*a,**k: calls.append(('write_exact',path,data))), \
-                 patch.object(m,'directory'),patch.object(m,'run',side_effect=lambda *a: calls.append(a)):
+                 patch.object(m,'directory'),patch.object(m,'wait_listener_ready'),patch.object(m,'run',side_effect=lambda *a: calls.append(a)):
                 m.install_listener(pub(4))
             dropin=unit.with_name(unit.name+'.d')/'runtime.conf'
             idx=next(i for i,c in enumerate(calls) if c[:2]==('write_exact',dropin))
@@ -48,6 +48,17 @@ class Tests(unittest.TestCase):
             self.assertIn('ExecStartPre=/usr/bin/install -d -m 0755 -o root -g root /run/sshd',m.RUNTIME_FIX)
             self.assertIn('RestartSec=5s',m.RUNTIME_FIX)
             self.assertLess(idx,calls.index(('/usr/bin/systemctl','enable','--now',unit.name)))
+
+    def test_listener_readiness_retries_until_ssh_banner(self):
+        from unittest.mock import patch,MagicMock
+        connection=MagicMock();connection.__enter__.return_value=connection
+        connection.recv.return_value=b'SSH-2.0-OpenSSH_9.6'
+        with patch.object(m,'service_state',return_value='active'),patch.object(m.socket,'create_connection',side_effect=[ConnectionRefusedError(),connection]) as connect,patch.object(m.time,'sleep'):
+            m.wait_listener_ready()
+            self.assertEqual(connect.call_count,2)
+            self.assertEqual(connect.call_args.args[0],('127.0.0.1',m.PORT))
+        with patch.object(m,'service_state',return_value='active'),patch.object(m.time,'monotonic',side_effect=[0,20]):
+            with self.assertRaises(ValueError):m.wait_listener_ready()
 
     def test_migration_does_nothing_on_unprovisioned_appliance(self):
         from unittest.mock import patch,MagicMock

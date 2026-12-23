@@ -4,7 +4,7 @@
 No customer passwords, root SSH or unrestricted command execution. Public
 assignment is exchanged via a trusted channel, never auto-trusted from DNS.
 """
-import argparse,base64,json,os,pwd,re,stat,struct,subprocess,sys
+import argparse,base64,json,os,pwd,re,socket,stat,struct,subprocess,sys,time
 from pathlib import Path
 ROOT=Path('/etc/jobbi/ssh-support')
 UNIT=Path('/etc/systemd/system/jobbi-support-listener.service')
@@ -146,6 +146,19 @@ def migrate_listener_boot():
     run('/usr/bin/systemctl','reset-failed',*names)
     run('/usr/bin/systemctl','--no-block','start',*names)
 
+def wait_listener_ready(timeout=15):
+    """A Type=simple unit can be active before OpenSSH binds its socket."""
+    deadline=time.monotonic()+timeout
+    while time.monotonic()<deadline:
+        if service_state('is-active',UNIT.name)=='active':
+            try:
+                with socket.create_connection(('127.0.0.1',PORT),timeout=1) as connection:
+                    if connection.recv(256).startswith(b'SSH-2.0-OpenSSH'):
+                        return
+            except OSError:pass
+        time.sleep(.2)
+    raise ValueError('Support listener did not become ready')
+
 def install_listener(tech_key):
     try:u=pwd.getpwnam(USER)
     except KeyError:
@@ -198,6 +211,7 @@ LogLevel VERBOSE
     install_listener_runtime_fix()
     run('/usr/bin/systemctl','daemon-reload')
     run('/usr/bin/systemctl','enable','--now',UNIT.name)
+    wait_listener_ready()
 def apply(instance,assignment):
     u=operator(instance);p=prepare(instance);d=validate_assignment(assignment,p)
     cfg=instance/'.ssh-support-config.json';known=instance/'.ssh-support-known-hosts'

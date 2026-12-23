@@ -2,7 +2,7 @@
 """Standing administrative support, explicitly enabled by the local owner."""
 import argparse, datetime as dt, json, os, pwd, re, signal, stat, subprocess, sys, tempfile, time
 from pathlib import Path
-from provision_ssh_support import ROOT, UNIT as LISTENER, USER, operator, key
+from provision_ssh_support import ROOT, UNIT as LISTENER, USER, operator, key, wait_listener_ready
 from host_update import atomic, secure
 from maintenance_alerts import private_read
 
@@ -139,6 +139,7 @@ WantedBy=multi-user.target
         atomic(UNIT,unit.encode(),0o644)
         system('daemon-reload')
         system('start',LISTENER.name)
+        wait_listener_ready()
         system('enable','--now',UNIT.name)
     except BaseException:
         disable()
@@ -163,6 +164,7 @@ def disable():
     write_keys((BACKUP/'authorized_keys').read_bytes())
     subprocess.run(['/usr/sbin/sshd','-t','-f',str(CONFIG)],check=True,timeout=10)
     system('start',LISTENER.name)
+    wait_listener_ready()
     MARKER.unlink()
     for p in (BACKUP/'sshd_config',BACKUP/'authorized_keys'):p.unlink()
     BACKUP.rmdir()
