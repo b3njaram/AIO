@@ -106,3 +106,48 @@ jobs:
           path: /tmp/jobbi-rc/
           compression-level: 0
           retention-days: 14
+  app-update-draft:
+    # Explicit maintainer marker; no image is distributed from an unqualified
+    # installer build. The release remains a draft until release review.
+    if: ${{ github.event_name == 'push' && contains(github.event.head_commit.message, '[app-release-draft]') }}
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      packages: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMPOSE_PARALLEL_LIMIT: '1'
+      COMPOSE_BAKE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Allocate next unused application release version
+        run: |
+          gh api --paginate --slurp "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          python3 - "$RUNNER_TEMP/releases.json" <<'PY_TAG' >> "$GITHUB_ENV"
+          import json,re,sys
+          versions=[tuple(map(int,m.groups())) for page in json.load(open(sys.argv[1])) for item in page
+                    if (m:=re.fullmatch(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})',item.get('tag_name','')))]
+          major,minor,patch=max(versions,default=(1,0,0))
+          if patch>=999999: raise SystemExit('Allocate new release series')
+          print(f'RELEASE_TAG=jobbi-home-v{major}.{minor}.{patch+1}')
+          PY_TAG
+      - name: Validate exact reviewed compatibility contracts
+        run: |
+          # The previous installer has the same frozen Compose topology and
+          # patch version; new pins change the application images only.
+          python3 scripts/generate-release-compatibility.py --tag "$RELEASE_TAG" --commits "$GITHUB_SHA,bae70a5c530a52ec2d9691c7fc9aafecc7486912" --output "$RUNNER_TEMP/jobbi-compatibility.json"
+          if gh release view "$RELEASE_TAG" >/dev/null 2>&1; then exit 1; fi
+      - name: Authenticate and build immutable update images
+        run: |
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$RUNNER_TEMP/jobbi-compatibility.json" --output jobbi-update.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jobbi-update-manifest
+          path: jobbi-update.json
+      - name: Prepare unpublished update for release review
+        run: gh release create "$RELEASE_TAG" jobbi-update.json --draft --target "$GITHUB_SHA" --title "$RELEASE_TAG" --notes 'Qualified installer application images. Review exact image scans, package visibility, compatibility, licensing and physical qualification before publishing.'

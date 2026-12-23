@@ -27,6 +27,20 @@ class ConfigurationTests(unittest.TestCase):
                              {'state':'unreachable','group':'monitor'})
         self.assertEqual(make_opener.return_value.open.call_args.args[0],
                          'http://127.0.0.1:18090/')
+    def test_nextcloud_status_requires_readiness(self):
+        response=Mock(status=200)
+        response.__enter__=Mock(return_value=response);response.__exit__=Mock(return_value=False)
+        env={'BIND_IP':'127.0.0.1','CLOUD_PORT':'18083'}
+        with patch.object(config,'opener') as opener:
+            opener.return_value.open.return_value=response
+            for installed,maintenance,upgrade,expected in [(False,False,False,'reachable'),(True,False,False,'reachable'),(True,True,False,'unreachable'),(True,False,True,'unreachable')]:
+                response.read.return_value=json.dumps({'installed':installed,'maintenance':maintenance,'needsDbUpgrade':upgrade}).encode()
+                self.assertEqual(config.test(env,'files')['state'],expected)
+            response.read.return_value=b'not json'
+            self.assertEqual(config.test(env,'files')['state'],'unreachable')
+            response.status=404
+            self.assertEqual(config.test(env,'files')['state'],'unreachable')
+
     def test_rollback_restores_credential_and_recreates_only_dns(self):
         with tempfile.TemporaryDirectory() as root:
             i=Path(root);env=i/'.env';old=b'DNS_PASSWORD=oldpassword123\nBIND_IP=127.0.0.1\n'

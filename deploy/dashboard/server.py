@@ -13,17 +13,33 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 CONFIG = json.loads(Path('/app/config.json').read_text())
 HTML = Path('/app/index.html').read_bytes()
+class NoProbeRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self,*args,**kwargs):
+        return None
+
 def probe(app):
     if not app.get('probe'):
         return {'id': app['id'], 'state': 'manual'}
+    state='unavailable'
     try:
-        with urllib.request.urlopen(app['probe'], timeout=3) as r:
-            state = 'reachable' if r.status < 500 else 'unavailable'
+        opener=urllib.request.build_opener(urllib.request.ProxyHandler({}),NoProbeRedirect())
+        with opener.open(app['probe'], timeout=3) as r:
+            if 200<=r.status<300:
+                state='reachable'
+                if app['id']=='files':
+                    raw=r.read(65537)
+                    data=json.loads(raw) if len(raw)<=65536 else {}
+                    # An uninitialized instance still has a working setup page.
+                    if (type(data.get('installed')) is not bool or
+                        data.get('maintenance') is not False or data.get('needsDbUpgrade') is not False):
+                        state='unavailable'
     except urllib.error.HTTPError as e:
-        state = 'reachable' if e.code < 500 else 'unavailable'
+        if app['id']!='files' and (e.code in (401,403) or 300<=e.code<400):
+            state='reachable'
+        e.close()
     except Exception:
-        state = 'unavailable'
-    return {'id': app['id'], 'state': state}
+        state='unavailable'
+    return {'id':app['id'],'state':state}
 def read_snapshot(path,limit):
     """Read a bounded regular snapshot through one descriptor; never follow links."""
     fd=os.open(path,os.O_RDONLY|os.O_NOFOLLOW|os.O_NONBLOCK)

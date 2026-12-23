@@ -38,12 +38,14 @@ class CenterTests(unittest.TestCase):
         self.assertEqual(center.refresh_plan(config,rows,{'disabled'}),([],['db','frontend'],['backend','unknown']))
         with self.assertRaises(ValueError): center.refresh_plan(config,[{'service':'--bad','running':True}],set())
 
-    def test_refreshed_without_backup_if_no_approved_release(self):
-        with patch.object(center,'resolve',return_value=Path('/test')),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=None),patch.object(center,'refresh_running',return_value={'state':'refreshed'}) as refresh:
-            backup=MagicMock()
-            self.assertEqual(center.update_all(Path('/test'),backup),{'state':'refreshed'})
-            backup.assert_not_called()
-            refresh.assert_called_once()
+    def test_no_package_does_not_rebuild_frozen_versions_or_backup(self):
+        with tempfile.TemporaryDirectory() as d:
+            anchor=Path(d)
+            with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=None),patch.object(center,'refresh_running') as refresh:
+                backup=MagicMock()
+                self.assertEqual(center.update_all(anchor,backup)['state'],'awaiting_release')
+                backup.assert_not_called()
+                refresh.assert_not_called()
 
     def test_approved_new_release_uses_running_only_reviewed_path(self):
         anchor=Path('/test')
@@ -64,6 +66,14 @@ class CenterTests(unittest.TestCase):
                 self.assertEqual(result['last_success'],center.MONTH)
                 groups.assert_called_once_with(a,None,running_only=True)
                 self.assertFalse(center.due(center.state(a),center.MONTH+1))
+
+    def test_package_managed_source_does_not_report_stale_checkout_as_installed(self):
+        with tempfile.TemporaryDirectory() as d:
+            i=Path(d)
+            (i/'release.json').write_text(json.dumps({'source_pins':{'movies':'a'*40},'app_image_releases':{'backend':'jobbi-home-v1.0.1','frontend':'jobbi-home-v1.0.1'}}))
+            with patch.object(center.subprocess,'check_output') as lookup:
+                self.assertEqual(center.source_versions(i,{'backend','frontend'}),[])
+                lookup.assert_not_called()
 
     def test_scheduled_install_requires_explicit_opt_in(self):
         with tempfile.TemporaryDirectory() as d:

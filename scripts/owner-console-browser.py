@@ -64,7 +64,7 @@ def route(r):
             center_fixture['auto_install']=q['enabled'];payload=center_fixture
         elif q['action']=='update-all':
             assert q=={'action':'update-all','consent':True}
-            update_fixture.update(state='refreshed',detail='4');payload=update_fixture
+            update_fixture.update(state='awaiting_release');payload=update_fixture
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
@@ -197,7 +197,7 @@ with sync_playwright() as pw:
     expect(page.locator('#autoInstallUpdates')).not_to_be_checked()
     page.locator('#autoInstallUpdates').check();expect(page.locator('#autoInstallUpdates')).to_be_checked()
     page.locator('#autoInstallUpdates').uncheck()
-    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Installed versions refreshed')
+    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('No approved update published yet')
     assert {'action':'updates','request':{'action':'update-all','consent':True}} in calls
     page.locator('#updateAdvanced summary').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')

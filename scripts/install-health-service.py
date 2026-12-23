@@ -29,6 +29,10 @@ def units(i,b,user,devices,update,weekly=False):
     recovery='[Unit]\nDescription=Resume interrupted Jobbi backup\nAfter=docker.service\nRequires=docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nExecStart=/bin/bash '+root+'/scripts/backup.sh '+i+' --resume\n[Install]\nWantedBy=multi-user.target\n'
     boot='[Unit]\nDescription=Recover existing Jobbi launcher at boot\nAfter=docker.service '+name+'-backup-resume.service\nRequires=docker.service\nWants='+name+'-backup-resume.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nTimeoutStartSec=420\nExecStart='+python+' '+root+'/scripts/boot-recover.py '+i+' --expected-mount '+mount_identity(Path(i))+'\n[Install]\nWantedBy=multi-user.target\n'
     result={name+'-health.service':health,name+'-health.timer':timer,name+'-backup-resume.service':recovery,name+'-boot-recover.service':boot}
+    # Always install the timer; it is inert when Nextcloud is not installed,
+    # disabled, stopped, or undergoing maintenance.
+    result[name+'-nextcloud-cron.service']='[Unit]\nDescription=Nextcloud background jobs\nAfter=docker.service\nRequiresMountsFor='+i+'\n[Service]\nType=oneshot\nUser='+user+'\nUMask=0077\nNoNewPrivileges=true\nTimeoutStartSec=300\nExecStart='+python+' '+root+'/scripts/nextcloud-maintenance.py '+i+'\n'
+    result[name+'-nextcloud-cron.timer']='[Unit]\nDescription=Run Nextcloud background jobs every five minutes\n[Timer]\nOnBootSec=5min\nOnUnitActiveSec=5min\nUnit='+name+'-nextcloud-cron.service\n[Install]\nWantedBy=timers.target\n'
     if update:
         # Poll the local due flag daily; actual network checks run every 30 days.
         # The owner toggle is persisted at the stable instance anchor.

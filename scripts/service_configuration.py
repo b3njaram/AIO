@@ -53,13 +53,19 @@ def test(e,group):
     try:
         with opener().open(local_url(e,key,path),timeout=8) as response:
             status=response.status
+            if group=='files' and 200<=status<300:
+                raw=response.read(65537)
+                data=json.loads(raw) if len(raw)<=65536 else {}
+                if (type(data.get('installed')) is not bool or data.get('maintenance') is not False
+                        or data.get('needsDbUpgrade') is not False):
+                    status=503
     except urllib.error.HTTPError as exc:
         status=exc.code
         exc.close()
-    except OSError:
+    except (OSError,ValueError,AttributeError):
         return {'state':'unreachable','group':group}
     if 200<=status<300:return {'state':'reachable','group':group}
-    if 300<=status<400 or status in (401,403):return {'state':'login-required','group':group}
+    if group!='files' and (300<=status<400 or status in (401,403)):return {'state':'login-required','group':group}
     return {'state':'unreachable','group':group}
 
 

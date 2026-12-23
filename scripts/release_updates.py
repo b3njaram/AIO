@@ -14,7 +14,7 @@ from provisioning_retry import run_network
 import production_cutover as cutover
 import backup_drive_client
 ROOT=Path(__file__).resolve().parents[1]
-API='https://api.github.com/repos/b3njaram/AIO/releases/latest'
+API='https://api.github.com/repos/b3njaram/AIO/releases?per_page=100'
 TAG=re.compile(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})')
 SHA=re.compile(r'[a-f0-9]{40}')
 DIGEST=re.compile(r'(?:ghcr\.io|docker\.io|quay\.io)/[a-z0-9][a-z0-9._/-]{1,200}@sha256:[a-f0-9]{64}')
@@ -46,14 +46,22 @@ def fetch_json(url,limit,token=None):
         data=r.read(limit+1)
         if len(data)>limit:raise ValueError('Oversized release response')
         return json.loads(data)
+def select_app_release(rows):
+    if not isinstance(rows,list):raise ValueError('Invalid release list')
+    candidates=[r for r in rows if isinstance(r,dict) and r.get('draft') is False and r.get('prerelease') is False
+        and isinstance(r.get('tag_name'),str) and TAG.fullmatch(r['tag_name'])
+        and any(isinstance(a,dict) and a.get('name')==ASSET and a.get('state')=='uploaded' for a in (r.get('assets') or []))]
+    return max(candidates,key=lambda r:version(r['tag_name']),default=None)
+
 def fetch_manifest():
     from update_credentials import read_token,open_asset
     token=read_token()
-    try:r=fetch_json(API,524288,token) if token else fetch_json(API,524288)
+    try:rows=fetch_json(API,2097152,token) if token else fetch_json(API,2097152)
     except urllib.error.HTTPError as e:
         if e.code==404:return None
         raise
-    if r.get('draft') is not False or r.get('prerelease') is not False:raise ValueError('Not a stable published release')
+    r=select_app_release(rows)
+    if r is None:return None
     tag=r['tag_name'];version(tag)
     assets=[a for a in r.get('assets',[]) if a.get('name')==ASSET and a.get('state')=='uploaded']
     if len(assets)!=1:raise ValueError('Release has no unique update manifest')
@@ -176,12 +184,35 @@ def vendor_manifest_digest(document,arch):
         if isinstance(digest,str) and re.fullmatch('sha256:[a-f0-9]{64}',digest):matches.add(digest)
     if len(matches)!=1:raise ValueError('Vendor platform manifest could not be uniquely resolved')
     return matches.pop()
+def platform_ref(ref,repo):
+    arch={'x86_64':'amd64','aarch64':'arm64','amd64':'amd64','arm64':'arm64'}.get(platform.machine())
+    raw=subprocess.check_output(['docker','manifest','inspect','--verbose',ref],text=True,stderr=subprocess.DEVNULL,timeout=18)
+    if len(raw)>2*1024*1024:raise ValueError('Oversized manifest')
+    return repo+'@'+vendor_manifest_digest(json.loads(raw),arch)
 def remote_vendor_ref(tag):
     if not vendor_tag_allowed(tag):raise ValueError('Unknown vendor image')
-    arch={'x86_64':'amd64','aarch64':'arm64','amd64':'amd64','arm64':'arm64'}.get(platform.machine())
-    raw=subprocess.check_output(['docker','manifest','inspect','--verbose',tag],text=True,stderr=subprocess.DEVNULL,timeout=18)
-    if len(raw)>2*1024*1024:raise ValueError('Oversized manifest')
-    return tag.rsplit(':',1)[0]+'@'+vendor_manifest_digest(json.loads(raw),arch)
+    return platform_ref(tag,tag.rsplit(':',1)[0])
+
+def vendor_baselines(i,release,mapping):
+    # Use explicit installed upstream overrides first, otherwise the actual
+    # frozen Compose declaration. A qualified image from a different registry
+    # has no known vendor baseline; don't guess from its build recipe.
+    services=json.loads(cutover.out(cutover.ctl(i,'config','--format','json')))['services']
+    result={}
+    for name,tag in mapping.items():
+        repo=tag.rsplit(':',1)[0]
+        ref=release.get('upstream_image_refs',{}).get(name)
+        if not ref:
+            spec=services.get(name,{})
+            ref=spec.get('image') or (spec.get('build') or {}).get('args',{}).get('BASE_IMAGE')
+        if not isinstance(ref,str) or '@' not in ref:continue
+        image,digest=ref.rsplit('@',1)
+        name_repo=image.rsplit(':',1)[0] if ':' in image.rsplit('/',1)[-1] else image
+        if canonical_repo(name_repo)!=repo or not re.fullmatch(r'sha256:[a-f0-9]{64}',digest):continue
+        try:result[name]=platform_ref(repo+'@'+digest,repo)
+        except (OSError,ValueError,TypeError,subprocess.SubprocessError):continue
+    return result
+
 def pull_vendor(tag):
     ref=remote_vendor_ref(tag)
     if not DIGEST.fullmatch(ref) or ref.split('@')[0]!=tag.rsplit(':',1)[0]:raise ValueError('Invalid vendor image reference')
@@ -222,7 +253,7 @@ def matched_vendor_tags(mapping,i=None,release=None):
         current=nextcloud_major(i);latest=numeric_version(latest_release('nextcloud/server'))
         if not latest:raise ValueError('Could not confirm a stable Nextcloud release')
         same=remote_vendor_ref('docker.io/library/nextcloud:'+str(current)+'-apache')
-        already_current=(release or {}).get('upstream_image_refs',{}).get('nextcloud')==same
+        already_current=vendor_baselines(i,release or {},{'nextcloud':mapping['nextcloud']}).get('nextcloud')==same
         mapping['nextcloud']='docker.io/library/nextcloud:'+nextcloud_channel(current,latest[0],already_current)
     return mapping
 def vendor_check(key,names,release,i):
@@ -230,8 +261,8 @@ def vendor_check(key,names,release,i):
     try:
         mapping=matched_vendor_tags(vendor_selection(names,key),i,release)
         refs={k:remote_vendor_ref(v) for k,v in mapping.items()}
-        previous=release.get('upstream_image_refs',{})
-        state='current' if all(previous.get(k)==v for k,v in refs.items()) else 'available'
+        previous=vendor_baselines(i,release,mapping)
+        state='unknown' if set(previous)!=set(refs) else 'current' if all(previous[k]==v for k,v in refs.items()) else 'available'
         return {'vendor_state':state,'vendor_candidates':refs}
     except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
         return {'vendor_state':'unknown','vendor_candidates':{}}

@@ -3,6 +3,28 @@ import importlib.util,json,os,tempfile,threading,unittest,urllib.request
 from pathlib import Path
 from unittest.mock import patch
 class Tests(unittest.TestCase):
+    def test_probe_rejects_http_404_and_unready_nextcloud(self):
+        import ast
+        from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+        source=Path(__file__).resolve().parents[1]/'deploy/dashboard/server.py'
+        tree=ast.parse(source.read_text())
+        nodes=[n for n in tree.body if isinstance(n,(ast.ClassDef,ast.FunctionDef)) and n.name in ('NoProbeRedirect','probe')]
+        ns={'urllib':urllib,'json':json}
+        exec(compile(ast.Module(body=nodes,type_ignores=[]),str(source),'exec'),ns)
+        class Handler(BaseHTTPRequestHandler):
+            code=200;body=b'{}'
+            def do_GET(self):
+                self.send_response(self.code);self.end_headers();self.wfile.write(self.body)
+            def log_message(self,*_):pass
+        server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
+        t=threading.Thread(target=server.serve_forever,daemon=True);t.start()
+        try:
+            url=f'http://127.0.0.1:{server.server_port}/status.php'
+            for code,body,app,expected in [(404,{},'movies','unavailable'),(401,{},'movies','reachable'),(200,{'installed':True,'maintenance':True,'needsDbUpgrade':False},'files','unavailable'),(200,{'installed':True,'maintenance':False,'needsDbUpgrade':True},'files','unavailable'),(200,{'installed':True,'maintenance':False,'needsDbUpgrade':False},'files','reachable')]:
+                Handler.code=code;Handler.body=json.dumps(body).encode()
+                self.assertEqual(ns['probe']({'id':app,'probe':url})['state'],expected)
+        finally:server.shutdown();server.server_close();t.join()
+
     def test_monitor_summary_available_without_health_snapshot(self):
         source=Path(__file__).resolve().parents[1]/'deploy/dashboard/server.py'
         with tempfile.TemporaryDirectory() as tmp:

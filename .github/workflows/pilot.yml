@@ -216,6 +216,7 @@ jobs:
           command -v ffmpeg || (bash scripts/ci-ubuntu-packages.sh ffmpeg)
           mkdir -p /tmp/jobbi-library /tmp/jobbi-library-backups
           python3 scripts/install.py --name source --data-root /tmp/jobbi-library --base-port 18600 --apps music,photos
+          (cd /tmp/jobbi-library/source/sources/navidrome/jobbi-music && node --test tests/player-recovery.test.js tests/player-math.test.js)
           python3 scripts/test-library-pilot.py /tmp/jobbi-library/source
           bash scripts/backup.sh /tmp/jobbi-library/source /tmp/jobbi-library-backups
           BACKUP="$(find /tmp/jobbi-library-backups -mindepth 1 -maxdepth 1 -type d | head -1)"
@@ -318,6 +319,8 @@ jobs:
             --from-commit "$previous" --to-commit "$GITHUB_SHA" --name trial --base-port 19400 --minimum-free-gib 1 --prepare
           bash scripts/ctl.sh /tmp/jobbi-office/trial up -d
           JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/trial python3 scripts/test-files-pilot.py
+          python3 scripts/nextcloud-maintenance.py /tmp/jobbi-office/trial
+          test "$(bash scripts/ctl.sh /tmp/jobbi-office/trial exec -T -u www-data nextcloud php occ config:app:get core backgroundjobs_mode)" = cron
           # Verify the exact original instance still works after an isolated migration.
           JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/source python3 scripts/test-files-pilot.py --check-original
       - if: failure()

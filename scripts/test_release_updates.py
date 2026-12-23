@@ -5,6 +5,12 @@ import release_updates as m
 def manifest():
     return {'schema':1,'tag':'jobbi-home-v1.2.3','compatible':[{'aio_commit':'a'*40,'customer_patch_version':5,'source_pins':{}}],'images':{'dashboard':'ghcr.io/b3njaram/jobbi-dashboard@sha256:'+'b'*64,'uptime-kuma':'ghcr.io/b3njaram/jobbi-uptime-kuma@sha256:'+'c'*64}}
 class UpdateTests(unittest.TestCase):
+    def test_feed_selects_newest_stable_application_package_not_iso(self):
+        def item(tag,draft=False,pre=False):
+            return {'tag_name':tag,'draft':draft,'prerelease':pre,'assets':[{'name':m.ASSET,'state':'uploaded'}]}
+        rows=[item('home-mobile-12-1'),item('jobbi-home-v1.2.10'),item('jobbi-home-v1.3.0',draft=True),item('jobbi-home-v1.2.9'),item('jobbi-home-v2.0.0',pre=True),item('jobbi-home-v1.0.0')]
+        self.assertEqual(m.select_app_release(rows)['tag_name'],'jobbi-home-v1.2.10')
+        self.assertIsNone(m.select_app_release([item('iso-rc')]))
     def test_validate_exact_digests_and_version(self):
         data=manifest();self.assertEqual(m.validate_manifest(data,data['tag']),data)
         for ref in ('ghcr.io/b3njaram/dashboard:latest','evil.example/foo@sha256:'+'a'*64,'https://ghcr.io/foo@sha256:'+'a'*64):
@@ -84,6 +90,15 @@ class UpdateTests(unittest.TestCase):
             matching=m.matched_vendor_tags(m.VENDOR_IMAGES['photos'])
             self.assertTrue(all(x.endswith(':v3.4.3') and m.vendor_tag_allowed(x) for x in matching.values()))
         self.assertFalse(m.vendor_tag_allowed('ghcr.io/evil/immich-server:v3.4.3'))
+    def test_vendor_check_uses_frozen_base_and_never_guesses(self):
+        repo='docker.io/vikunja/vikunja';digest='sha256:'+'e'*64;ref=repo+'@'+digest
+        config={'services':{'vikunja':{'image':'vikunja/vikunja:2.8.0@'+digest}}}
+        with patch.object(m.cutover,'out',return_value=json.dumps(config)),patch.object(m,'remote_vendor_ref',return_value=ref),patch.object(m,'platform_ref',return_value=ref):
+            self.assertEqual(m.vendor_check('tasks',{'vikunja'},{},Path('/fixture'))['vendor_state'],'current')
+            config['services']['vikunja']['image']='ghcr.io/jobbi/vikunja@'+digest
+            with patch.object(m.cutover,'out',return_value=json.dumps(config)):
+                self.assertEqual(m.vendor_check('tasks',{'vikunja'},{},Path('/fixture'))['vendor_state'],'unknown')
+
     def test_nextcloud_updates_one_major_at_a_time(self):
         self.assertEqual(m.nextcloud_channel(33,35,False),'33-apache')
         self.assertEqual(m.nextcloud_channel(33,35,True),'34-apache')

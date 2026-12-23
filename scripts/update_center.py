@@ -1,9 +1,8 @@
 """One-click owner updates and host-local monthly discovery.
 
-The schedule is independent of browser sessions. It checks only; installation
-is a deliberate one-click action. An approved release uses the existing
-transactional migration path. Without a release, the refresh path uses only
-the frozen source recipes and immutable image references already installed.
+The schedule is independent of browser sessions. Installation can be opted in
+or started with one click. An approved release uses the existing transactional
+migration path; no available release means no unnecessary restart.
 """
 import contextlib
 import json
@@ -75,10 +74,17 @@ def running_rows(i):
 
 
 def source_versions(i, names):
-    pins = json.loads((i/'release.json').read_text())['source_pins']
+    release = json.loads((i/'release.json').read_text())
+    pins = release['source_pins']
     result = []
     for repo, services in SOURCES.items():
         if repo not in pins or not set(services) & names:
+            continue
+        # Source pins identify the frozen installation recipe. Once every
+        # running service for this source is package-managed, its image
+        # version (not the old checkout) determines whether it is current.
+        running=set(services)&names
+        if all(releases.installed_tag(release,s) for s in running):
             continue
         pin = pins[repo]
         latest = None
@@ -224,7 +230,7 @@ def refresh_running(anchor):
 
 
 def update_all(anchor, destination):
-    """One owner click; choose the reviewed release, or refresh installed pins.
+    """One owner click; install a reviewed newer release, or report why none is available.
     Never fall back silently to unreviewed vendor migrations.
     """
     if releases.pending(anchor):
@@ -242,7 +248,11 @@ def update_all(anchor, destination):
         if p['state'] not in ('current', 'no_release'):
             releases.write_job(anchor, p['state'], m['tag'])
             return releases.job(anchor)
-    return refresh_running(anchor)
+    # Rebuilding immutable pins is maintenance, not an update. Avoid
+    # needless downtime and disk usage while the release feed has no
+    # compatible newer package.
+    releases.write_job(anchor,'current' if m else 'awaiting_release', m['tag'] if m else None)
+    return releases.job(anchor)
 
 
 def launch(anchor, destination):

@@ -21,10 +21,10 @@ from music_stats_storage import initialize as initialize_music_stats
 ROOT=Path(__file__).resolve().parents[1]
 PREVIOUS_MUSIC_PIN='aa8c8083e33ce24236c38558c71a556e4910299f'
 PREVIOUS_MOVIES_PIN='13d6790c7aedac82930e1f09d372a4c72d84c6e0'
-PREVIOUS_PINS={'navidrome':PREVIOUS_MUSIC_PIN,'movies':PREVIOUS_MOVIES_PIN}
+PREVIOUS_PINS={'navidrome':{PREVIOUS_MUSIC_PIN,'b3b335ce46be42b0721aa72c262ced4b503adc6a'},'movies':{PREVIOUS_MOVIES_PIN,'a11d9f63f0b5384434a774e8aa0039e6e07670bf'}}
 
 def compatible_pins(pins,version):
-    return all(PINS.get(k)==v or (k in PREVIOUS_PINS and v==PREVIOUS_PINS[k] and version==8)
+    return all(PINS.get(k)==v or (k in PREVIOUS_PINS and v in PREVIOUS_PINS[k] and version==8)
                for k,v in pins.items())
 
 def migrate_sources(target,release):
@@ -33,7 +33,7 @@ def migrate_sources(target,release):
     if not compatible_pins(pins,previous):raise ValueError('Unreviewed source migration')
     updated=set()
     for repo,old in PREVIOUS_PINS.items():
-        if pins.get(repo)!=old:continue
+        if pins.get(repo) not in old:continue
         source=target/'sources'/repo
         # Only the stopped restored candidate, never the live source.
         oldmask=os.umask(0o022)
