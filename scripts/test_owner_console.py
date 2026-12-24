@@ -55,6 +55,17 @@ class OwnerSessionTests(unittest.TestCase):
         self.sessions.logout(token)
         with self.assertRaises(AuthError):self.sessions.info(token)
 
+    def test_legacy_random_code_migrates_without_reset(self):
+        import hashlib,json
+        from owner_auth import record
+        p=self.i/'.owner-console.json'
+        p.write_text(json.dumps({'sha256':hashlib.sha256(self.code.encode()).hexdigest()}))
+        self.assertTrue(self.sessions.login('owner',self.code)['setup_required'])
+        row=record(self.i)
+        self.assertTrue(row['bootstrap']);self.assertNotIn('sha256',row)
+        self.assertEqual(len(row['salt']),32)
+        self.assertTrue(self.sessions.login('propietario',self.code)['setup_required'])
+
     def test_spanish_initial_username_only_until_rotation(self):
         from owner_auth import AuthError
         initial=self.sessions.login('propietario',self.code)

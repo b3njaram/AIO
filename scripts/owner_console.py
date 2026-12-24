@@ -23,13 +23,13 @@ def create_code(i):
     p=i/KEYFILE
     if p.exists() or p.is_symlink():raise ValueError('Owner code already configured')
     token=secrets.token_urlsafe(32)
-    atomic_write(p,json.dumps({'sha256':hashlib.sha256(token.encode()).hexdigest()}).encode(),0o600)
+    atomic_write(p,json.dumps(owner_auth.bootstrap_record(token)).encode(),0o600)
     return token
 def reset_code(i):
     # Local original OS operator only; never reachable from the HTTP API.
     environment(i);owner_auth.record(i)
     token=secrets.token_urlsafe(32)
-    atomic_write(i/KEYFILE,json.dumps({'sha256':hashlib.sha256(token.encode()).hexdigest()}).encode(),0o600)
+    atomic_write(i/KEYFILE,json.dumps(owner_auth.bootstrap_record(token)).encode(),0o600)
     return token
 def valid_token(i,token):
     # Legacy bootstrap code is never an API bearer credential.

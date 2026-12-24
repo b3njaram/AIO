@@ -9,6 +9,7 @@ class MusicUpgrade(unittest.TestCase):
         self.assertFalse(m.compatible_pins({'navidrome':'a'*40},8))
         self.assertFalse(m.compatible_pins({'navidrome':m.PREVIOUS_MUSIC_PIN},7))
         self.assertTrue(m.compatible_pins(m.PINS,8))
+        self.assertTrue(m.compatible_pins({'movies':'d92fa62a3acffafa952a8af56b614a05571e1079'},8))
         self.assertTrue(m.compatible_pins({'navidrome':'b3b335ce46be42b0721aa72c262ced4b503adc6a','movies':'a11d9f63f0b5384434a774e8aa0039e6e07670bf'},8))
         self.assertFalse(m.compatible_pins({'navidrome':'b3b335ce46be42b0721aa72c262ced4b503adc6a'},7))
         self.assertTrue(m.compatible_pins({'movies':m.PREVIOUS_MOVIES_PIN},8))

@@ -20,6 +20,9 @@ def record(instance):
         d=json.load(inp)
     if not isinstance(d,dict):raise ValueError('Invalid owner credential')
     if set(d)=={'sha256'} and isinstance(d['sha256'],str) and re.fullmatch('[a-f0-9]{64}',d['sha256']):return d
+    if (set(d)=={'bootstrap','salt','hash','rounds'} and d['bootstrap'] is True
+        and d['rounds']==ROUNDS and isinstance(d['salt'],str) and re.fullmatch('[a-f0-9]{32}',d['salt'])
+        and isinstance(d['hash'],str) and re.fullmatch('[a-f0-9]{64}',d['hash'])):return d
     if (set(d)=={'username','salt','hash','rounds'} and isinstance(d['username'],str)
         and USERNAME.fullmatch(d['username']) and d['rounds']==ROUNDS
         and isinstance(d['salt'],str) and re.fullmatch('[a-f0-9]{32}',d['salt'])
@@ -27,14 +30,17 @@ def record(instance):
     raise ValueError('Invalid owner credential')
 
 def username(d):return d.get('username','owner')
-def bootstrap(d):return 'sha256' in d
+def bootstrap(d):return 'sha256' in d or d.get('bootstrap') is True
 def revision(d):return hashlib.sha256(json.dumps(d,sort_keys=True).encode()).hexdigest()
 def derive(password,salt):
     return hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),ROUNDS).hex()
 def verify(d,user,password):
     if not isinstance(user,str) or not isinstance(password,str) or len(password)>128 or len(user)>40:return False
-    if bootstrap(d):
-        expected=d['sha256'];actual=hashlib.sha256(password.encode()).hexdigest()
+    if 'sha256' in d:
+        # Existing bootstrap credentials were randomly generated 256-bit
+        # tokens, never human passwords. Preserve them until the first login.
+        if not TOKEN.fullmatch(password):return False
+        expected=d['sha256'];actual=legacy_token_digest(password)
     else:
         expected=d['hash'];actual=derive(password,d['salt'])
     matches_user=hmac.compare_digest(username(d).encode(),user.encode())
@@ -42,6 +48,15 @@ def verify(d,user,password):
     # Named owner accounts remain exact and are never silently renamed.
     if bootstrap(d):matches_user=matches_user or hmac.compare_digest(b'propietario',user.encode())
     return hmac.compare_digest(expected,actual) and matches_user
+
+def legacy_token_digest(token):
+    if not TOKEN.fullmatch(token):raise ValueError('Invalid bootstrap token')
+    return hashlib.sha256(token.encode()).hexdigest()
+
+def bootstrap_record(token):
+    if not TOKEN.fullmatch(token):raise ValueError('Invalid bootstrap token')
+    salt=secrets.token_hex(16)
+    return {'bootstrap':True,'salt':salt,'hash':derive(token,salt),'rounds':ROUNDS}
 
 def new_record(user,password):
     if not isinstance(user,str) or not USERNAME.fullmatch(user):raise ValueError('Choose a username of 3–40 letters, digits, dots, underscores or hyphens')
@@ -72,6 +87,11 @@ class Sessions:
             if not verify(d,user,password):
                 self.failures.append(now);raise AuthError('Incorrect username or password')
             self.failures.clear()
+            if 'sha256' in d:
+                # Re-key the legacy randomly generated code before issuing
+                # a session; the owner still must choose personal credentials.
+                d=bootstrap_record(password)
+                atomic_write(self.instance/KEYFILE,json.dumps(d).encode(),0o600)
             self._prune(now,revision(d))
             return self._issue(d,now)
     def _get(self,token):

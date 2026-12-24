@@ -21,7 +21,7 @@ from music_stats_storage import initialize as initialize_music_stats
 ROOT=Path(__file__).resolve().parents[1]
 PREVIOUS_MUSIC_PIN='aa8c8083e33ce24236c38558c71a556e4910299f'
 PREVIOUS_MOVIES_PIN='13d6790c7aedac82930e1f09d372a4c72d84c6e0'
-PREVIOUS_PINS={'navidrome':{PREVIOUS_MUSIC_PIN,'b3b335ce46be42b0721aa72c262ced4b503adc6a'},'movies':{PREVIOUS_MOVIES_PIN,'a11d9f63f0b5384434a774e8aa0039e6e07670bf'}}
+PREVIOUS_PINS={'navidrome':{PREVIOUS_MUSIC_PIN,'b3b335ce46be42b0721aa72c262ced4b503adc6a'},'movies':{PREVIOUS_MOVIES_PIN,'a11d9f63f0b5384434a774e8aa0039e6e07670bf','d92fa62a3acffafa952a8af56b614a05571e1079'}}
 
 def compatible_pins(pins,version):
     return all(PINS.get(k)==v or (k in PREVIOUS_PINS and v in PREVIOUS_PINS[k] and version==8)

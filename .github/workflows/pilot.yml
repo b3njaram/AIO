@@ -319,7 +319,17 @@ jobs:
             --from-commit "$previous" --to-commit "$GITHUB_SHA" --name trial --base-port 19400 --minimum-free-gib 1 --prepare
           bash scripts/ctl.sh /tmp/jobbi-office/trial up -d
           JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/trial python3 scripts/test-files-pilot.py
-          python3 scripts/nextcloud-maintenance.py /tmp/jobbi-office/trial
+          # WebDAV can accept traffic before the Docker health check has
+          # marked the restored container healthy. Respect the maintenance
+          # guard, and require a real completed cron run before asserting mode.
+          cron_ready=false
+          for attempt in $(seq 1 24); do
+            result="$(python3 scripts/nextcloud-maintenance.py /tmp/jobbi-office/trial)"
+            printf '%s\n' "$result"
+            if test "$result" = complete; then cron_ready=true; break; fi
+            sleep 5
+          done
+          test "$cron_ready" = true
           test "$(bash scripts/ctl.sh /tmp/jobbi-office/trial exec -T -u www-data nextcloud php occ config:app:get core backgroundjobs_mode)" = cron
           # Verify the exact original instance still works after an isolated migration.
           JOBBI_PILOT_INSTANCE=/tmp/jobbi-office/source python3 scripts/test-files-pilot.py --check-original

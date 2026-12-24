@@ -89,14 +89,45 @@ def failure(e,data):
         secret=request.get(k)
         if isinstance(secret,str) and secret:message=message.replace(secret,'[redacted]')
     return 'Maintenance stopped: '+message+'; inspect Owner Tools and the saved transaction state.'
+def read_only_report(data):
+    # The foreground CLI never needs arbitrary owner-console actions such
+    # as retrieving provider credentials. Select only fixed status queries.
+    if data=={'action':'technician-status'}:
+        result=worker({'action':'technician-status'})
+    elif data=={'action':'updates','request':{'action':'check'}}:
+        result=worker({'action':'updates','request':{'action':'check'}})
+    else:
+        raise ValueError('Only status and update checks are available in the foreground')
+    return public_report(result)
+
+def public_report(value):
+    """Project diagnostics onto non-credential status fields, not raw API results."""
+    fields={'recovery','updates','host','ssh','storage','services','groups','sources','plan',
+            'job','cutover','redundancy','state','phase','status','configured','pending',
+            'running','operation_running','trust_configured','package_available','total_bytes',
+            'free_bytes','expected','missing','level','sync_action','filesystem','id',
+            'installed','latest','newer','available','enabled','disabled','uninstalled','listed',
+            'vendor_state','account','last_attempt','last_success','tag','version','route_pending',
+            'config_pending','provider_pending'}
+    if isinstance(value,dict):
+        return {k:public_report(v) for k,v in value.items() if k in fields}
+    if isinstance(value,list):
+        return [public_report(v) for v in value]
+    if isinstance(value,(bool,int,float)) or value is None:return value
+    # Strings in error/detail fields could contain credentials or URLs.
+    # Keep only short enum-like status and exact revision/version identifiers.
+    if isinstance(value,str) and re.fullmatch(r'(?:[a-z][a-z0-9_-]{0,30}|[0-9a-f]{40}|v?[0-9]+(?:\.[0-9]+){1,3}|jobbi-home-v[0-9]+(?:\.[0-9]+){2})',value):
+        return value
+    return '[see Owner Tools]'
+
 def main():
     if sys.argv[1:]==['--preflight']:preflight();return
     if sys.argv[1:]==['--worker']:
         # The root dispatcher switches to the original appliance operator.
         if os.geteuid()==0:raise ValueError('Original operator required')
         data=json.load(sys.stdin)
-        try:print(json.dumps(worker(data),indent=2))
-        except (OSError,ValueError,KeyError,subprocess.SubprocessError) as e:sys.exit(failure(e,data))
+        try:print(json.dumps(read_only_report(data),indent=2))
+        except (OSError,ValueError,KeyError,subprocess.SubprocessError):sys.exit('Status request stopped. Inspect Owner Tools for details.')
         return
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('command',choices=('install-cli','status','check-updates','app-update','vendor-update','resume-update','backup','rollback-cutover','resume-backup','recover-route','recover-config','network-try','registry-login','registry-logout','github-login','github-logout',*ACTIONS))

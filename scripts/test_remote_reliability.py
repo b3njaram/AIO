@@ -60,6 +60,14 @@ class Reliability(unittest.TestCase):
         args=argparse.Namespace(command='app-update',tag='jobbi-home-v1.2.3',group='photos')
         self.assertEqual(technician.request(args),{'action':'updates','request':{'action':'apply','tag':'jobbi-home-v1.2.3','group':'photos','consent':True}})
         self.assertEqual(technician.request(argparse.Namespace(command='resume-backup')),{'action':'technician-resume-backup'})
+    def test_foreground_status_never_dispatches_credentials_or_prints_tokens(self):
+        with patch.object(technician,'worker',return_value={'state':'active','password':'secret','token':'private','services':[{'id':'movies','installed':True,'api_key':'secret'}]}) as worker:
+            with self.assertRaises(ValueError):
+                technician.read_only_report({'action':'soulseek'})
+            worker.assert_not_called()
+            self.assertEqual(technician.read_only_report({'action':'technician-status'}),{'state':'active','services':[{'id':'movies','installed':True}]})
+            worker.assert_called_once_with({'action':'technician-status'})
+
     def test_github_credentials_only_for_exact_jobbi_paths(self):
         from contextlib import redirect_stdout
         for host,path,expected in [('github.com','b3njaram/movies.git',True),('github.com','other/movies.git',False),('evil.example','b3njaram/AIO.git',False)]:
