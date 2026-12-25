@@ -3,7 +3,7 @@
 import os,pwd,re,stat,sys,tempfile,urllib.request
 from pathlib import Path
 
-REPOS={'b3njaram/AIO','b3njaram/navidrome','b3njaram/movies'}
+REPOS={'b3njaram/AIO','b3njaram/navidrome','b3njaram/jobbi-music','b3njaram/movies'}
 FILE='github-read-token'
 def token_path():
     return Path(pwd.getpwuid(os.getuid()).pw_dir)/'.config/jobbi'/FILE

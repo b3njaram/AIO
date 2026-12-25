@@ -20,7 +20,7 @@ from service_retained import ID, image_id, verify_storage
 
 # service, instance dotenv key, native environment key, default, allowed values
 PREFERENCES={
-    'music':('navidrome','JOBBI_MUSIC_SCAN_SCHEDULE','ND_SCANNER_SCHEDULE','1h',('15m','1h','6h','24h')),
+    'music':('navidrome','JOBBI_MUSIC_SCAN_SCHEDULE','ND_SCANNER_SCHEDULE','@every 5m',('@every 5m','15m','1h','6h','24h')),
     'photos':('immich-server','JOBBI_PHOTO_LOG_LEVEL','IMMICH_LOG_LEVEL','log',('log','warn','error')),
     'passwords':('vaultwarden','JOBBI_VAULT_DISABLE_ICONS','DISABLE_ICON_DOWNLOAD','false',('false','true')),
     'tasks':('vikunja','JOBBI_TASK_PAGE_LIMIT','VIKUNJA_SERVICE_MAXITEMSPERPAGE','50',('50','100','200')),
@@ -50,7 +50,12 @@ def recipe(i,group):
     # Older frozen releases must not be silently modified or upgraded here.
     source=read_record(i/'deployment'/'compose.yaml',limit=1024*1024).decode()
     if source.count(native+': "${'+key+':-'+default+'}"')!=1:
-        raise ValueError('Preference requires a compatible reviewed frozen release')
+        # Existing installations retain the reviewed older default and remain
+        # configurable; only fresh installations use the faster fallback.
+        if group=='music' and source.count(native+': "${'+key+':-1h}"')==1:
+            default='1h'
+        else:
+            raise ValueError('Preference requires a compatible reviewed frozen release')
     return service,key,native,default,options
 
 

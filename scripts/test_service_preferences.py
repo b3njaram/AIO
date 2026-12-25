@@ -15,6 +15,10 @@ class PreferencesTests(unittest.TestCase):
             with self.assertRaises(ValueError):pref.recipe(i,'music')
             f.write_text('ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-1h}"')
             self.assertEqual(pref.recipe(i,'music')[0],'navidrome')
+            self.assertEqual(pref.recipe(i,'music')[3],'1h')
+            f.write_text('ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-@every 5m}"')
+            self.assertEqual(pref.recipe(i,'music')[3],'@every 5m')
+            self.assertIn('@every 5m',pref.recipe(i,'music')[4])
             for x in ['0','${PASSWORD}','1h\nSECRET=test',{},None]:
                 with self.assertRaises(ValueError):pref.configure(i,'music',x)
             with self.assertRaises(ValueError):pref.select('dashboard','1h')

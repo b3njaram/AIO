@@ -41,7 +41,7 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['ios']['version'],'1.3.1')
         install=ast.parse((SERVER.parents[2]/'scripts/install.py').read_text())
         pins=next(ast.literal_eval(n.value) for n in install.body if isinstance(n,ast.Assign) and any(isinstance(k,ast.Name) and k.id=='PINS' for k in n.targets))
-        self.assertEqual(pins['navidrome'],'9d4a181302e983e2b8ee098ee5f5a207b9804f74')
+        self.assertEqual(pins['navidrome'],'59915edd65e85aa6173d30a5890c0c2f4077a624')
     def test_permanent_removal_mobile_release(self):
         current=release(5,1)
         for asset in current['assets']:
@@ -52,6 +52,19 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['tag'],'home-mobile-5-1')
         self.assertEqual(result['android']['version'],'2.1.1')
         self.assertEqual(result['ios']['version'],'1.3.2')
+    def test_current_import_and_session_mobile_release(self):
+        current=release(8,1)
+        for asset in current['assets']:
+            old=asset['name']
+            asset['name']=old.replace('2.0.2','2.1.2').replace('1.2.1','1.3.3')
+            asset['browser_download_url']=asset['browser_download_url'].replace(old,asset['name'])
+        result=selector()([release(5,1),current])
+        self.assertEqual(result['tag'],'home-mobile-8-1')
+        self.assertEqual(result['android']['version'],'2.1.2')
+        self.assertEqual(result['ios']['version'],'1.3.3')
+        install=ast.parse((SERVER.parents[2]/'scripts/install.py').read_text())
+        pins=next(ast.literal_eval(n.value) for n in install.body if isinstance(n,ast.Assign) and any(isinstance(k,ast.Name) and k.id=='PINS' for k in n.targets))
+        self.assertEqual(pins['movies'],'904c64d33bcb33a021b15d009d0f237902f54155')
     def test_untrusted_or_unpublished_assets_excluded(self):
         bad=release(14);bad['assets'][0]['browser_download_url']='https://evil.example/app.apk'
         draft=release(20);draft['draft']=True

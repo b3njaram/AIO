@@ -89,7 +89,7 @@ def source_versions(i, names):
         pin = pins[repo]
         latest = None
         try:
-            remote = subprocess.check_output(['git', 'ls-remote', 'https://github.com/b3njaram/'+repo+'.git', 'HEAD'],
+            remote = subprocess.check_output(['git', 'ls-remote', 'https://github.com/b3njaram/'+('jobbi-music' if repo=='navidrome' else repo)+'.git', 'HEAD'],
                                              text=True, stderr=subprocess.DEVNULL, timeout=20)
             value = remote.strip().split()
             if len(value) == 2 and value[1] == 'HEAD' and re.fullmatch('[a-f0-9]{40}', value[0]):

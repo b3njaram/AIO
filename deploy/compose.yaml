@@ -25,7 +25,8 @@ services:
     security_opt: [no-new-privileges:true]
     restart: unless-stopped
     environment:
-      ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-1h}"
+      ND_SCANNER_ENABLED: "true"
+      ND_SCANNER_SCHEDULE: "${JOBBI_MUSIC_SCAN_SCHEDULE:-@every 5m}"
       ND_SCANNER_WATCHERWAIT: "10s"
     volumes:
       - ${INSTANCE_DIR}/data/navidrome:/data

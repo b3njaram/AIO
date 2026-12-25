@@ -7,7 +7,7 @@ from task_storage import initialize as initialize_task_storage
 from music_stats_storage import initialize as initialize_music_stats
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
-PINS={'navidrome':'9d4a181302e983e2b8ee098ee5f5a207b9804f74','movies':'904c64d33bcb33a021b15d009d0f237902f54155'}
+PINS={'navidrome':'59915edd65e85aa6173d30a5890c0c2f4077a624','movies':'904c64d33bcb33a021b15d009d0f237902f54155'}
 DEFAULT='music,movies,photos,files,passwords,tasks,monitor,remote'
 PORTS={'DASH_PORT':0,'MUSIC_PORT':1,'NAV_PORT':2,'MOVIE_PORT':3,'PROWLARR_PORT':4,'PHOTO_PORT':5,'CLOUD_PORT':6,'VAULT_PORT':7,'TASK_PORT':8,'DNS_WEB_PORT':9,'MONITOR_PORT':10}
 APPS={
@@ -174,7 +174,7 @@ def main():
                     extract_source(bundle/'kit'/(repo+'-source.tar.gz'),target)
                 else:
                     run('git','init',str(target))
-                    run('git','-C',str(target),'remote','add','origin','https://github.com/b3njaram/'+repo+'.git')
+                    run('git','-C',str(target),'remote','add','origin','https://github.com/b3njaram/'+('jobbi-music' if repo=='navidrome' else repo)+'.git')
                     run_network(['git','-C',str(target),'fetch','--depth=1','origin',PINS[repo]],phase='fetching '+repo,on_retry=lambda msg:progress(instance,msg))
                     run('git','-C',str(target),'checkout','--detach','FETCH_HEAD')
                 apply(instance,repo)
@@ -197,7 +197,7 @@ def main():
          'INSTANCE_DIR':str(instance),'BIND_IP':a.bind,'TZ':a.tz,'OWNER_UID':str(os.getuid()),'OWNER_GID':str(os.getgid()),
          'MUSIC_ADMIN':a.music_admin,'MUSIC_HTTPS':'false','MOVIE_HTTPS':'false','VAULT_DOMAIN':a.vault_url or 'http://'+a.bind+':'+str(ports['VAULT_PORT']),
          'TASK_REGISTRATION':'false','TASK_URL':a.task_url or 'http://'+a.bind+':'+str(ports['TASK_PORT'])+'/','PROWLARR_API_KEY':'','TMDB_API_KEY':''}
-    env.update(JOBBI_MUSIC_SCAN_SCHEDULE='1h',JOBBI_PHOTO_LOG_LEVEL='log',
+    env.update(JOBBI_MUSIC_SCAN_SCHEDULE='@every 5m',JOBBI_PHOTO_LOG_LEVEL='log',
                JOBBI_VAULT_DISABLE_ICONS='false',JOBBI_TASK_PAGE_LIMIT='50',JOBBI_MONITOR_LOG_FORMAT='text')
     for k in ('MUSIC_DB_PASSWORD','MUSIC_QUARANTINE_SECRET','MOVIE_SECRET','IMMICH_DB_PASSWORD','CLOUD_DB_PASSWORD','VAULT_ADMIN_TOKEN','TASK_SECRET','TASK_DB_PASSWORD','DNS_PASSWORD'):
         env[k]=secrets.token_hex(32)

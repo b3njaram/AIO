@@ -182,7 +182,7 @@ def main():
                 extract_source(kit/(repo+'-source.tar.gz'),folder)
             else:
                 run('git','init',str(folder))
-                run('git','-C',str(folder),'remote','add','origin','https://github.com/b3njaram/'+repo+'.git')
+                run('git','-C',str(folder),'remote','add','origin','https://github.com/b3njaram/'+('jobbi-music' if repo=='navidrome' else repo)+'.git')
                 run('git','-C',str(folder),'fetch','--depth=1','origin',sha)
                 run('git','-C',str(folder),'checkout','--detach','FETCH_HEAD')
             if version:apply(dest,repo,version)

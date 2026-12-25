@@ -324,9 +324,12 @@ jobs:
           # guard, and require a real completed cron run before asserting mode.
           cron_ready=false
           for attempt in $(seq 1 24); do
-            result="$(python3 scripts/nextcloud-maintenance.py /tmp/jobbi-office/trial)"
-            printf '%s\n' "$result"
-            if test "$result" = complete; then cron_ready=true; break; fi
+            if result="$(python3 scripts/nextcloud-maintenance.py /tmp/jobbi-office/trial)"; then
+              printf '%s\n' "$result"
+              if test "$result" = complete; then cron_ready=true; break; fi
+            else
+              echo "Nextcloud maintenance attempt $attempt failed; retrying within qualification deadline"
+            fi
             sleep 5
           done
           test "$cron_ready" = true
@@ -456,6 +459,14 @@ jobs:
           sudo mount -t tmpfs -o "size=2G,uid=$(id -u),gid=$(id -g),mode=0700" tmpfs /tmp/jobbi-upgrade-backups
           old=de0b98be2b2456dc98f29ca65a90e8c91946e6c5
           git worktree add --detach /tmp/jobbi-old-checkout "$old"
+          # The historical install predates bounded registry retries. Warm only
+          # its existing image reference, and still fail if the pull cannot succeed.
+          registry_ready=false
+          for delay in 0 10 30; do
+            sleep "$delay"
+            if timeout 120 docker pull louislam/uptime-kuma:2; then registry_ready=true; break; fi
+          done
+          test "$registry_ready" = true
           python3 /tmp/jobbi-old-checkout/scripts/install.py --name original --data-root /tmp/jobbi-upgrade --base-port 19200 --apps monitor
           args=(/tmp/jobbi-upgrade/original /tmp/jobbi-upgrade-backups --from-commit "$old" --to-commit "$(git rev-parse HEAD)" --name trial --base-port 19300 --minimum-free-gib 1)
           python3 scripts/schedule-backups.py /tmp/jobbi-upgrade/original /tmp/jobbi-upgrade-backups --hour 4 --minimum-free-gib 1 --failure-unit notify-owner.service > /tmp/jobbi-schedule-preview

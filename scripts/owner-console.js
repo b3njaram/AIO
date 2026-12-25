@@ -23,7 +23,7 @@ const fleetOperationLabels={
 };
 const standingFleetOperations=['backup','diagnostics','service-events','check-updates','host-status','host-verify'];
 const appPreferences={
- music:{label:['Catalog scan schedule','Frecuencia de escaneo del catálogo'],options:[['15m','Every 15 minutes','Cada 15 minutos'],['1h','Hourly','Cada hora'],['6h','Every 6 hours','Cada 6 horas'],['24h','Daily','Diario']]},
+ music:{label:['Catalog scan schedule','Frecuencia de escaneo del catálogo'],options:[['@every 5m','Every 5 minutes','Cada 5 minutos'],['15m','Every 15 minutes','Cada 15 minutos'],['1h','Hourly','Cada hora'],['6h','Every 6 hours','Cada 6 horas'],['24h','Daily','Diario']]},
  photos:{label:['Photo server log level','Nivel de registros del servidor de fotos'],options:[['log','Normal','Normal'],['warn','Warnings and errors','Advertencias y errores'],['error','Errors only','Solo errores']]},
  passwords:{label:['Server website icon downloads','Descarga de iconos web en el servidor'],options:[['false','Allow icon downloads','Permitir descargas'],['true','Disable downloads (privacy)','Desactivar descargas (privacidad)']]},
  tasks:{label:['Maximum task API page size','Máximo de elementos por página de API de tareas'],options:[['50','50','50'],['100','100','100'],['200','200','200']]},
@@ -877,7 +877,7 @@ $('serviceAppPreference').onsubmit=e=>{
  lifecycleOperation('configure-app-preference',{value:$('serviceAppPreferenceValue').value});
 };
 const appSettingLabels={
- catalog_scan_hourly:['Hourly library scan','Escaneo de biblioteca cada hora'],
+ catalog_scan_automatic:['Automatic library scanning','Escaneo automático de biblioteca'],
  native_account_management_closed:['Alternate account management closed','Gestión alternativa de cuentas cerrada'],
  soulseek_connected:['Soulseek integration configured','Integración Soulseek configurada'],
  invidious_connected:['Invidious integration configured','Integración Invidious configurada'],

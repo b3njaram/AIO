@@ -369,7 +369,7 @@ def prepare_source(i, group, pin):
         subprocess.run(['git', 'init', str(target)], check=True,
                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=30, umask=0o022)
         subprocess.run(['git', '-C', str(target), 'remote', 'add', 'origin',
-                        'https://github.com/b3njaram/' + repo + '.git'],
+                        'https://github.com/b3njaram/' + ('jobbi-music' if repo=='navidrome' else repo) + '.git'],
                        check=True, timeout=30, umask=0o022)
         from update_credentials import read_token,git_args
         git=git_args() if read_token() else ['git']
