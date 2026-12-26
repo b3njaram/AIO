@@ -201,6 +201,14 @@ def permitted_origins(port, extra=()):
         origins.add(value)
     return {urlsplit(o).netloc: {x for x in origins if urlsplit(x).netloc==urlsplit(o).netloc} for o in origins}
 
+def fleet_origin(value):
+    """Optional exact private Fleet origin for links from another browser hostname."""
+    if not value:return ''
+    if urlsplit(value).port!=8795:
+        raise ValueError('Fleet origin must use port 8795')
+    permitted_origins(8795,(value,))
+    return value
+
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self,*args):pass
     def send(self,status,data,mime='application/json; charset=utf-8'):
@@ -225,7 +233,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             if u.path in ('/','/app.js','/language.js','/style.css'):
                 name={'/':'index.html','/language.js':'language.js','/app.js':'app.js','/style.css':'style.css'}[u.path]
                 self.send(200,(Path(__file__).parent/name).read_bytes(),{'/':'text/html; charset=utf-8','/language.js':'application/javascript; charset=utf-8','/app.js':'application/javascript; charset=utf-8','/style.css':'text/css; charset=utf-8'}[u.path]);return
-            if u.path=='/api/init':data={'profiles':PROFILES,'suppliers':sourcing.CAT['suppliers'],'reports':report_ids(),'preview':self.server.preview}
+            if u.path=='/api/init':data={'profiles':PROFILES,'suppliers':sourcing.CAT['suppliers'],'reports':report_ids(),'preview':self.server.preview,'fleet_origin':getattr(self.server,'fleet_origin','')}
             elif u.path=='/api/job':
                 with LOCK:data={**JOB,'reports':report_ids()}
             elif u.path=='/api/report':data=read_report(q.get('id',[''])[0])
@@ -267,7 +275,9 @@ def main():
     if a.password_fd is not None and (a.password_fd<3 or a.init or a.preview_no_auth):p.error('Password descriptor requires authenticated startup')
     if a.container_preview and (not a.preview_no_auth or a.port!=8791 or not Path('/.dockerenv').exists()):p.error('Container listener requires the isolated no-login Docker demo')
     if not 1024<=a.port<=65535:p.error('Invalid port')
-    try:allowed=permitted_origins(a.port,a.allow_origin)
+    try:
+        allowed=permitted_origins(a.port,a.allow_origin)
+        fleet=fleet_origin(os.environ.get('JOBBI_FLEET_ORIGIN',''))
     except ValueError as e:p.error(str(e))
     os.umask(0o077)
     if a.preview_no_auth:
@@ -296,7 +306,7 @@ def main():
         password=None if a.preview_no_auth else private_file(token).read_text().strip()
     if not a.preview_no_auth and len(password)<32:p.error('Invalid dashboard password')
     with db():pass
-    server=http.server.ThreadingHTTPServer(('0.0.0.0' if a.container_preview else '127.0.0.1',a.port),Handler);server.password=password;server.allowed_origins=allowed;server.preview=a.preview_no_auth
+    server=http.server.ThreadingHTTPServer(('0.0.0.0' if a.container_preview else '127.0.0.1',a.port),Handler);server.password=password;server.allowed_origins=allowed;server.preview=a.preview_no_auth;server.fleet_origin=fleet
     if a.preview_no_auth:print('NO-LOGIN DEMO: use synthetic records only; restrict Serve to your devices.',flush=True)
     print('Private dashboard on http://127.0.0.1:'+str(a.port),flush=True);server.serve_forever()
 if __name__=='__main__':main()

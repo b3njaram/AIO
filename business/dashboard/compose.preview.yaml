@@ -4,6 +4,8 @@ services:
       context: ..
       dockerfile: dashboard/Dockerfile.preview
     user: "${PREVIEW_UID:?Use scripts/preview.sh}:${PREVIEW_GID:?Use scripts/preview.sh}"
+    environment:
+      JOBBI_FLEET_ORIGIN: "${JOBBI_FLEET_ORIGIN:-}"
     restart: unless-stopped
     read_only: true
     cap_drop: [ALL]

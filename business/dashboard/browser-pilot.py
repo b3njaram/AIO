@@ -52,6 +52,14 @@ def main():
                 errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(base)
                 expect(page.locator('#overview')).to_be_visible()
+                fleet=page.get_by_role('link',name='JobbiSoft Fleet')
+                expect(fleet).to_be_visible()
+                expect(fleet).to_have_attribute('href','http://127.0.0.1:8795/')
+                expect(fleet).to_have_attribute('target','_blank')
+                expect(fleet).to_have_attribute('rel','noopener noreferrer')
+                assert page.evaluate("fleetUrl('http://example.tailnet.ts.net:8791')")=='https://example.tailnet.ts.net:8795/'
+                assert page.evaluate("fleetUrl('https://example.tailnet.ts.net:8791')")=='https://example.tailnet.ts.net:8795/'
+                assert page.evaluate("fleetUrl('http://localhost:8791')")=='http://localhost:8795/'
                 expect(page.locator('.quick-actions')).to_have_count(0)
                 page.locator('nav [data-tab=hardware]').click()
                 expect(page.get_by_text('Dell OptiPlex 7060 MT i5 16GB 256GB SSD')).to_be_visible()
