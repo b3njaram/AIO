@@ -41,7 +41,7 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(result['ios']['version'],'1.3.1')
         install=ast.parse((SERVER.parents[2]/'scripts/install.py').read_text())
         pins=next(ast.literal_eval(n.value) for n in install.body if isinstance(n,ast.Assign) and any(isinstance(k,ast.Name) and k.id=='PINS' for k in n.targets))
-        self.assertEqual(pins['navidrome'],'8b8a42705fa16ccb65f7fadd4aa2ba69d33d85e8')
+        self.assertEqual(pins['navidrome'],'a89d6d226ed8bf074839502ef3cf64f7b4a6e649')
     def test_permanent_removal_mobile_release(self):
         current=release(5,1)
         for asset in current['assets']:
@@ -76,4 +76,5 @@ class MobileTests(unittest.TestCase):
         self.assertEqual(selector()([bad]),{'state':'not_published'})
 
 if __name__=='__main__':unittest.main()
+
 

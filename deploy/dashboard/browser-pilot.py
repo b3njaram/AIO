@@ -18,6 +18,9 @@ def main():
             page.route('**/api/health',lambda route:route.fulfill(json={'at':datetime.now(timezone.utc).isoformat(),'data_free_percent':50,'docker_free_percent':60,'temperature_c':[42],'drives':[{'state':'passed'}],'backup':{'state':'verified'},'updates':{'state':'current'},'monitoring':{'at':datetime.now(timezone.utc).isoformat(),'state':'available','monitors':{'music':{'success_percent':75,'avg_ms':21,'recent':[1,0,1,1]}}},'onboarding':['music'],'power':{'state':'on_battery','charge_percent':80},'notifications':{'active':['raid_degraded','backup_overdue','ups_on_battery']},'storage':{'total_bytes':8000000000000,'free_bytes':4000000000000,'redundancy':{'level':'raid1','state':'degraded','expected':2}}}))
             page.goto('http://jobbi.test/')
             expect(page.locator('#apps .app')).to_have_count(3)
+            expect(page.locator('#summaryApps')).to_have_text('3')
+            expect(page.locator('#summaryReachable')).to_have_text('1')
+            expect(page.locator('#summaryStorage')).to_have_text('50%')
             expect(page.locator('#apps .badge').first).to_contain_text('Reachable')
             expect(page.locator('#statusPage')).to_be_hidden()
             expect(page.locator('#ownerTab')).to_be_visible()
@@ -68,3 +71,4 @@ def main():
         browser.close()
     print('PASS: customer app launcher, private URLs, separate status page, Spanish and mobile layout')
 if __name__=='__main__':main()
+

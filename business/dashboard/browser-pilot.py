@@ -53,6 +53,7 @@ def main():
                 page.goto(base)
                 expect(page.locator('#overview')).to_be_visible()
                 expect(page.locator('.quick-actions')).to_have_count(0)
+                expect(page.locator('#orderBreakdown progress')).to_have_count(3)
                 page.locator('nav [data-tab=hardware]').click()
                 expect(page.get_by_text('Dell OptiPlex 7060 MT i5 16GB 256GB SSD')).to_be_visible()
                 page.locator('#target').select_option('US')
@@ -200,3 +201,4 @@ def no_login_demo():
         assert denied.returncode!=0
     print('PASS: no-login preview, separate data, offline sourcing, host/origin rejection and production-port refusal')
 if __name__=='__main__':main();no_login_demo()
+

@@ -75,3 +75,37 @@ table{font-variant-numeric:tabular-nums}th{font-size:.79rem;letter-spacing:.025e
 :root[data-theme=dark]{color-scheme:dark;--bg:#111914;--panel:#1b241e;--ink:#e7f0e9;--muted:#a8b5aa;--line:#35433a;--accent:#6ee7a0;--soft:#25362b}
 @media(max-width:850px){main{grid-template-columns:minmax(0,1fr);gap:12px}nav{grid-column:1;grid-row:auto;position:sticky;top:0;z-index:5;flex-direction:row;overflow:auto;flex-wrap:nowrap}nav button{white-space:nowrap}main>section{grid-column:1}}
 @media(prefers-reduced-motion:reduce){*{transition:none!important}}
+
+
+/* Persistent operations navigation + real order analytics, no fabricated metrics. */
+:root[data-business-theme=light]{color-scheme:light;--bg:#f3f6f4;--panel:#fff;--ink:#17251d;--muted:#59695f;--line:#dce4dc;--accent:#187446;--soft:#eaf3ed}
+:root[data-business-theme=dark]{color-scheme:dark;--bg:#111914;--panel:#1b241e;--ink:#e7f0e9;--muted:#a8b5aa;--line:#35433a;--accent:#6ee7a0;--soft:#25362b}
+.business-workspace{max-width:none;min-height:100dvh;display:grid;grid-template-columns:216px minmax(0,1fr);grid-template-rows:auto auto 1fr;gap:0 26px;padding:0 28px 28px 0}
+.business-workspace>header{grid-column:2;grid-row:1;min-height:63px;padding:12px 0;margin-bottom:18px;font-size:12px;gap:10px}
+.business-workspace>header h1{font-size:18px;letter-spacing:-.02em}
+.business-workspace>header small{font-size:10px;letter-spacing:.04em}
+.business-workspace>header label{min-width:0;display:flex;flex-direction:row;align-items:center}
+.business-workspace>header select,.business-workspace>header button{font-size:12px;padding:6px 8px}
+.business-workspace>nav{grid-column:1;grid-row:1/5;position:sticky;top:0;align-self:start;min-height:100dvh;background:var(--panel);padding:24px 13px;border-right:1px solid var(--line);margin:0;gap:4px}
+.business-workspace>nav:before{content:"JobbiSoft Business";font-size:17px;font-weight:700;color:var(--ink);padding:0 10px 27px}
+.business-workspace>nav button,.business-workspace>nav a{display:flex;gap:10px;align-items:center;min-height:41px;padding:8px 10px;border-radius:6px;font-size:13px;text-decoration:none}
+.business-workspace>nav button:before{content:none!important}
+.business-workspace>nav .nav-icon{width:19px;height:19px;flex:0 0 19px}
+.business-workspace>nav .nav-icon svg{width:100%;height:100%}
+.business-workspace>section{grid-column:2;grid-row:3;margin:0;min-width:0}
+.business-workspace #status{grid-column:2;grid-row:2}
+.business-workspace .page-intro{margin:0 0 15px}
+.business-workspace .page-intro h2{font-size:30px;margin:0 0 4px}
+.business-workspace .metrics{grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin:0 0 16px}
+.business-workspace .metric{min-height:108px;border-radius:10px;box-shadow:none;padding:14px;background:color-mix(in srgb,var(--soft) 65%,var(--panel));display:flex;flex-direction:column;justify-content:space-between}
+.business-workspace .metric:nth-child(2n){background:color-mix(in srgb,var(--accent) 9%,var(--panel))}
+.business-workspace .metric strong{font-size:28px}
+.business-insights{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:14px;margin:0 0 14px}
+.insight-panel{background:var(--panel);border:1px solid var(--line);border-radius:10px;padding:18px;min-width:0}
+.insight-panel h3{margin:0 0 14px;font-size:17px}
+.breakdown-row{margin:10px 0 16px}.breakdown-label{display:flex;justify-content:space-between;gap:10px;font-size:13px;margin:0 0 7px}
+.breakdown-row progress{width:100%;height:11px;border:0;border-radius:6px;overflow:hidden;accent-color:var(--accent)}
+.breakdown-row progress::-webkit-progress-bar{background:var(--line)}.breakdown-row progress::-webkit-progress-value{background:var(--accent)}
+.payment-panel .recent-row{display:grid;grid-template-columns:minmax(0,1fr) minmax(70px,auto) minmax(75px,auto);gap:12px;border-top:1px solid var(--line);padding:11px 4px}
+@media(max-width:1100px){.business-workspace .metrics{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:760px){.business-workspace{display:block;padding:0 12px 18px}.business-workspace>header{min-height:54px;margin:0;padding:9px 0}.business-workspace>nav{position:static;min-height:0;padding:8px 0;background:none;border:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));margin:5px 0 15px}.business-workspace>nav:before{content:none}.business-workspace>nav button,.business-workspace>nav a{font-size:11px;padding:6px;min-height:39px}.business-insights{grid-template-columns:1fr}.insight-panel{padding:13px}.business-workspace .metric{min-height:92px;padding:10px}.business-workspace .metric strong{font-size:23px}}

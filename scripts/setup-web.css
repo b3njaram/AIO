@@ -151,3 +151,45 @@ section,form#accountForm{border-radius:16px;box-shadow:0 3px 14px #18233c08}
 }
 @media(max-width:1099px){.workspace-toolbar{position:sticky;top:0;z-index:4;gap:4px}.workspace-toolbar a{font-size:.88rem;padding:8px}.workspace-toolbar button{padding:7px}}
 @media(prefers-reduced-motion:reduce){.workspace-toolbar:before,.workspace-toolbar a{transition:none}}
+
+
+/* Same Home design language for the protected console and guided setup. */
+.owner-workspace main{max-width:none;padding:0 26px 28px}
+.owner-workspace main>header{min-height:62px;padding:10px 0}
+.owner-workspace main>header b{letter-spacing:.04em;font-size:12px}
+.owner-workspace h1{padding:0;margin:20px 0 12px;font-size:clamp(25px,3vw,36px)}
+.owner-workspace main>section{margin:0}
+.owner-workspace #tools{gap:12px}
+.owner-workspace #tools>section,.owner-workspace .app-update-card,.owner-workspace .storage-panel{border-radius:10px;box-shadow:none}
+.owner-workspace #tools>section{padding:18px}
+.owner-workspace #tools h2{font-size:19px;margin:0 0 12px}
+.owner-workspace #tools h3{font-size:16px}
+.owner-workspace #tools fieldset{border-radius:9px}
+.owner-workspace #tools button{border-radius:7px}
+.owner-workspace #tools .workspace-toolbar{border-radius:0;box-shadow:none}
+.owner-workspace .workspace-toolbar a{font-size:13px;font-weight:600;min-height:42px}
+.owner-workspace .workspace-toolbar button{font-size:12px}
+.owner-workspace .update-hero{border:1px solid var(--line);border-radius:10px;padding:18px;background:var(--card)}
+.owner-workspace .update-schedule{border-radius:9px}
+.owner-workspace #unlock,.owner-workspace #ownerCredentials{max-width:460px;margin:30px auto;padding:24px;background:var(--card);border:1px solid var(--line);border-radius:12px}
+@media(min-width:1100px){
+ .authenticated-workspace main{padding-left:244px}
+ .authenticated-workspace #tools .workspace-toolbar{left:0;top:0;bottom:0;width:218px;max-height:100dvh;padding:90px 13px 20px;border:0;border-right:1px solid var(--line);overflow-y:auto;display:flex;align-items:stretch;gap:5px}
+ .authenticated-workspace #tools .workspace-toolbar:after{content:"JobbiSoft Home";position:absolute;top:28px;left:22px;font-size:18px;color:var(--ink);font-weight:700;pointer-events:none}
+ .authenticated-workspace #tools .workspace-toolbar:before{left:13px}
+ .authenticated-workspace #tools .workspace-toolbar #editOwnerCredentials{margin-top:25px}
+ .authenticated-workspace #tools .workspace-toolbar #logout{margin-top:0}
+ .authenticated-workspace #tools{grid-template-columns:repeat(2,minmax(0,1fr))}
+}
+.home-setup main,.home-manage main{max-width:1440px;padding:0 clamp(14px,3vw,30px) 30px}
+.home-setup main>header,.home-manage main>header{min-height:62px}
+.home-setup h1,.home-manage h1{font-size:clamp(26px,3vw,36px);margin:20px 0 5px}
+.home-setup #unlock,.home-manage #unlock{max-width:480px;margin:24px auto}
+.home-setup #wizard{display:grid;grid-template-columns:minmax(180px,230px) minmax(0,1fr);gap:12px 22px;align-items:start;background:none;border:0;padding:0;box-shadow:none}
+.home-setup #wizard>p,.home-setup #wizard>progress{grid-column:1/-1;margin:0}
+.home-setup #steps{grid-column:1;display:flex;flex-direction:column;align-items:stretch;position:sticky;top:12px;padding:12px;background:var(--card);border:1px solid var(--line);border-radius:10px;gap:5px}
+.home-setup #steps button{margin:0;text-align:left;min-height:42px}
+.home-setup #accountForm{grid-column:2;margin:0;border-radius:10px}
+.home-setup #optional,.home-setup #wizard>:not(#steps):not(#accountForm):not(p):not(progress){grid-column:1/-1;min-width:0}
+@media(max-width:1099px){.owner-workspace main{padding:0 12px 22px}.owner-workspace #tools .workspace-toolbar{border-radius:9px}.owner-workspace #tools>section{padding:13px}}
+@media(max-width:650px){.home-setup #wizard{display:block}.home-setup #steps{position:static;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));margin:12px 0}.home-setup #accountForm{margin-top:12px}.owner-workspace #tools h2{font-size:17px}}

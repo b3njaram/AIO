@@ -7,7 +7,7 @@ from task_storage import initialize as initialize_task_storage
 from music_stats_storage import initialize as initialize_music_stats
 from provisioning_retry import run_network
 ROOT=Path(__file__).resolve().parents[1]
-PINS={'navidrome':'8b8a42705fa16ccb65f7fadd4aa2ba69d33d85e8','movies':'904c64d33bcb33a021b15d009d0f237902f54155'}
+PINS={'navidrome':'a89d6d226ed8bf074839502ef3cf64f7b4a6e649','movies':'904c64d33bcb33a021b15d009d0f237902f54155'}
 DEFAULT='music,movies,photos,files,passwords,tasks,monitor,remote'
 PORTS={'DASH_PORT':0,'MUSIC_PORT':1,'NAV_PORT':2,'MOVIE_PORT':3,'PROWLARR_PORT':4,'PHOTO_PORT':5,'CLOUD_PORT':6,'VAULT_PORT':7,'TASK_PORT':8,'DNS_WEB_PORT':9,'MONITOR_PORT':10}
 APPS={
@@ -232,5 +232,6 @@ def main():
 if __name__=='__main__':
     try: main()
     except (OSError,ValueError,subprocess.CalledProcessError) as e: sys.exit('Stopped: '+str(e)+'; inspect any newly prepared instance before retrying.')
+
 
 
