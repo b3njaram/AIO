@@ -15,8 +15,13 @@ ADD --checksum=sha256:18b75cb9c66c8c08bab5cacccd09013c31d3182f1e001c19d8815c5bb4
 ADD --checksum=sha256:e4df4beb99eb51d606a03ba3e07879ca320dffcad029edd9ae63876e0df773f2 https://registry.npmjs.org/qs/-/qs-6.16.2.tgz /archives/e4df4beb99eb51d606a03ba3e07879ca320dffcad029edd9ae63876e0df773f2.tgz
 
 FROM golang:1.27.5-alpine@sha256:5f45016684b61f62471a0fb44e9f5db16a4583df2cd2897c8e601123415c124d AS healthcheck
-ADD --checksum=sha256:d16fd78404ed92d7e8b61f535790f4f508d807d5d76c2d9fbb275e2cd86f3f9e https://raw.githubusercontent.com/louislam/uptime-kuma/5aa5dec425f8a955b54e150636979a6927745ec5/extra/healthcheck.go /src/healthcheck.go
-RUN --network=none CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o /out/healthcheck /src/healthcheck.go && \
+# Exact MIT-licensed upstream Git blob f79b3e65b116066f4453ef9793dd2c95f97fceb3
+# louislam/uptime-kuma@5aa5dec425f8a955b54e150636979a6927745ec5 extra/healthcheck.go
+# Vendor the verified source to avoid transient/mismatched raw CDN responses.
+COPY healthcheck.go /src/healthcheck.go
+COPY HEALTHCHECK-LICENSE /src/HEALTHCHECK-LICENSE
+RUN --network=none printf '%s  %s\n' d16fd78404ed92d7e8b61f535790f4f508d807d5d76c2d9fbb275e2cd86f3f9e /src/healthcheck.go | sha256sum -c - && \
+    CGO_ENABLED=0 GOTOOLCHAIN=local go build -trimpath -o /out/healthcheck /src/healthcheck.go && \
     test "$(go version -m /out/healthcheck | head -n 1 | awk '{print $2}')" = go1.27.5
 
 # Keep the full upstream release, including browser monitoring and MariaDB.
@@ -68,6 +73,7 @@ RUN set -eu; \
     rm -f /tmp/jobbi-security.list; rm -rf /var/lib/apt/lists/*
 
 COPY --from=healthcheck --chmod=0755 /out/healthcheck /app/extra/healthcheck
+COPY --from=healthcheck /src/HEALTHCHECK-LICENSE /app/extra/HEALTHCHECK-LICENSE
 
 # glob 10.5.0 adds package-json-from-dist. The pinned image already has
 # the exact compatible version 1.0.1 in its npm tree; reuse the identical

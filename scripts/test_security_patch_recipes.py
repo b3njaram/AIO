@@ -1,5 +1,5 @@
 """Static safety regressions for the package update recipes; runtime tests are CI."""
-import json,os,re,subprocess,tempfile,unittest
+import hashlib,json,os,re,subprocess,tempfile,unittest
 from pathlib import Path
 ROOT=Path(__file__).resolve().parents[1]
 PATCHES=ROOT/'deploy/security-patches'
@@ -19,6 +19,15 @@ class Tests(unittest.TestCase):
         alpine=(PATCHES/'alpine-patch.sh').read_text()
         self.assertIn('comm -23',alpine)
         self.assertIn('case "$(apk version -t "$actual" "$minimum")"',alpine)
+    def test_kuma_healthcheck_is_exact_pinned_source_and_offline(self):
+        d=ROOT/'deploy/uptime-kuma'
+        digest='d16fd78404ed92d7e8b61f535790f4f508d807d5d76c2d9fbb275e2cd86f3f9e'
+        self.assertEqual(hashlib.sha256((d/'healthcheck.go').read_bytes()).hexdigest(),digest)
+        recipe=(d/'Dockerfile').read_text()
+        self.assertIn('COPY healthcheck.go /src/healthcheck.go',recipe)
+        self.assertIn(digest+' /src/healthcheck.go | sha256sum -c -',recipe)
+        self.assertNotIn('https://raw.githubusercontent.com/louislam/uptime-kuma',recipe)
+        self.assertIn('MIT License',(d/'HEALTHCHECK-LICENSE').read_text())
     def test_kuma_security_floor_survives_superseded_revision(self):
         recipe=(ROOT/'deploy/uptime-kuma/Dockerfile').read_text()
         block=recipe.split('RUN set -eu;',1)[1].split('COPY --from=healthcheck',1)[0]
