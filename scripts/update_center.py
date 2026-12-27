@@ -137,16 +137,17 @@ def scheduled(anchor, now=None):
             return False
         result = check_now(anchor, now)
         plan = result.get('plan') or {}
-        if result.get('auto_install') and plan.get('state') == 'available':
+        if result.get('auto_install') and (plan.get('state') == 'available' or any(g.get('vendor_state')=='available' for g in result.get('groups',[]))):
             from owner_recovery import destination
             i=resolve(anchor)
             b=destination(i)
             if b is None:
-                releases.write_job(anchor,'backup_required',plan['available'])
+                releases.write_job(anchor,'backup_required',plan.get('available','upstream'))
             else:
                 # Only the same checked approved release; never schedule a
                 # vendor migration or an unnecessary refresh of current pins.
-                releases.apply(anchor,b,plan['available'],True,running_only=True)
+                if plan.get('state')=='available':releases.apply(anchor,b,plan['available'],True,running_only=True)
+                else:update_all(anchor,destination)
         return True
 
 
@@ -229,33 +230,57 @@ def refresh_running(anchor):
         return releases.job(anchor)
 
 
-def update_all(anchor, destination):
-    """One owner click; install a reviewed newer release, or report why none is available.
-    Never fall back silently to unreviewed vendor migrations.
-    """
-    if releases.pending(anchor):
-        raise ValueError('Recover interrupted update first')
-    i = resolve(anchor)
-    m = releases.fetch_manifest()
+def stable_vendor_candidates(i,groups):
+    """Keep custom recipes and paired applications intact."""
+    specs=json.loads(cutover.out(cutover.ctl(i,'config','--format','json')))['services']
+    refs={};blocked=False
+    for g in groups:
+        if g.get('vendor_state')!='available':continue
+        candidates=g.get('vendor_candidates',{})
+        if not candidates:blocked=True;continue
+        eligible={name:ref for name,ref in candidates.items() if name in specs and not specs[name].get('build')}
+        if bool(set(eligible)&{'immich-server','immich-machine-learning'}) and not {'immich-server','immich-machine-learning'}<=set(eligible):
+            eligible={k:v for k,v in eligible.items() if k not in ('immich-server','immich-machine-learning')}
+        if set(eligible)!=set(candidates):blocked=True
+        refs.update(eligible)
+    return refs,blocked
+
+
+def update_all(anchor, destination, group=None):
+    """Apply compatible packages or trusted stable vendor digests; preserve local builds."""
+    if releases.pending(anchor):raise ValueError('Recover interrupted update first')
+    i=resolve(anchor)
+    manifest_unknown=False
+    try:m=releases.fetch_manifest()
+    except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):m=None;manifest_unknown=True
     if m:
-        p = releases.plan(i, m, running_only=True)
-        if p['state'] == 'available':
-            b = destination(i)
+        p=releases.plan(i,m,group=group,running_only=True) if group else releases.plan(i,m,running_only=True)
+        if p['state']=='available':
+            b=destination(i)
             if b is None:
-                releases.write_job(anchor, 'backup_required', m['tag'])
-                return releases.job(anchor)
-            return releases.apply(anchor, b, m['tag'], True, manifest=m, running_only=True)
-        if p['state'] not in ('current', 'no_release'):
-            releases.write_job(anchor, p['state'], m['tag'])
-            return releases.job(anchor)
-    # Rebuilding immutable pins is maintenance, not an update. Avoid
-    # needless downtime and disk usage while the release feed has no
-    # compatible newer package.
-    releases.write_job(anchor,'current' if m else 'awaiting_release', m['tag'] if m else None)
+                releases.write_job(anchor,'backup_required',m['tag']);return releases.job(anchor)
+            return releases.apply(anchor,b,m['tag'],True,manifest=m,running_only=True,**({'group':group} if group else {}))
+        if p['state'] not in ('current','no_release','incompatible'):
+            releases.write_job(anchor,p['state'],m['tag']);return releases.job(anchor)
+    groups=releases.groups(i,m,running_only=True)
+    if group:groups=[g for g in groups if g['id']==group]
+    refs,blocked=stable_vendor_candidates(i,groups) if any(g.get('vendor_state')=='available' for g in groups) else ({},False)
+    names={r['service'] for r in running_rows(i)}
+    if group:names&=set(next((g['services'] for g in groups),[]))
+    sources=source_versions(i,names)
+    unknown=manifest_unknown or any(g.get('vendor_state')=='unknown' for g in groups) or any(not x['latest'] for x in sources)
+    pending=blocked or any(x['newer'] for x in sources) or bool(m and p['state']=='incompatible')
+    if refs:
+        b=destination(i)
+        if b is None:releases.write_job(anchor,'backup_required','upstream');return releases.job(anchor)
+        result=releases.apply(anchor,b,'upstream',True,group=group,upstream=True,running_only=True,vendor_refs=refs)
+        if (pending or unknown) and result.get('state') in ('complete','current'):
+            releases.write_job(anchor,'complete_with_remaining','upstream');return releases.job(anchor)
+        return result
+    releases.write_job(anchor,'review_required' if pending else 'unknown' if unknown else 'current')
     return releases.job(anchor)
 
-
-def launch(anchor, destination):
+def launch(anchor, destination, group=None):
     # Worker owns the same lock as all other mutations. Return immediately,
     # so closing the page or the gateway timing out does not cancel the job.
     from owner_recovery import operation_lock
@@ -270,7 +295,7 @@ def launch(anchor, destination):
                 outcome['accepted'] = True
                 accepted.set()
                 try:
-                    update_all(anchor, destination)
+                    update_all(anchor, destination, group)
                 except BaseException:
                     if releases.job(anchor).get('state') in ('queued', 'refreshing'):
                         releases.write_job(anchor, 'failed')

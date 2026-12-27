@@ -142,6 +142,27 @@ def choices(n,aliases,protected_disks,s):
             'can_inspect':bool((safe or siblings_ok) and fs in PREVIEW_FS and not any(d.get('mountpoints') or []) or known)}
     return result
 
+def physical_drives(n,aliases,protected_disks,drives):
+    """Presentation only. Keep all action IDs and authorization unchanged."""
+    actions={d['device']:d['id'] for d in drives}
+    result=[]
+    for key,d in sorted(n.items()):
+        if d['type']!='disk':continue
+        hardware=d.get('wwn') or d.get('serial') or next(iter(aliases.get(key,[])),key)
+        group={'id':str(hardware)+'|'+str(next(iter(aliases.get(key,[])),key)),
+               'device':key,'label':str(d.get('model') or d.get('label') or Path(key).name),
+               'size':int(d.get('size') or 0),'protected':key in protected_disks,
+               'action_id':actions.get(key),'volumes':[]}
+        for volume,v in sorted(n.items()):
+            if volume==key or key not in disk_parents(n,volume):continue
+            parents=disk_parents(n,volume)
+            group['volumes'].append({'device':volume,'label':str(v.get('label') or Path(volume).name),
+               'kind':v['type'],'size':int(v.get('size') or 0),'filesystem':v.get('fstype') or '',
+               'mounts':[str(m) for m in v.get('mountpoints') or [] if m],
+               'shared':len(parents)>1,'action_id':actions.get(volume)})
+        result.append(group)
+    return result
+
 def inventory(config,s=None):
     n=nodes();return choices(n,identify_aliases(),protected(config,n),s or layout())
 def safe_device(d):
@@ -288,7 +309,9 @@ def active(config):
 
 def storage_status(config):
     s=layout();j=job()
-    drives=list(inventory(config,s).values())
+    n=nodes();aliases=identify_aliases();protected_disks=protected(config,n)
+    drives=list(choices(n,aliases,protected_disks,s).values())
+    physical=physical_drives(n,aliases,protected_disks,drives)
     volumes=[]
     for v in s['volumes'].values():
         p=volume_mount(v);row=mounted_row(p)
@@ -312,7 +335,7 @@ def storage_status(config):
     base=[]
     for name in ('data','docker'):
         f=os.statvfs(config[name]);base.append({'kind':name,'total':f.f_blocks*f.f_frsize,'free':f.f_bavail*f.f_frsize})
-    return {'available':True,'base':base,'drives':drives,'volumes':volumes,'groups':sorted(groups,key=lambda x:x['group']),
+    return {'available':True,'base':base,'drives':drives,'physical_drives':physical,'volumes':volumes,'groups':sorted(groups,key=lambda x:x['group']),
             'retained':[{'id':k,'project':r['project'],'volume':r.get('volume','default'),'name':r['name']} for k,r in s['retained'].items()],
             'job':{k:j[k] for k in ('phase','message','operation','resume_phase') if k in j}}
 def enqueue(config,q):

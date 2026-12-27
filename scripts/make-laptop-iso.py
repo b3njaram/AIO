@@ -19,14 +19,37 @@ mode=$(stat -c %a "$revision_file")
 (( (8#$mode & 022) == 0 ))
 revision=$(cat "$revision_file")
 [[ "$revision" =~ ^[a-f0-9]{40}$ ]]
+test ! -L "$root" && test ! -L "$root/.git"
 test ! -e "$root" || test -d "$root/.git"
 if [[ ! -d "$root/.git" ]]; then
  git init "$root"
+fi
+# Resume if power was lost after git init but before adding the origin.
+test "$(stat -c %u "$root")" = 0
+test "$(stat -c %u "$root/.git")" = 0
+if ! git -C "$root" remote get-url origin >/dev/null 2>&1; then
+ test -z "$(git -C "$root" remote)"
+ ! git -C "$root" rev-parse --verify HEAD >/dev/null 2>&1
  git -C "$root" remote add origin https://github.com/b3njaram/AIO.git
 fi
 test "$(git -C "$root" remote get-url origin)" = https://github.com/b3njaram/AIO.git
 if ! git -C "$root" rev-parse --verify HEAD >/dev/null 2>&1; then
- git -C "$root" fetch --depth 1 origin "$revision"
+ # A fetch is safe to repeat; checkout and provisioning are not retried blindly.
+ export GIT_TERMINAL_PROMPT=0
+ delay=3
+ for attempt in 1 2 3 4 5 6; do
+  if timeout --kill-after=5s 120s git -C "$root" fetch --depth 1 origin "$revision"; then
+   break
+  fi
+  if [[ "$attempt" == 6 ]]; then
+   echo "Unable to fetch pinned appliance revision after six attempts; retry first boot after restoring network." >&2
+   exit 1
+  fi
+  echo "Appliance download failed (attempt $attempt/6); retrying in ${delay}s." >&2
+  sleep "$delay"
+  delay=$((delay * 2))
+ done
+ test "$(git -C "$root" rev-parse --verify FETCH_HEAD)" = "$revision"
  git -C "$root" checkout --detach FETCH_HEAD
 fi
 test "$(git -C "$root" rev-parse HEAD)" = "$revision"

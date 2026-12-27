@@ -64,7 +64,7 @@ def route(r):
             center_fixture['auto_install']=q['enabled'];payload=center_fixture
         elif q['action']=='update-all':
             assert q=={'action':'update-all','consent':True}
-            update_fixture.update(state='awaiting_release');payload=update_fixture
+            update_fixture.update(state='current');payload=update_fixture
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
@@ -197,7 +197,7 @@ with sync_playwright() as pw:
     expect(page.locator('#autoInstallUpdates')).not_to_be_checked()
     page.locator('#autoInstallUpdates').check();expect(page.locator('#autoInstallUpdates')).to_be_checked()
     page.locator('#autoInstallUpdates').uncheck()
-    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('No approved update published yet')
+    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Up to date')
     assert {'action':'updates','request':{'action':'update-all','consent':True}} in calls
     page.locator('#updateAdvanced summary').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
@@ -405,16 +405,19 @@ with sync_playwright() as pw:
     page.locator('#accountAdd').click()
     expect(page.locator('#managementNotice')).to_contain_text('Check the account list before retrying')
     multi=page.locator('#multiAccounts')
+    multi.get_by_label('Select all services').check()
+    assert multi.locator('#multiTargets input[type=checkbox]:not(:checked)').count()==0
+    multi.get_by_label('Select all services').uncheck()
     multi.get_by_label('Vikunja',exact=True).check()
     multi.get_by_label('Vaultwarden',exact=True).check()
     page.locator('#multiUsername').fill('fixture_bulk')
     page.locator('#multiEmail').fill('bulk@example.test')
-    multi.get_by_label('Initial password · Vikunja').fill('fixture-tasks-secret')
+    multi.get_by_label('Shared initial password (optional)').fill('fixture-tasks-secret')
     page.once('dialog',lambda d:d.accept());page.locator('#multiSubmit').click()
     expect(page.locator('#multiResults')).to_contain_text('Vaultwarden · Invited')
     expect(page.locator('#multiResults')).to_contain_text('Vikunja · Check the account list')
     expect(multi.get_by_label('Vaultwarden',exact=True)).not_to_be_checked()
-    expect(multi.get_by_label('Initial password · Vikunja')).to_have_value('')
+    expect(multi.get_by_label('Initial password / override · Vikunja')).to_have_value('')
     page.get_by_role('button',name='Recent events',exact=True).click()
     expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
     page.locator('#diagnosticsFilter').fill('no result')
@@ -445,6 +448,17 @@ with sync_playwright() as pw:
     page.locator('#ownerUsername').fill('benjamin');page.locator('#code').fill('fixture-password-123')
     page.locator('#login').click();expect(page.locator('#tools')).to_be_visible()
     page.reload();expect(page.locator('#tools')).to_be_visible()
+    assert login_count==2
+    # Internal links preserve the actual authenticated document and session.
+    page.evaluate("window.__workspaceProbe='same-document'")
+    page.locator('#updateView').click()
+    expect(page.locator('#updateView')).to_have_attribute('aria-current','page')
+    expect(page.locator('#unlock')).to_be_hidden()
+    expect(page.locator('#updates')).to_be_visible()
+    assert page.evaluate('window.__workspaceProbe')=='same-document'
+    page.locator('#ownerView').click()
+    expect(page.locator('#ownerView')).to_have_attribute('aria-current','page')
+    expect(page.locator('#unlock')).to_be_hidden()
     assert login_count==2
     assert not errors,errors
     browser.close()

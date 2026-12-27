@@ -22,6 +22,19 @@ class DriveTests(unittest.TestCase):
         self.s={'volumes':{},'bindings':{},'retained':{}}
     def choices(self):
         return {d['device']:d for d in p.choices(self.n,self.a,{'/dev/sda'},self.s).values()}
+    def test_physical_grouping_keeps_partition_and_lvm_under_real_disk(self):
+        self.n['/dev/sdf1']['children'].add('/dev/dm-0')
+        self.n['/dev/dm-0']=disk('/dev/dm-0','ext4','66666666',parents=['/dev/sdf1'],kind='lvm')
+        actions=list(self.choices().values())
+        grouped=p.physical_drives(self.n,self.a,{'/dev/sda'},actions)
+        self.assertEqual(len(grouped),6)
+        self.assertEqual(len({g['id'] for g in grouped}),6)
+        g=next(g for g in grouped if g['device']=='/dev/sdf')
+        self.assertEqual(g['size'],self.n['/dev/sdf']['size'])
+        self.assertEqual({v['device'] for v in g['volumes']},{'/dev/sdf1','/dev/dm-0'})
+        self.assertIsNone(next(v for v in g['volumes'] if v['kind']=='lvm')['action_id'])
+        self.assertTrue(next(g for g in grouped if g['device']=='/dev/sda')['protected'])
+
     def test_protected_mounted_encrypted_partition(self):
         d=self.choices()
         for k in ('/dev/sda','/dev/sdd','/dev/sde','/dev/sdf'):

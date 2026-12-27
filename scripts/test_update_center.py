@@ -41,11 +41,24 @@ class CenterTests(unittest.TestCase):
     def test_no_package_does_not_rebuild_frozen_versions_or_backup(self):
         with tempfile.TemporaryDirectory() as d:
             anchor=Path(d)
-            with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=None),patch.object(center,'refresh_running') as refresh:
+            with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=None),patch.object(center,'refresh_running') as refresh,patch.object(releases,'groups',return_value=[]),patch.object(center,'running_rows',return_value=[]),patch.object(center,'source_versions',return_value=[]):
                 backup=MagicMock()
-                self.assertEqual(center.update_all(anchor,backup)['state'],'awaiting_release')
+                self.assertEqual(center.update_all(anchor,backup)['state'],'current')
                 backup.assert_not_called()
                 refresh.assert_not_called()
+
+    def test_stable_vendor_update_without_jobbi_package(self):
+        anchor=Path('/test')
+        ref='docker.io/navidrome/navidrome@sha256:'+'a'*64
+        groups=[{'id':'music','vendor_state':'available','vendor_candidates':{'navidrome':ref}}]
+        with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=False),patch.object(releases,'fetch_manifest',return_value=None),patch.object(releases,'groups',return_value=groups),patch.object(center,'running_rows',return_value=[]),patch.object(center,'source_versions',return_value=[]),patch.object(center,'stable_vendor_candidates',return_value=({'navidrome':ref},False)),patch.object(releases,'apply',return_value={'state':'complete'}) as apply:
+            self.assertEqual(center.update_all(anchor,lambda i:Path('/backup')),{'state':'complete'})
+            apply.assert_called_once_with(anchor,Path('/backup'),'upstream',True,group=None,upstream=True,running_only=True,vendor_refs={'navidrome':ref})
+
+    def test_automatic_vendor_plan_preserves_local_build(self):
+        groups=[{'vendor_state':'available','vendor_candidates':{'navidrome':'ref','slskd':'ref2'}}]
+        with patch.object(center.cutover,'out',return_value=json.dumps({'services':{'navidrome':{'image':'pinned'},'slskd':{'build':{'context':'local'}}}})),patch.object(center.cutover,'ctl'):
+            self.assertEqual(center.stable_vendor_candidates(Path('/test'),groups),({'navidrome':'ref'},True))
 
     def test_approved_new_release_uses_running_only_reviewed_path(self):
         anchor=Path('/test')

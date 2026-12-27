@@ -32,6 +32,16 @@ class Tests(unittest.TestCase):
             self.assertIn('origin "$revision"',launcher)
             self.assertIn('HEAD)" = "$revision"',launcher)
             subprocess.run(['bash','-n'],input=launcher,text=True,check=True)
+    def test_git_fetch_retries_are_bounded_and_resume(self):
+        launcher=next(f['content'] for f in m.config('a'*40)['autoinstall']['user-data']['write_files'] if f['path'].endswith('jobbi-laptop-first-boot'))
+        retry=launcher[launcher.index(' export GIT_TERMINAL_PROMPT'):launcher.index(' test "$(git -C "$root" rev-parse --verify FETCH_HEAD)')]
+        for failures,expected in ((2,0),(9,1)):
+            mock='set -euo pipefail\nroot=/fixture\nrevision='+'a'*40+'\ncount=0\ntimeout(){ count=$((count+1)); (( count > '+str(failures)+' )); }\nsleep(){ :; }\n'
+            result=subprocess.run(['bash','-c',mock+retry+'\necho "$count"'],capture_output=True,text=True)
+            self.assertEqual(result.returncode,expected)
+            if expected==0:self.assertEqual(result.stdout.strip(),'3')
+            else:self.assertIn('after six attempts',result.stderr)
+
     def test_bad_revision(self):
         with self.assertRaises(ValueError):m.config('main')
 

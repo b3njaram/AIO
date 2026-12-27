@@ -83,6 +83,13 @@ def request(anchor,data):
     if op=='updates' and set(data)=={'operation','request'} and data['request']=={'action':'update-all','consent':True}:
         from update_center import launch
         return launch(anchor,destination)
+    if op=='updates' and set(data)=={'operation','request'}:
+        q=data['request']
+        if isinstance(q,dict) and set(q)=={'action','group','consent'} and q['action']=='update-group' and q['consent'] is True:
+            from release_updates import APP_GROUPS
+            from update_center import launch
+            if not isinstance(q['group'],str) or q['group'] not in APP_GROUPS:raise ValueError('Unknown application')
+            return launch(anchor,destination,q['group'])
     with operation_lock(anchor):
         if op=='updates' and set(data)=={'operation','request'}:
             import release_updates as updates

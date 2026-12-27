@@ -163,3 +163,13 @@ $('indexerBulk').onclick=async()=>{
  }catch{$('indexerStatus').textContent=tr('Could not complete batch. Refresh installed providers.','No se pudo completar el lote. Actualiza los proveedores instalados.');}
  finally{busy=false;$('indexerCancel').hidden=true;render();}
 };
+
+;(()=>{const header=document.querySelector('header');if(!header)return;
+ const button=document.createElement('button');button.type='button';button.id='themeToggle';header.append(button);
+ let theme='system';try{theme=localStorage.getItem('jobbi-home-theme')||'system'}catch{}
+ function apply(){if(theme==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=theme;
+ const spanish=document.documentElement.lang==='es';
+ button.textContent=theme==='system'?(spanish?'Tema: sistema':'Theme: system'):theme==='dark'?(spanish?'Tema: oscuro':'Theme: dark'):(spanish?'Tema: claro':'Theme: light');}
+ button.onclick=()=>{theme=theme==='system'?'dark':theme==='dark'?'light':'system';try{localStorage.setItem('jobbi-home-theme',theme)}catch{}apply()};
+ new MutationObserver(apply).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});apply();
+})();

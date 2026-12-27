@@ -178,3 +178,10 @@ $('fleetSearch').oninput=renderAppliances;
 $('fleetState').onchange=renderAppliances;
 $('fleetRefresh').onclick=attempt(loadAppliances);
 $('fleetExport').onclick=()=>{const rows=filteredAppliances().map(x=>({id:x.id,label:x.label,order_id:x.order_id,state:x.state,report_at:x.report?.at||null,release:x.report?.release||null,free_percent:x.report?.free_percent??null,backup:x.report?.backup||null}));downloadText('jobbi-private-fleet.json',JSON.stringify({at:new Date().toISOString(),appliances:rows},null,2));notice('Private fleet summary downloaded.')};
+
+;(()=>{const header=document.querySelector('header');if(!header)return;const b=document.createElement('button');b.type='button';header.append(b);
+let mode='system';try{mode=localStorage.getItem('jobbi-business-theme')||'system'}catch{}
+function renderTheme(){if(mode==='system')delete document.documentElement.dataset.theme;else document.documentElement.dataset.theme=mode;
+const es=document.documentElement.lang==='es';b.textContent=(es?'Tema: ':'Theme: ')+(mode==='system'?(es?'sistema':'system'):mode==='dark'?(es?'oscuro':'dark'):(es?'claro':'light'))}
+b.onclick=()=>{mode=mode==='system'?'dark':mode==='dark'?'light':'system';try{localStorage.setItem('jobbi-business-theme',mode)}catch{}renderTheme()};
+new MutationObserver(renderTheme).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});renderTheme()})();

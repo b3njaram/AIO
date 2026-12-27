@@ -45,6 +45,15 @@ def config(addr,client,optional=(),owner=False,prowlarr=False):
  }}
 }}''')
     return 'user www-data;\nworker_processes 1;\npid /run/jobbi-pilot-nginx.pid;\nerror_log stderr warn;\nevents { worker_connections 512; }\nhttp {\n access_log off;\n map $http_upgrade $connection_upgrade { default upgrade; \'\' close; }\n'+'\n'.join(servers)+'\n}\n'
+def owner_enabled(instance,user):
+    """Read the operator-owned credential record as its actual owner."""
+    if user.pw_uid!=1000:raise ValueError('Original pilot operator required')
+    probe='from owner_console import enabled,environment; from pathlib import Path; import sys; i=Path(sys.argv[1]); environment(i); sys.exit(0 if enabled(i) else 1)'
+    result=subprocess.run(['runuser','-u',user.pw_name,'--','env','PYTHONPATH='+str(ROOT/'scripts'),
+                           sys.executable,'-c',probe,str(instance)],check=False,timeout=20)
+    if result.returncode not in (0,1):raise ValueError('Owner credential verification failed')
+    return result.returncode==0
+
 def main():
     if os.geteuid()!=0:raise ValueError('Root-managed lab gateway required')
     cfg=json.loads((DIR/'setup.json').read_text());i=Path(cfg['instance'])
@@ -65,8 +74,7 @@ def main():
     if 'soulseek' in optional:
         from pilot_media import soulseek_ui_available
         if not soulseek_ui_available(i):optional.remove('soulseek')
-    from owner_console import enabled
-    nginx.write_text(config(addr,client,optional,enabled(i),True));nginx.chmod(0o640)
+    nginx.write_text(config(addr,client,optional,owner_enabled(i,user),True));nginx.chmod(0o640)
     def run(*args):subprocess.run(args,check=True)
     origin=['runuser','-u',user.pw_name,'--',sys.executable,str(ROOT/'scripts/pilot-lan-origins.py'),str(i),addr]
     run('/usr/sbin/nginx','-t','-c',str(nginx))

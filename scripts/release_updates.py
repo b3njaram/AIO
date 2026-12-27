@@ -420,7 +420,7 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running_only=False):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running_only=False,vendor_refs=None):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor)
@@ -430,7 +430,20 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}
         if not cutover.lifecycle_ready(i,current):raise ValueError('Restore service health first')
-        vendor=matched_vendor_tags(vendor_selection(names,group),i,json.loads((i/'release.json').read_text()))
+        selected={x['service'] for x in current if not running_only or x['running']}
+        if vendor_refs is None:
+            vendor=matched_vendor_tags(vendor_selection(selected,group),i,json.loads((i/'release.json').read_text()))
+        else:
+            # Automatic updates must use exactly the already checked immutable
+            # references, never silently replace a locally built image.
+            specs=json.loads(cutover.out(cutover.ctl(i,'config','--format','json')))['services']
+            allowed={k:v for g,images in VENDOR_IMAGES.items() if group is None or group==g for k,v in images.items() if k in selected}
+            if not vendor_refs or not set(vendor_refs)<=set(allowed):raise ValueError('Invalid automatic vendor selection')
+            if ('immich-server' in vendor_refs)!=('immich-machine-learning' in vendor_refs):raise ValueError('Immich images must update together')
+            for name,ref in vendor_refs.items():
+                if specs.get(name,{}).get('build') or not DIGEST.fullmatch(ref) or ref.split('@')[0]!=allowed[name].rsplit(':',1)[0]:
+                    raise ValueError('Automatic update cannot replace a local build')
+            vendor=vendor_refs
         p={'services':sorted(vendor),'all_services':sorted(names)}
         images={}
     else:
@@ -452,7 +465,8 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
             resolved={}
             for name,vendor_tag in vendor.items():
                 write_job(anchor,'downloading',tag,name)
-                ref,identity=pull_vendor(vendor_tag)
+                if vendor_refs is not None:ref,identity=vendor_tag,pull_image(vendor_tag)
+                else:ref,identity=pull_vendor(vendor_tag)
                 if not re.fullmatch('sha256:[a-f0-9]{64}',identity):raise ValueError('Invalid vendor image identity')
                 cid=next(x['id'] for x in current if x['service']==name)
                 if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container ID')

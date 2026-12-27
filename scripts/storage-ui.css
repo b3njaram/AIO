@@ -29,3 +29,6 @@
 #storageManager .storage-actions button{flex:1 1 110px;width:auto}
 #storageView[aria-current=page]{font-weight:700;color:var(--accent,#9abaff)}
 @media(max-width:650px){#storageManager .storage-grid{grid-template-columns:minmax(0,1fr)}#storageManager .storage-heading button{width:100%}.storage-card,.storage-panel{padding:13px}}
+.physical-drive{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:12px;min-width:0}
+.physical-drive summary{cursor:pointer;color:var(--ink);font-weight:700;padding:8px;overflow-wrap:anywhere}
+.physical-drive .storage-card{margin:10px 0;background:var(--bg);min-width:0}
