@@ -1,5 +1,11 @@
 'use strict';
 const spanish = new Map(`
+Operations|Operaciones
+Planning|Planificación
+Service|Servicio
+Infrastructure|Infraestructura
+Private operations|Operaciones privadas
+Transaction|Transacción
 Demo only · no login · use test records|Solo demo · sin acceso por contraseña · usa registros de prueba
 Appliance update status|Estado de actualización del servidor
 Current at report time|Al día al generar el informe
