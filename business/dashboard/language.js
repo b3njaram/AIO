@@ -1,5 +1,10 @@
 'use strict';
 const spanish = new Map(`
+Your business at a glance|Tu negocio de un vistazo
+Track orders, installations, customer support and cash transactions.|Consulta pedidos, instalaciones, soporte al cliente y transacciones en efectivo.
+Change appearance|Cambiar apariencia
+Cash only · Private|Solo efectivo · Privado
+Delivered orders|Pedidos entregados
 Operations|Operaciones
 Planning|Planificación
 Service|Servicio
@@ -256,10 +261,9 @@ No recorded expiry in the next 30 days.|Sin vencimientos registrados en los pró
 No results for these filters. Check provider coverage and supplier searches.|No hay resultados con estos filtros. Revisa la cobertura y las búsquedas por proveedor.
 No complete confirmed build for this profile and target.|Faltan ofertas verificadas para completar esta configuración en el mercado elegido.
 `.trim().split('\n').map(line=>line.split('|')));
-let uiLanguage=localStorage.getItem('jobbi-business-language')==='es'?'es':'en';
+let uiLanguage='en';try{uiLanguage=localStorage.getItem('jobbi-business-language')==='es'?'es':'en'}catch{}
 const translate=value=>uiLanguage==='es'?(spanish.get(value)??value):value;
 const dashboardPicker=document.getElementById('dashboardLanguage');
-dashboardPicker.value=uiLanguage;
 document.documentElement.lang=uiLanguage;
 const walker=document.createTreeWalker(document.body,NodeFilter.SHOW_TEXT);
 const labels=[];
@@ -274,12 +278,14 @@ while(walker.nextNode()){
 }
 function translateInterface(){
   document.documentElement.lang=uiLanguage;
+  dashboardPicker.textContent=uiLanguage==='es'?'English':'Español';
+  dashboardPicker.setAttribute('aria-label',uiLanguage==='es'?'Cambiar a inglés':'Switch to Spanish');
   for(const [node,original,label] of labels)node.nodeValue=original.replace(label,translate(label));
 }
 translateInterface();
-dashboardPicker.onchange=()=>{
-  uiLanguage=dashboardPicker.value;
-  localStorage.setItem('jobbi-business-language',uiLanguage);
+dashboardPicker.onclick=()=>{
+  uiLanguage=uiLanguage==='es'?'en':'es';
+  try{localStorage.setItem('jobbi-business-language',uiLanguage)}catch{}
   translateInterface();
   document.dispatchEvent(new Event('jobbi-language'));
 };

@@ -39,6 +39,17 @@ class DashboardTests(unittest.TestCase):
                     data=json.load(r)
                     self.assertIn('profiles',data)
                     self.assertEqual(data['fleet_origin'],'https://device.tailnet.ts.net:8795')
+                with urllib.request.urlopen(urllib.request.Request(base+'/',headers={'Authorization':auth})) as r:
+                    markup=r.read().decode()
+                    self.assertIn('Your business at a glance',markup)
+                    self.assertIn('class="business-top-right"',markup)
+                    self.assertLess(markup.index('class="business-rail"'),markup.index('class="business-top"'))
+                    self.assertIn('id="dashboardLanguage"',markup)
+                    self.assertIn('id="businessAppearance"',markup)
+                    self.assertEqual(r.headers['Cache-Control'],'no-store')
+                with urllib.request.urlopen(urllib.request.Request(base+'/style.css',headers={'Authorization':auth})) as r:
+                    self.assertIn('Fleet parity:',r.read().decode())
+
                 with self.assertRaises(urllib.error.HTTPError) as e:urllib.request.urlopen(urllib.request.Request(base+'/api/search',data=b'{}',headers={'Authorization':auth,'Content-Type':'application/json'}))
                 self.assertEqual(e.exception.code,403)
             finally:http.shutdown();http.server_close();t.join()

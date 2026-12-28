@@ -101,3 +101,100 @@ body{font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",s
 
 /* Template main-content gutter (desktop sidebar stays independent). */
 @media(min-width:1024px){.business-workspace>section,.business-workspace>#status,.business-workspace>footer{margin-left:clamp(24px,3vw,48px)}.business-workspace>header{padding-left:0;margin-left:clamp(24px,3vw,48px)}}
+
+/* Fleet parity: same Tremor shell, content gutters and responsive navigation.
+   Business uses its own records and forms, not Fleet's data or placeholders. */
+:root{font:14px/1.5 Inter,system-ui,-apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color-scheme:light}
+:root[data-theme=dark]{color-scheme:dark}
+@media(prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark}}
+body{font:inherit;background:var(--tr-bg);color:var(--tr-text)}
+.business-workspace{width:100%;margin:0;min-height:100dvh;padding:0 clamp(20px,3.5vw,52px) 32px 0;grid-template-columns:288px minmax(0,1fr);grid-template-rows:auto auto auto 1fr}
+.business-workspace .business-rail{height:100dvh;max-height:100dvh;padding:16px;gap:24px;align-self:start}
+.business-workspace .business-brand{text-decoration:none;flex:none;gap:10px;padding:6px 8px;min-height:52px;font-size:12px}
+.business-workspace .business-mark{flex:none;width:32px;height:32px;font-size:14px}
+.business-brand-name{color:var(--tr-muted);font-size:12px;line-height:1.25}
+.business-brand-name strong{margin-top:2px;font-size:14px;color:var(--tr-text)}
+.business-workspace .business-rail nav{align-items:stretch;gap:2px;min-height:0}
+.business-rail .business-nav-group{gap:2px}
+.business-rail .business-nav-title{margin:20px 0 4px;padding:0 8px;font-weight:500;text-transform:none;letter-spacing:0}
+.business-rail .business-nav-group:first-child .business-nav-title{margin-top:0}
+.business-rail nav a#fleetLink{min-height:34px;padding:6px 8px;font-size:14px;font-weight:500;gap:10px;border:0;border-radius:6px}
+.business-rail .business-rail-footer{color:var(--tr-muted);margin-top:auto;padding:13px 9px 0;flex:none}
+.business-workspace>header,.business-workspace>section,.business-workspace>#status,.business-workspace>footer{margin-left:clamp(20px,3.5vw,52px)}
+.business-workspace>header{min-height:64px;display:flex;align-items:center;justify-content:space-between;padding:10px 0;gap:8px;flex-wrap:wrap;position:sticky;top:0;z-index:4}
+.business-location{display:flex;align-items:center;gap:9px;flex:1;min-width:0;white-space:nowrap;font-size:12px;color:var(--tr-muted)}
+.business-location strong{color:var(--tr-text);font-size:14px;font-weight:700}
+.business-top-right{display:flex;align-items:center;justify-content:flex-end;flex-wrap:wrap;gap:8px}
+.business-workspace .business-top-right button{min-height:34px;padding:7px 9px;font-size:12px;font-weight:500;line-height:1.5}
+.private-access{display:inline-flex;align-items:center;gap:5px;white-space:nowrap;padding:5px 10px;border-radius:99px;background:var(--tr-soft);color:var(--tr-muted);font-size:12px;font-weight:650}
+.private-access .private-dot,.business-rail-footer .private-dot{width:8px;height:8px;flex:none;background:var(--good)}
+#demoNotice{flex-basis:100%;margin:0 0 8px;font-size:12px}
+.business-workspace>section{margin-top:0;padding:0;border:0;background:transparent;box-shadow:none;min-width:0}
+.business-workspace>section:not(#overview){padding-top:32px}
+.business-workspace>section:not(#overview)>h2{font-size:20px;line-height:28px;font-weight:600;margin-bottom:20px}
+.business-workspace .page-intro{margin:32px 0 16px}
+.business-workspace .page-intro h2{font-size:20px;line-height:28px;font-weight:600}
+.business-workspace .page-intro p{font-size:14px;line-height:20px}
+.business-workspace #overviewMetrics{margin-top:24px}
+.business-workspace #overviewMetrics .metric{position:relative;align-items:flex-start;justify-content:space-between;min-height:94px;padding-right:28px}
+.business-workspace #overviewMetrics .metric small{line-height:20px;font-size:14px;font-weight:700}
+.business-workspace .tile-icon{display:grid;place-items:center;position:absolute;top:4px;right:6px;width:20px;height:20px;border-radius:4px;background:var(--tr-soft);color:var(--tr-accent)}
+.business-workspace .tile-icon svg{width:13px;height:13px}
+.business-workspace .business-insights{margin:24px 0 32px;gap:40px}
+.business-workspace .insight-panel h3{font-size:14px;line-height:20px;margin:0 0 18px}
+.order-health-visual{display:flex;gap:20px;align-items:center;min-height:140px}
+.order-ring{width:110px;height:110px;flex:0 0 110px;display:grid;place-items:center;border-radius:50%;background:conic-gradient(var(--tr-accent) 0 var(--delivered-end,0%),var(--tr-progress) var(--delivered-end,0%) 100%)}
+.order-ring>div{width:82px;height:82px;display:grid;align-content:center;justify-items:center;border-radius:50%;background:var(--tr-surface);gap:2px}
+.order-ring strong{font-size:22px;color:var(--tr-text);font-weight:600;letter-spacing:-.03em;line-height:1.2}
+.order-ring small{font-size:10px;color:var(--tr-muted)}
+.order-health-legend{flex:1;min-width:0}
+.breakdown-label{display:flex;align-items:center;justify-content:space-between;gap:8px;line-height:20px;color:var(--tr-text);font-size:14px}
+.business-workspace .breakdown-row{margin-bottom:12px}
+.business-workspace .breakdown-row:last-child{margin-bottom:0}
+.business-workspace #overviewReminders{padding:14px 16px;border:1px solid var(--tr-line);border-radius:8px;box-shadow:none;background:transparent;margin-top:0}
+.business-workspace #overviewReminders p{margin:4px 0;overflow-wrap:anywhere}
+.business-workspace #recentPayments{padding:0;background:transparent;border-radius:8px;border:1px solid var(--tr-line);overflow:auto}
+.business-empty{min-height:150px;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:12px;padding:30px 18px;text-align:center}
+.business-empty .empty-icon{width:40px;height:40px;display:grid;place-items:center;border-radius:6px;background:var(--tr-soft);color:var(--tr-accent)}
+.business-empty .empty-icon svg{width:22px;height:22px}
+.business-empty strong{font-size:14px;color:var(--tr-muted);font-weight:500}
+.business-workspace .payment-panel{margin-top:12px}
+.business-workspace .payment-panel .insight-heading h3{margin:0}
+.business-workspace>footer{align-self:start;margin-top:20px;font-size:12px}
+.business-workspace .primary-action,.business-workspace form>button:first-of-type,.business-workspace #search{background:#4f46e5;color:#fff;border-color:#4f46e5}
+@media(max-width:1279px){.business-workspace #overviewMetrics .metric:nth-child(odd){border-left:0;padding-left:0}}
+@media(max-width:1023px){
+ .business-workspace{display:block;padding:0 16px 24px}
+ .business-workspace>header,.business-workspace>section,.business-workspace>#status,.business-workspace>footer{margin-left:0}
+ .business-workspace .business-rail{margin:0 -16px;position:sticky;top:0;z-index:20;height:auto;max-height:none;gap:8px;padding:10px 12px;border-bottom:1px solid var(--tr-line);border-right:0}
+ .business-workspace .business-brand{display:flex;width:max-content;min-height:38px}
+ .business-workspace .business-rail nav{display:flex;flex-direction:row;overflow-x:auto;flex-wrap:nowrap;align-items:center;gap:5px;padding:0;scrollbar-width:thin}
+ .business-rail .business-nav-group{display:flex;flex:none;gap:2px}
+ .business-rail .business-nav-title,.business-rail .business-rail-footer{display:none}
+ .business-workspace .business-rail nav button,.business-workspace .business-rail nav a{white-space:nowrap;width:auto;flex:none;min-height:34px}
+ .business-workspace>header{padding:8px 0;position:static}
+ .business-workspace .business-insights{grid-template-columns:1fr;gap:24px}
+}
+@media(max-width:639px){
+ .business-workspace{padding-inline:13px}
+ .business-workspace .business-rail{margin-inline:-13px}
+ .business-workspace .business-location{flex-basis:100%;white-space:normal}
+ .business-top-right{width:100%;justify-content:flex-start;gap:5px}
+ .business-workspace .business-top-right button{font-size:11px}
+ .private-access{font-size:10px;padding:5px 7px}
+ .business-workspace .page-intro{margin-top:20px}
+ .business-workspace .overview-actions{flex-wrap:wrap;width:100%}
+ .business-workspace #overviewMetrics .metric{min-height:75px;padding-right:6px}
+ .business-workspace #overviewMetrics .metric small{font-size:12px;overflow-wrap:anywhere}
+ .business-workspace #overviewMetrics .metric .tile-icon{display:none}
+ .order-health-visual{gap:10px}
+ .order-ring{width:88px;height:88px;flex-basis:88px}
+ .order-ring>div{width:64px;height:64px}
+ .order-ring strong{font-size:18px}
+ .order-ring small{font-size:9px}
+ .breakdown-label{font-size:12px}
+ .business-workspace>section:not(#overview){padding-top:20px}
+}
+.business-workspace .order-health-legend .breakdown-row{border:0;padding:0;margin:0 0 12px}
+.business-workspace .order-health-legend .breakdown-row:last-child{margin-bottom:0}
+.business-workspace .order-health-legend .breakdown-label{margin:0 0 5px}

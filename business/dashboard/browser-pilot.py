@@ -62,6 +62,22 @@ def main():
                 assert page.evaluate("fleetUrl('http://localhost:8791')")=='http://localhost:8795/'
                 expect(page.locator('.quick-actions')).to_have_count(0)
                 expect(page.locator('#orderBreakdown progress')).to_have_count(3)
+                expect(page.get_by_role('heading',name='Your business at a glance')).to_be_visible()
+                expect(page.locator('#overviewMetrics .metric .tile-icon')).to_have_count(4)
+                expect(page.locator('.order-ring')).to_be_visible()
+                expect(page.locator('nav [data-tab=overview]')).to_have_attribute('aria-current','page')
+                expect(page.locator('.business-location strong')).to_have_text('JobbiSoft Business')
+                for mode in ('Light','Dark','Auto'):
+                    page.locator('#businessAppearance').click()
+                    expect(page.locator('#businessAppearance')).to_have_text('Appearance: '+mode)
+                    if mode!='Auto':expect(page.locator('html')).to_have_attribute('data-theme',mode.lower())
+                for width in (1440,390,320):
+                    page.set_viewport_size({'width':width,'height':844})
+                    expect(page.locator('.business-brand')).to_be_visible()
+                    expect(page.locator('#orderBreakdown')).to_be_visible()
+                    assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'),width
+                page.set_viewport_size({'width':1440,'height':900})
+
                 page.locator('nav [data-tab=hardware]').click()
                 expect(page.get_by_text('Dell OptiPlex 7060 MT i5 16GB 256GB SSD')).to_be_visible()
                 page.locator('#target').select_option('US')
@@ -147,7 +163,7 @@ def main():
                 page.reload()
                 page.locator('nav [data-tab=orders]').click()
                 expect(page.get_by_role('heading',name='DEMO-1 · Synthetic order')).to_be_visible()
-                page.locator('#dashboardLanguage').select_option('es')
+                page.locator('#dashboardLanguage').click()
                 expect(page.locator('nav [data-tab=orders]')).to_have_text('Pedidos y garantías')
                 page.locator('#orderPanel > summary').click()
                 expect(page.locator('#order').get_by_role('button',name='Guardar pedido')).to_be_visible()
