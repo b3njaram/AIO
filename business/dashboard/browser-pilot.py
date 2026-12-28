@@ -113,20 +113,7 @@ def main():
                 page.locator('#fleetRefresh').click()
                 expect(page.locator('#fleetCustomerStatus')).to_have_text('Fleet synchronized')
                 expect(page.locator('#applianceList a').first).to_have_attribute('href','http://127.0.0.1:8795/?view=device&id=1')
-                page.locator('nav [data-tab=installation]').click()
-                page.locator('#planPanel > summary').click()
-                q=page.locator('#planForm');select(q,'order_id','FLEET-1');fill(q,'name','demo1')
-                q.get_by_role('button',name='Generate installation plan').click()
-                expect(page.locator('#planOutput')).to_contain_text('--name demo1')
-                with page.expect_download() as d:page.locator('#downloadProfile').click()
-                profile=json.loads(Path(d.value.path()).read_text())
-                assert profile['kind']=='jobbi-install-profile' and profile['name']=='demo1' and profile['base_port']==18080 and 'apps' in profile
-                assert 'order_id' not in profile and 'note' not in profile
-                page.locator('#eventPanel > summary').click()
-                event=page.locator('#eventForm')
-                select(event,'order_id','FLEET-1');select(event,'step','storage');select(event,'result','passed');fill(event,'note','Verified synthetic mount')
-                event.get_by_role('button').click()
-                expect(page.locator('#eventList')).to_contain_text('Verified synthetic mount')
+                assert page.locator('nav [data-tab=installation], #installation, #planForm, #eventForm').count()==0
                 page.locator('nav [data-tab=orders]').click()
                 page.locator('#componentPanel > summary').click()
                 component=page.locator('#componentForm')
@@ -158,7 +145,7 @@ def main():
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
                 assert not errors,errors
                 browser.close()
-            print('PASS: browser Fleet sync, generated order and payment, pricing, installation, warranty, documents and persistence')
+            print('PASS: browser Fleet sync, generated order and payment, pricing, warranty, documents and persistence')
         finally:
             proc.terminate();proc.wait(timeout=10)
 def no_login_demo():

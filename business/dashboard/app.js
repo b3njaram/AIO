@@ -14,7 +14,7 @@ function formdata(id){return Object.fromEntries(new FormData($(id)))}
 function fmt(n,cur){return new Intl.NumberFormat(uiLanguage==='es'?'es-MX':'en-US',{style:'currency',currency:cur}).format(Number(n))}
 function currency(m){return m==='MX'?'MXN':'USD'}
 function metric(target,label,value,icon){const d=el('div',undefined,'metric');if(icon){const badge=el('span',undefined,'tile-icon');badge.setAttribute('aria-hidden','true');badge.append(lineIcon(icon));d.append(badge)}d.append(el('small',translate(label)),el('strong',value));target.append(d)}
-function tab(name){if(!['overview','costing','orders','installation','customers','documents'].includes(name))name='overview';for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==name;for(const b of document.querySelectorAll('nav button')){const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}const selected=document.querySelector('nav button.active');$('businessPageName').textContent=selected?.textContent?.trim()||'';if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);window.scrollTo({top:0,behavior:'instant'})}
+function tab(name){if(!['overview','costing','orders','customers','documents'].includes(name))name='overview';for(const s of document.querySelectorAll('main>section'))s.hidden=s.id!==name;for(const b of document.querySelectorAll('nav button')){const active=b.dataset.tab===name;b.classList.toggle('active',active);if(active)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current')}const selected=document.querySelector('nav button.active');$('businessPageName').textContent=selected?.textContent?.trim()||'';if(location.hash!=='#'+name)history.replaceState(null,'','#'+name);window.scrollTo({top:0,behavior:'instant'})}
 // Fleet is a separate, private administrator application, not a dashboard tab.
 function fleetUrl(origin) {
   const url = new URL(origin);
@@ -25,7 +25,7 @@ function fleetUrl(origin) {
 $('fleetLink').href=fleetUrl(location.origin);
 $('fleetLink').querySelector('.nav-icon').replaceChildren(lineIcon('monitor'));
 document.querySelector('.business-brand').onclick=event=>{event.preventDefault();tab('overview')};
-for(const b of document.querySelectorAll('nav button'))b.onclick=()=>tab(b.dataset.tab);tab(['overview','costing','orders','installation','customers','documents'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>tab(b.dataset.tab);tab(['overview','costing','orders','customers','documents'].includes(location.hash.slice(1))?location.hash.slice(1):'overview');
 for(const b of document.querySelectorAll('nav [data-tab]')){const id=b.dataset.tab;let slot=b.querySelector('span[aria-hidden]');if(!slot){slot=document.createElement('span');slot.setAttribute('aria-hidden','true');b.prepend(slot)}slot.className='nav-icon';slot.replaceChildren(lineIcon(id))}
 $('overviewCustomers').onclick=()=>tab('customers');$('overviewOrders').onclick=()=>tab('orders');$('overviewNewOrder').onclick=()=>{tab('orders');$('orderPanel').open=true;$('clearOrder').click();$('orderPanel').scrollIntoView({block:'start'});$('order').elements.label.focus()};
 function renderOrderBreakdown(){
@@ -57,16 +57,10 @@ for(const x of orders){const c=el('article',undefined,'ordercard');c.id='order-'
  c.append(button('Edit order details',()=>{clearOrder();$('orderPanel').open=true;editing=x.id;const f=$('order');for(const key of ['id','label','market','stage','delivered','months','hardware_condition','note'])if(x[key]!=null)f.elements[key].value=x[key];f.elements.total.value=(x.total/100).toFixed(2);for(const key of ['id','market','total'])f.elements[key].disabled=true;if(x.fleet){f.elements.label.disabled=true;f.elements.months.disabled=true;}f.scrollIntoView({behavior:'smooth'});notice('Editing '+x.id+'; original cash agreement cannot be changed here.')}));$('orderList').append(c)}}
 $('order').onsubmit=attempt(async e=>{e.preventDefault();const data=formdata('order');if(editing){data.id=editing;const old=orders.find(o=>o.id===editing);if(old?.fleet){data.label=old.label;data.months=old.fleet.support;}}await api(editing?'order-update':'order',data);clearOrder();await loadOrders();notice('Order saved.')});
 $('payment').onsubmit=attempt(async e=>{e.preventDefault();const submit=e.target.querySelector('button');if(submit.disabled)return;submit.disabled=true;try{await api('payment',formdata('payment'));e.target.reset();e.target.elements.date.value=iso();await loadOrders();notice('Payment recorded.')}finally{submit.disabled=false}});
-let planResult=null;
 function downloadText(name,text,mime='text/plain'){const url=URL.createObjectURL(new Blob([text],{type:mime}));const a=el('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000)}
-for(const [id,label] of Object.entries({music:'Music',movies:'Movies',photos:'Photos',files:'Files',passwords:'Passwords',tasks:'Tasks',monitor:'Monitoring',remote:'Remote access'})){const l=el('label');const c=el('input');c.type='checkbox';c.name='apps';c.value=id;c.checked=true;l.append(c,document.createTextNode(label));$('planApps').append(l)}
-function refreshOperations(){const choices=orders.map(o=>[o.id,o.id+' · '+(o.label||o.market)]);for(const [id,optional] of [['planForm',true],['documentForm',false],['componentForm',false],['eventForm',false]]){const s=$(id).elements.order_id;const prev=s.value;opts(s,[...(optional?[['','No saved order']]:[]),...choices]);if([...s.options].some(x=>x.value===prev))s.value=prev}
+function refreshOperations(){const choices=orders.map(o=>[o.id,o.id+' · '+(o.label||o.market)]);for(const [id,optional] of [['documentForm',false],['componentForm',false]]){const s=$(id).elements.order_id;const prev=s.value;opts(s,[...(optional?[['','No saved order']]:[]),...choices]);if([...s.options].some(x=>x.value===prev))s.value=prev}
 refreshReceiptChoices();
-$('reminders').replaceChildren();for(const o of orders){if(!o.fleet&&o.stage!=='delivered')continue;if(o.fleet?.removed)continue;for(const [k,label] of [['support_end','Support'],['warranty_end','Hardware warranty'],['installation_warranty_end','Installation warranty']]){if(!o[k])continue;const days=Math.ceil((Date.parse(o[k])-Date.parse(iso()))/86400000);if(days<=30&&days>=0)$('reminders').append(el('p',o.id+' · '+label+' ends in '+days+' days ('+o[k]+')'))}}renderInstallRecords();if(!$('reminders').children.length)$('reminders').append(el('p',translate('No recorded expiry in the next 30 days.')));renderOverview()}
-$('planForm').onsubmit=attempt(async e=>{e.preventDefault();const d=formdata('planForm');d.apps=[...$('planApps').querySelectorAll('input:checked')].map(x=>x.value);d.mirror=e.target.elements.mirror.checked;planResult=await api('plan',d);$('planOutput').textContent=planResult.note+'\n\n'+planResult.commands;$('downloadPlan').disabled=false;$('downloadProfile').disabled=false;await loadPlans();notice('Plan generated; review and execute only on the customer host.')});
-$('downloadPlan').onclick=()=>{if(planResult)downloadText(planResult.name+'-installation.txt',planResult.note+'\n\n'+planResult.commands)};
-$('downloadProfile').onclick=()=>{if(planResult){const {name,apps,tz,port,tb,ram,mirror}=planResult;downloadText(name+'-usb-profile.json',JSON.stringify({schema:1,kind:'jobbi-install-profile',name,apps,tz,base_port:port,requestedTB:tb,ramGB:ram,mirror},null,2))}};
-async function loadPlans(){const arr=await api('plans');$('savedPlans').replaceChildren();for(const x of arr){const p=el('p');p.append(document.createTextNode(x.order_id+' · '+x.plan.name+' · '+x.plan.tb+' TB '),button('View plan',()=>{$('planPanel').open=true;planResult=x.plan;$('planOutput').textContent=x.plan.note+'\n\n'+x.plan.commands;$('downloadPlan').disabled=false;$('downloadProfile').disabled=false}));$('savedPlans').append(p)}}
+$('reminders').replaceChildren();for(const o of orders){if(!o.fleet&&o.stage!=='delivered')continue;if(o.fleet?.removed)continue;for(const [k,label] of [['support_end','Support'],['warranty_end','Hardware warranty'],['installation_warranty_end','Installation warranty']]){if(!o[k])continue;const days=Math.ceil((Date.parse(o[k])-Date.parse(iso()))/86400000);if(days<=30&&days>=0)$('reminders').append(el('p',o.id+' · '+label+' ends in '+days+' days ('+o[k]+')'))}}renderWarrantyRecords();if(!$('reminders').children.length)$('reminders').append(el('p',translate('No recorded expiry in the next 30 days.')));renderOverview()}
 function refreshReceiptChoices(){
   const form=$('documentForm').elements;
   const receipt=form.kind.value==='receipt';
@@ -85,9 +79,8 @@ $('documentForm').onsubmit=attempt(async event=>{
   downloadText(data.order_id+'-'+data.kind+'-'+data.lang+'.pdf',bytes,'application/pdf');
 });
 
-function renderInstallRecords(){
+function renderWarrantyRecords(){
   $('componentList').replaceChildren();
-  $('eventList').replaceChildren();
   for(const order of orders){
     for(const row of order.components){
       const label=order.id+' · '+row.component+' · '+row.provider+' · '+row.expires;
@@ -95,12 +88,9 @@ function renderInstallRecords(){
       const days=(Date.parse(row.expires)-Date.parse(iso()))/86400000;
       if(days>=0&&days<=30)$('reminders').append(el('p',label+' · '+days+' days / días'));
     }
-    for(const row of order.installation_events){
-      $('eventList').append(el('p',[order.id,row.recorded,row.step,row.result,row.note].filter(Boolean).join(' · ')));
-    }
   }
 }
-for(const [id,endpoint] of [['componentForm','component'],['eventForm','installation-event']]){
+for(const [id,endpoint] of [['componentForm','component']]){
   $(id).onsubmit=attempt(async event=>{
     event.preventDefault();
     await api(endpoint,formdata(id));
@@ -141,5 +131,5 @@ function renderFleet(){
 }
 $('fleetSearch').oninput=renderFleet;
 $('fleetRefresh').onclick=attempt(loadOrders);
-document.addEventListener('jobbi-language',attempt(async()=>{$('businessPageName').textContent=document.querySelector('nav button.active')?.textContent?.trim()||'';await loadOrders();await loadPlans()}));
-(async()=>{try{init=await api('init');if(init.fleet_origin)$('fleetLink').href=init.fleet_origin+'/';if(init.preview)document.title='JobbiSoft Business — Demo';await loadOrders();await loadPlans();setInterval(()=>{if(!document.hidden&&!document.activeElement?.closest('form')&&!document.activeElement?.closest('#pendingFleet'))loadOrders().catch(e=>notice(e.message))},60000)}catch(e){notice(e.message)}})();
+document.addEventListener('jobbi-language',attempt(async()=>{$('businessPageName').textContent=document.querySelector('nav button.active')?.textContent?.trim()||'';await loadOrders()}));
+(async()=>{try{init=await api('init');if(init.fleet_origin)$('fleetLink').href=init.fleet_origin+'/';if(init.preview)document.title='JobbiSoft Business — Demo';await loadOrders();setInterval(()=>{if(!document.hidden&&!document.activeElement?.closest('form')&&!document.activeElement?.closest('#pendingFleet'))loadOrders().catch(e=>notice(e.message))},60000)}catch(e){notice(e.message)}})();

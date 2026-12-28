@@ -1,6 +1,6 @@
 'use strict';
 const spanish = new Map(`
-Track sales, installations, warranties and payments.|Consulta ventas, instalaciones, garantías y pagos.
+Track sales, warranties and payments.|Consulta ventas, garantías y pagos.
 Recent payments|Pagos recientes
 No payments yet.|Aún no hay pagos.
 Payment type|Tipo de pago
@@ -127,8 +127,6 @@ Verification requirements|Requisitos de verificación
 Verify a purchase option|Verificar una oferta
 Create or edit order|Crear o editar pedido
 Warranty and payment terms|Condiciones de garantía y pago
-Create installation plan|Crear plan de instalación
-Installation log|Bitácora de instalación
 Component warranties|Garantías por componente
 Create or edit support case|Crear o editar caso
 Plain text draft|Borrador de texto
@@ -138,7 +136,6 @@ JOBBISOFT / PRIVATE OPERATIONS|JOBBISOFT / OPERACIONES PRIVADAS
 Business dashboard|Panel de administración
 Profitability|Rentabilidad
 Orders & warranty|Pedidos y garantías
-Installation|Instalación
 Find compatible hardware|Buscar equipo compatible
 Build|Configuración
 Target market|Mercado de destino
