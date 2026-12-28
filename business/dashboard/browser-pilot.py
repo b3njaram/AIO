@@ -2,6 +2,7 @@
 import json,os,secrets,subprocess,sys,tempfile,time,urllib.request,urllib.error,base64
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
+from test_fleet_sync import fixture
 ROOT=Path(__file__).resolve().parents[2]
 def main():
     assert os.environ.get('GITHUB_ACTIONS')=='true','CI only'
@@ -13,6 +14,7 @@ def main():
         reports.mkdir(parents=True)
         offers={'offers':[{'market':'US','part':'computer','supplier':'eBay','title':'Dell OptiPlex 7060 MT i5 16GB 256GB SSD','price':'150','shipping':'20','condition':'Used','currency':'USD','decision':'candidate','reason':'Check hardware','url':'https://www.ebay.com/itm/123456789','notes':'Synthetic fixture'}],'coverage':[['Fixture','No live data']],'bom':[]}
         (reports/'offers.json').write_text(json.dumps(offers))
+        fixture(home/'fleet.sqlite3');env['JOBBI_FLEET_DB']=str(home/'fleet.sqlite3')
         rd,wr=os.pipe()
         try:
             with os.fdopen(wr,'w',encoding='utf-8') as credential:credential.write(password+'\n')
@@ -47,7 +49,7 @@ def main():
             assert status('macmini2012:18790','https://evil.example')==403
             assert status('macmini2012.demo.ts.net','http://macmini2012.demo.ts.net')==403
             with sync_playwright() as playwright:
-                browser=playwright.chromium.launch()
+                browser=playwright.chromium.launch(executable_path=os.environ.get("JOBBI_TEST_CHROMIUM"))
                 page=browser.new_page(http_credentials={'username':'owner','password':password},accept_downloads=True)
                 errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
                 page.goto(base)
@@ -85,55 +87,35 @@ def main():
                 expect(page.get_by_role('heading',name='Your business at a glance')).to_be_visible()
                 expect(page.locator('html')).to_have_attribute('lang','en')
 
-                page.locator('nav [data-tab=hardware]').click()
-                expect(page.get_by_text('Dell OptiPlex 7060 MT i5 16GB 256GB SSD')).to_be_visible()
-                page.locator('#target').select_option('US')
-                form=page.locator('#confirm')
+                assert page.locator('nav [data-tab=hardware],nav [data-tab=support]').count()==0
+                assert page.get_by_text('Cash only · Private',exact=True).count()==0
                 def fill(form,name,value):form.locator('[name="'+name+'"]').fill(str(value))
                 def select(form,name,value):form.locator('[name="'+name+'"]').select_option(value)
-                page.get_by_role('button',name='Review / confirm').click()
-                fill(form,'exact_model','Dell OptiPlex 7060 MT i5 16GB 256GB SSD');select(form,'condition','used')
-                for k,v in {'available_quantity':'1','unit_price':'150','unit_shipping':'20','unit_tax':'10','unit_import':'0','warranty':'Verified US warranty'}.items():fill(form,k,v)
-                form.locator('[name=compatibility_checked]').check();form.locator('[name=confirmed]').check()
-                form.get_by_role('button',name='Save confirmed offer').click()
-                expect(page.get_by_text('Confirmed offer saved.')).to_be_visible()
-                select(form,'part','hdd');select(form,'supplier','eBay');fill(form,'url','https://www.ebay.com/itm/987654321');fill(form,'exact_model','WD40EFPX');select(form,'condition','new')
-                for k,v in {'available_quantity':'2','unit_price':'100','unit_shipping':'0','unit_tax':'5','unit_import':'0','warranty':'Verified US warranty'}.items():fill(form,k,v)
-                form.locator('[name=compatibility_checked]').check();form.locator('[name=confirmed]').check()
-                form.get_by_role('button',name='Save confirmed offer').click()
-                expect(page.get_by_text('Lowest complete confirmed build: $390.00')).to_be_visible()
-                page.get_by_role('button',name='Use confirmed hardware cost in profitability').click()
+                page.locator('nav [data-tab=costing]').click()
                 c=page.locator('#cost')
-                expect(c.locator('[name=hardware]')).to_have_value('390.00')
-                for k,v in {'labor':'50','support':'20','shipping':'0','warranty':'20','overhead':'10'}.items():fill(c,k,v)
+                for k,v in {'hardware':'390','labor':'50','support':'20','shipping':'0','warranty':'20','overhead':'10'}.items():fill(c,k,v)
                 c.get_by_role('button',name='Calculate').click()
                 expect(page.get_by_text('Calculation complete; verify tax and final agreed amount.')).to_be_visible()
                 page.get_by_role('button',name='Start order from calculated price').click()
-                o=page.locator('#order');fill(o,'id','DEMO-1');fill(o,'label','Synthetic order');o.get_by_role('button',name='Save order').click()
-                expect(page.get_by_role('heading',name='DEMO-1 · Synthetic order')).to_be_visible()
+                o=page.locator('#order');fill(o,'label','Synthetic order');o.get_by_role('button',name='Save order').click()
+                expect(page.get_by_text('Order saved.',exact=True)).to_be_visible()
+                expect(page.locator('#orderList')).to_contain_text('Synthetic order')
+                expect(page.locator('#orderList')).to_contain_text('FLEET-1 · Fixture customer')
+                expect(page.locator('#pendingFleet')).to_contain_text('Pending customer')
                 page.locator('#paymentPanel > summary').click()
-                p=page.locator('#payment');fill(p,'transaction','TX1');fill(p,'amount','100');p.get_by_role('button',name='Record cash').click()
-                expect(page.get_by_text('Cash recorded. Issue applicable receipt separately.')).to_be_visible()
+                p=page.locator('#payment');select(p,'id','FLEET-1');fill(p,'amount','100')
+                assert p.locator('[name=transaction]').count()==0
+                p.get_by_role('button',name='Record payment').click()
+                expect(page.get_by_text('Payment recorded.',exact=True)).to_be_visible()
                 page.locator('nav [data-tab=customers]').click()
-                page.locator('#appliancePanel > summary').click()
-                ap=page.locator('#applianceForm');fill(ap,'id','HOME1');fill(ap,'label','Fixture appliance');select(ap,'order_id','DEMO-1')
-                ap.get_by_role('button',name='Save appliance').click()
-                expect(page.locator('#applianceList')).to_contain_text('Fixture appliance')
-                page.once('dialog',lambda d:d.accept())
-                page.get_by_role('button',name='Record customer consent').click()
-                expect(page.locator('#applianceList')).to_contain_text('No report')
-                from datetime import datetime,timezone
-                payload={'schema':1,'kind':'jobbi-health-share','appliance_id':'HOME1','at':datetime.now(timezone.utc).isoformat(),'release':'a'*40,'free_percent':60,'temperature_c':40,'alerts':0,'backup':'verified','raid':'healthy','updates':'current'}
-                page.get_by_text('Import shared report',exact=True).click()
-                page.locator('#healthFile').set_input_files({'name':'health.json','mimeType':'application/json','buffer':json.dumps(payload).encode()})
-                page.locator('#healthImport button').click()
-                expect(page.locator('#applianceList')).to_contain_text('No reported alerts')
-                page.once('dialog',lambda d:d.accept())
-                page.get_by_role('button',name='Revoke sharing').click()
-                expect(page.locator('#applianceList')).to_contain_text('Not shared')
+                expect(page.locator('#applianceList')).to_contain_text('Fixture customer')
+                expect(page.locator('#applianceList')).to_contain_text('Pending customer')
+                page.locator('#fleetRefresh').click()
+                expect(page.locator('#fleetCustomerStatus')).to_have_text('Fleet synchronized')
+                expect(page.locator('#applianceList a').first).to_have_attribute('href','http://127.0.0.1:8795/?view=device&id=1')
                 page.locator('nav [data-tab=installation]').click()
                 page.locator('#planPanel > summary').click()
-                q=page.locator('#planForm');select(q,'order_id','DEMO-1');fill(q,'name','demo1')
+                q=page.locator('#planForm');select(q,'order_id','FLEET-1');fill(q,'name','demo1')
                 q.get_by_role('button',name='Generate installation plan').click()
                 expect(page.locator('#planOutput')).to_contain_text('--name demo1')
                 with page.expect_download() as d:page.locator('#downloadProfile').click()
@@ -142,34 +124,27 @@ def main():
                 assert 'order_id' not in profile and 'note' not in profile
                 page.locator('#eventPanel > summary').click()
                 event=page.locator('#eventForm')
-                select(event,'step','storage');select(event,'result','passed');fill(event,'note','Verified synthetic mount')
+                select(event,'order_id','FLEET-1');select(event,'step','storage');select(event,'result','passed');fill(event,'note','Verified synthetic mount')
                 event.get_by_role('button').click()
                 expect(page.locator('#eventList')).to_contain_text('Verified synthetic mount')
-                page.locator('nav [data-tab=support]').click()
+                page.locator('nav [data-tab=orders]').click()
                 page.locator('#componentPanel > summary').click()
                 component=page.locator('#componentForm')
-                fill(component,'component','Drive A');fill(component,'provider','Demo vendor');fill(component,'expires','2028-12-31')
+                select(component,'order_id','FLEET-1');fill(component,'component','Drive A');fill(component,'provider','Demo vendor');fill(component,'expires','2028-12-31')
                 component.get_by_role('button').click()
                 expect(page.locator('#componentList')).to_contain_text('Drive A')
-                page.locator('#casePanel > summary').click()
-                case=page.locator('#caseForm');fill(case,'id','CASE1');fill(case,'subject','Synthetic support');case.get_by_role('button',name='Save case').click()
-                expect(page.get_by_role('heading',name='CASE1 · Synthetic support')).to_be_visible()
                 page.locator('nav [data-tab=documents]').click()
-                page.get_by_text('Plain text draft',exact=True).click()
-                h=page.locator('#handoffForm');select(h,'lang','es')
-                with page.expect_download() as d:h.get_by_role('button',name='Download handoff draft').click()
-                assert 'Folio: DEMO-1' in Path(d.value.path()).read_text()
                 documents=page.locator('#documentForm')
-                select(documents,'lang','es')
-                for kind in ('quote','handoff','receipt','acceptance'):
+                select(documents,'lang','es');select(documents,'order_id','FLEET-1')
+                for kind in ('quote','receipt','acceptance'):
                     select(documents,'kind',kind)
-                    if kind=='receipt':select(documents,'transaction','TX1')
+                    if kind=='receipt':expect(documents.locator('[name=transaction] option')).to_have_count(1)
                     with page.expect_download() as d:
                         documents.get_by_role('button').click()
                     assert Path(d.value.path()).read_bytes().startswith(b'%PDF-')
                 page.reload()
                 page.locator('nav [data-tab=orders]').click()
-                expect(page.get_by_role('heading',name='DEMO-1 · Synthetic order')).to_be_visible()
+                expect(page.get_by_role('heading',name='FLEET-1 · Fixture customer')).to_be_visible()
                 page.locator('#dashboardLanguage').click()
                 expect(page.locator('nav [data-tab=orders]')).to_have_text('Pedidos y garantías')
                 page.locator('#orderPanel > summary').click()
@@ -179,16 +154,17 @@ def main():
                 page.set_viewport_size({'width':390,'height':844})
                 page.locator('nav [data-tab=overview]').click()
                 expect(page.locator('#overview')).to_be_visible()
-                expect(page.locator('#recentPayments')).to_contain_text('DEMO-1')
+                expect(page.locator('#recentPayments')).to_contain_text('FLEET-1')
                 assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
                 assert not errors,errors
                 browser.close()
-            print('PASS: browser hardware confirmation, BOM, pricing, cash order, install plan, support case, handoff and persistence')
+            print('PASS: browser Fleet sync, generated order and payment, pricing, installation, warranty, documents and persistence')
         finally:
             proc.terminate();proc.wait(timeout=10)
 def no_login_demo():
     with tempfile.TemporaryDirectory() as tmp:
         env={**os.environ,'HOME':tmp}
+        fixture(Path(tmp)/'fleet.sqlite3');env['JOBBI_FLEET_DB']=str(Path(tmp)/'fleet.sqlite3')
         command=[sys.executable,str(ROOT/'business/dashboard/server.py'),'--preview-no-auth','--port','8791','--allow-origin','http://macmini2012:8791']
         proc=subprocess.Popen(command,env=env,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
         base='http://127.0.0.1:8791'
@@ -208,6 +184,7 @@ def no_login_demo():
                 except OSError:time.sleep(.25)
             else:raise RuntimeError('Demo unavailable')
             assert json.loads(body)['preview'] is True
+            code,body=request('/api/workspace');assert code==200 and json.loads(body)=={'fleet':[],'fleet_status':'demo','orders':[]}
             assert request('/api/init',host='unapproved.example')[0]==403
             assert request('/api/search',origin='http://macmini2012:8791')[0]==403
             assert request('/api/nonexistent',origin='http://evil.example')[0]==403
@@ -215,10 +192,11 @@ def no_login_demo():
             assert (Path(tmp)/'.jobbi-no-login-demo/cash.sqlite3').exists()
             assert not (Path(tmp)/'.local/share/jobbi-business/cash.sqlite3').exists()
             with sync_playwright() as playwright:
-                browser=playwright.chromium.launch()
+                browser=playwright.chromium.launch(executable_path=os.environ.get("JOBBI_TEST_CHROMIUM"))
                 page=browser.new_page()
                 page.goto(base)
-                expect(page.locator('#demoNotice')).to_be_visible()
+                expect(page).to_have_title('JobbiSoft Business — Demo')
+                expect(page.locator('#demoNotice')).to_have_count(0)
                 expect(page.locator('#overview')).to_be_visible()
                 browser.close()
         finally:proc.terminate();proc.wait(timeout=10)

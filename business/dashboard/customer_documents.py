@@ -37,11 +37,11 @@ def render(order,plan,kind,lang,transaction,handoff):
     story.append(Spacer(1,18))
     if kind=='receipt':
         row=next((r for r in order['transactions'] if r['id']==transaction),None)
-        if row is None:raise ValueError('Choose a cash transaction recorded for this order')
+        if row is None:raise ValueError('Choose a payment recorded for this order')
         terms={'deposit':t('Cash deposit','Anticipo en efectivo'),'balance':t('Cash payment','Pago en efectivo'),'refund':t('Cash refund','Reembolso en efectivo')}
         line(terms[row['kind']],'Heading2')
         line(amount(row['amount']),'Title')
-        line(t('Transaction','Transacción')+' '+row['id']+'  |  '+row['recorded'])
+        line(t('Payment date','Fecha de pago')+': '+row['recorded'])
         line(t('Cash ledger receipt.','Comprobante del registro de efectivo.'))
     elif kind=='handoff':
         for item in handoff(order,plan,lang).splitlines()[2:]:

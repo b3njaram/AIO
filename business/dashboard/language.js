@@ -1,9 +1,38 @@
 'use strict';
 const spanish = new Map(`
+Track sales, installations, warranties and payments.|Consulta ventas, instalaciones, garantías y pagos.
+Recent payments|Pagos recientes
+No payments yet.|Aún no hay pagos.
+Payment type|Tipo de pago
+Record payment|Registrar pago
+Payment / Pago|Pago
+Payment recorded.|Pago registrado.
+Fleet customers|Clientes de Fleet
+Linked orders|Pedidos vinculados
+Pending orders|Pedidos pendientes
+Pending order|Pedido pendiente
+Fleet synchronized|Fleet sincronizado
+Fleet connection is not configured.|La conexión a Fleet no está configurada.
+Fleet is unavailable. Showing last synchronized records.|Fleet no está disponible. Se muestran los últimos registros sincronizados.
+Demo workspace — Fleet synchronization requires sign-in.|Área demo — la sincronización con Fleet requiere iniciar sesión.
+Customer records and coverage are synchronized from JobbiSoft Fleet.|Los datos de clientes y cobertura se sincronizan desde JobbiSoft Fleet.
+Open in Fleet|Abrir en Fleet
+Edit sale in Fleet|Editar venta en Fleet
+Date sold|Fecha de venta
+Warranty months|Meses de garantía
+View order|Ver pedido
+Sale price needed|Falta el precio de venta
+Review matching existing order|Revisar pedido existente
+Choose existing order|Elegir pedido existente
+Link existing order|Vincular pedido existente
+Link this appliance to the selected order?|¿Vincular este equipo al pedido seleccionado?
+Archived in Fleet|Archivado en Fleet
+Fleet sale terms differ from the original order. Review the agreement.|Las condiciones de venta de Fleet difieren del pedido original. Revisa el acuerdo.
+Pre-tax proposal; enter costs not already included in landed hardware.|Propuesta antes de impuestos; ingresa gastos no incluidos en el costo del equipo.
+Verify actual agreed terms before issuing documents.|Verifica las condiciones acordadas antes de emitir documentos.
 Your business at a glance|Tu negocio de un vistazo
 Track orders, installations, customer support and cash transactions.|Consulta pedidos, instalaciones, soporte al cliente y transacciones en efectivo.
 Change appearance|Cambiar apariencia
-Cash only · Private|Solo efectivo · Privado
 Delivered orders|Pedidos entregados
 Operations|Operaciones
 Planning|Planificación
@@ -11,7 +40,6 @@ Service|Servicio
 Infrastructure|Infraestructura
 Private operations|Operaciones privadas
 Transaction|Transacción
-Demo only · no login · use test records|Solo demo · sin acceso por contraseña · usa registros de prueba
 Customers|Clientes
 Customer appliances|Servidores de clientes
 Find appliance|Buscar servidor
@@ -108,12 +136,9 @@ Payment history and notes|Historial de pagos y notas
 Screening details|Detalles de evaluación
 JOBBISOFT / PRIVATE OPERATIONS|JOBBISOFT / OPERACIONES PRIVADAS
 Business dashboard|Panel de administración
-Cash only · Private|Solo efectivo · Privado
-Hardware finder|Buscar equipo
 Profitability|Rentabilidad
 Orders & warranty|Pedidos y garantías
 Installation|Instalación
-Support & handoff|Soporte y entrega
 Find compatible hardware|Buscar equipo compatible
 Build|Configuración
 Target market|Mercado de destino
@@ -191,7 +216,6 @@ Save order|Guardar pedido
 New order|Nuevo pedido
 Record cash transaction|Registrar movimiento de efectivo
 Order|Pedido
-Transaction ID|Folio del movimiento
 Type|Tipo
 deposit|anticipo
 balance|liquidación
@@ -232,7 +256,6 @@ Language|Idioma
 English|Inglés
 Download handoff draft|Descargar borrador de entrega
 Draft only: include actual tested service URLs, signed acceptance, item warranties and mandatory disclosures separately. Never include credentials.|Borrador. Adjunta las direcciones verificadas de los servicios, el acta firmada, las garantías y los avisos correspondientes. Entrega las credenciales por separado.
-JobbiSoft · Owner-only · No purchases or external payments initiated|JobbiSoft · Acceso del propietario · Sin compras ni pagos externos
 Choose saved report|Elegir informe guardado
 No saved order|Sin pedido guardado
 Edit|Editar

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Private single-operator dashboard. Loopback only; private Serve or SSH."""
-import argparse,base64,csv,datetime as dt,hashlib,hmac,http.server,json,os,re,secrets,sqlite3,subprocess,sys,tempfile,threading
+import argparse,time,base64,csv,datetime as dt,hashlib,hmac,http.server,json,os,re,secrets,sqlite3,subprocess,sys,tempfile,threading
 from pathlib import Path
 from decimal import Decimal
 from urllib.parse import urlsplit,parse_qs
@@ -9,6 +9,7 @@ sys.path[:0]=[str(ROOT/'business'),str(ROOT/'business/sourcing')]
 import records,order
 import operations as ops
 import customers
+import fleet_sync
 import search as sourcing
 from retailers import links
 HOME=Path.home()/'.local/share/jobbi-business'
@@ -30,9 +31,11 @@ def db():
     CREATE TABLE IF NOT EXISTS confirmed_offers(profile TEXT NOT NULL,target TEXT NOT NULL,part TEXT NOT NULL,url TEXT NOT NULL,payload TEXT NOT NULL,PRIMARY KEY(profile,target,part,url));""")
     ops.schema(d)
     customers.schema(d)
+    fleet_sync.schema(d)
+    d.commit()
     return d
 def validate_id(v):
-    if not isinstance(v,str) or not re.fullmatch(ID_RE,v):raise ValueError('Invalid order or transaction ID')
+    if not isinstance(v,str) or not re.fullmatch(ID_RE,v):raise ValueError('Invalid reference')
     return v
 def txt(v,maxlen=200):
     if not isinstance(v,str) or len(v)>maxlen:raise ValueError('Invalid text field')
@@ -126,14 +129,22 @@ def list_orders():
                 x['installation_warranty_end']=(day+dt.timedelta(days=90)).isoformat()
                 if x['hardware_condition']=='new':x['warranty_end']=plus_months(day,12).isoformat()
                 elif x['hardware_condition']=='refurbished':x['warranty_end']=(day+dt.timedelta(days=90)).isoformat()
+            fleet=conn.execute('SELECT * FROM fleet_links WHERE order_id=?',(x['id'],)).fetchone()
+            x['fleet']=dict(fleet) if fleet else None
+            if fleet:
+                x['label']=fleet['client']
+                sold=dt.date.fromisoformat(fleet['sold'])
+                x['support_end']=plus_months(sold,fleet['support']).isoformat()
+                x['warranty_end']=plus_months(sold,fleet['warranty']).isoformat()
+                x['price_review']=fleet['total'] is None or fleet['total']!=x['total'] or fleet['market']!=x['market']
             x['transactions']=[dict(y) for y in conn.execute('SELECT id,kind,amount,recorded FROM cash WHERE order_id=? ORDER BY recorded,rowid',(x['id'],))]
             x['components']=[dict(y) for y in conn.execute('SELECT component,provider,expires FROM component_warranties WHERE order_id=? ORDER BY expires,component',(x['id'],))]
             x['installation_events']=[dict(y) for y in conn.execute('SELECT step,result,note,recorded FROM installation_events WHERE order_id=? ORDER BY id DESC',(x['id'],))]
             out.append(x)
         return out
 def save_order(d,new):
-    id=validate_id(d.get('id'));stage=d.get('stage','quoted');months=int(d.get('months',6));condition=d.get('hardware_condition','customer')
-    if stage not in ('quoted','accepted','procurement','installing','delivered','cancelled') or months not in (6,12) or condition not in ('new','refurbished','customer'):raise ValueError('Invalid order details')
+    id=validate_id(d.get('id') or ('ORD-'+secrets.token_hex(12) if new else ''));stage=d.get('stage','quoted');months=int(d.get('months',6));condition=d.get('hardware_condition','customer')
+    if stage not in ('quoted','accepted','procurement','installing','delivered','cancelled') or not 0<=months<=120 or condition not in ('new','refurbished','customer'):raise ValueError('Invalid order details')
     delivered=d.get('delivered') or None
     if delivered:delivered=dt.date.fromisoformat(delivered).isoformat()
     if stage=='delivered' and not delivered:raise ValueError('Delivery date required')
@@ -146,14 +157,14 @@ def save_order(d,new):
             conn.execute('INSERT INTO orders VALUES(?,?,?,?)',(id,d['market'],total,dt.date.today().isoformat()))
         else:records.balance(conn,id)
         conn.execute('INSERT OR REPLACE INTO order_details VALUES(?,?,?,?,?,?,?)',(id,label,stage,delivered,months,condition,note))
-    return {'ok':True}
+    return {'ok':True,'id':id}
 def payment(d):
-    id=validate_id(d.get('id'));txn=validate_id(d.get('transaction'));kind=d.get('kind')
-    if kind not in records.KINDS:raise ValueError('Invalid cash transaction')
+    id=validate_id(d.get('id'));txn='PAY-'+secrets.token_hex(16);kind=d.get('kind')
+    if kind not in records.KINDS:raise ValueError('Invalid payment')
     date=dt.date.fromisoformat(d.get('date') or dt.date.today().isoformat())
-    if date>dt.date.today():raise ValueError('Transaction cannot be future')
+    if date>dt.date.today():raise ValueError('Payment cannot be future')
     with db() as conn:records.add_payment(conn,txn,id,kind,records.cents(str(d.get('amount'))),date.isoformat())
-    return {'ok':True}
+    return {'ok':True,'payment_id':txn}
 def operations(d,action):
     with db() as conn:
         if action in ('appliance','sharing','health-import','reporting-enable','reporting-disable'):
@@ -242,6 +253,19 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 if profile not in PROFILES:raise ValueError('Invalid profile')
                 data=supplier_links(profile)
             elif u.path=='/api/orders':data=list_orders()
+            elif u.path=='/api/workspace':
+                data={'fleet':[],'fleet_status':'not_configured'}
+                if not self.server.preview:
+                    path=getattr(self.server,'fleet_db','')
+                    with db() as conn:
+                        if path:
+                            try:
+                                fleet_sync.sync(conn,path);data['fleet_status']='connected'
+                            except (OSError,ValueError,sqlite3.Error):
+                                data['fleet_status']='unavailable'
+                        data['fleet']=fleet_sync.rows(conn)
+                else:data['fleet_status']='demo'
+                data['orders']=list_orders()
             elif u.path=='/api/appliances':
                 with db() as conn:data=customers.rows(conn)
             elif u.path=='/api/cases':
@@ -264,6 +288,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             routes={'/api/reporting-enable':lambda d:operations(d,'reporting-enable'),'/api/reporting-disable':lambda d:operations(d,'reporting-disable'),'/api/appliance':lambda d:operations(d,'appliance'),'/api/sharing':lambda d:operations(d,'sharing'),'/api/health-import':lambda d:operations(d,'health-import'),'/api/search':start_search,'/api/cost':costing,'/api/confirmed':confirmations,'/api/confirm':lambda d:confirmations(d,save=True),'/api/remove-offer':lambda d:confirmations(d,remove=True),'/api/order':lambda d:save_order(d,True),'/api/order-update':lambda d:save_order(d,False),'/api/payment':payment,'/api/plan':lambda d:operations(d,'plan'),'/api/case':lambda d:operations(d,'case'),'/api/component':lambda d:operations(d,'component'),'/api/installation-event':lambda d:operations(d,'installation-event'),'/api/handoff':lambda d:operations(d,'handoff'),'/api/document':lambda d:operations(d,'document')}
             if self.server.preview and self.path=='/api/search':
                 self.send(403,{'error':'Live hardware search is disabled in the no-login demo.'});return
+            if self.path=='/api/fleet-link':
+                if self.server.preview or not getattr(self.server,'fleet_db',''):
+                    self.send(403,{'error':'Fleet integration requires authenticated Business'});return
+                with db() as conn:
+                    self.send(200,fleet_sync.attach(conn,int(data['fleet_id']),validate_id(data['order_id'])));return
             fn=routes.get(self.path)
             if fn is None:self.send(404,{'error':'Not found'});return
             self.send(200,fn(data))
@@ -306,7 +335,18 @@ def main():
         password=None if a.preview_no_auth else private_file(token).read_text().strip()
     if not a.preview_no_auth and len(password)<32:p.error('Invalid dashboard password')
     with db():pass
-    server=http.server.ThreadingHTTPServer(('0.0.0.0' if a.container_preview else '127.0.0.1',a.port),Handler);server.password=password;server.allowed_origins=allowed;server.preview=a.preview_no_auth;server.fleet_origin=fleet
+    server=http.server.ThreadingHTTPServer(('0.0.0.0' if a.container_preview else '127.0.0.1',a.port),Handler);server.password=password;server.allowed_origins=allowed;server.preview=a.preview_no_auth;server.fleet_origin=fleet;server.fleet_db='' if a.preview_no_auth else os.environ.get('JOBBI_FLEET_DB','')
+    if server.fleet_db:
+        def reconcile():
+            while True:
+                try:
+                    from contextlib import closing
+                    with closing(db()) as conn:fleet_sync.sync(conn,server.fleet_db)
+                except (ValueError, OSError, sqlite3.Error):
+                    # The authenticated workspace reports connection status without exposing a path.
+                    pass
+                time.sleep(60)
+        threading.Thread(target=reconcile,daemon=True).start()
     if a.preview_no_auth:print('NO-LOGIN DEMO: use synthetic records only; restrict Serve to your devices.',flush=True)
     print('Private dashboard on http://127.0.0.1:'+str(a.port),flush=True);server.serve_forever()
 if __name__=='__main__':main()

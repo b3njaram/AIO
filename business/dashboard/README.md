@@ -74,3 +74,23 @@ Optional reporting credentials require recorded sharing consent and expire after
 ### Update an existing Business Docker preview on port 8791
 
 From the current main checkout on the Tailscale host, run `git pull --ff-only` and `bash business/dashboard/update-preview.sh`. The helper requires a running isolated preview, preserves its existing Compose project, bind-mounted demo database and UID/GID, and uses the host's full Tailscale DNS name for the private HTTPS Fleet link on port 8795. It checks the returned Fleet origin after deployment. To choose a different private Fleet host, set `JOBBI_FLEET_ORIGIN=https://<fleet-host>.<tailnet>.ts.net:8795` when running the helper. This does not update the authenticated systemd service or expose either dashboard publicly.
+
+### Link Fleet with authenticated Business
+
+On the same host as Fleet's Docker container, update Fleet first, then run
+`bash business/dashboard/connect-fleet.sh` from the current AIO checkout. The helper
+discovers its local database, verifies read-only access and private authentication,
+then configures the real Business systemd service on loopback 8790 and private
+Tailscale HTTPS on 8790. The separate synthetic 8791 preview is never connected.
+Restrict owner access through tailnet ACLs; never enable Funnel.
+
+Fleet is authoritative for appliance/customer names, location, serial, installed
+services and coverage dates. Enter actual agreed sale price (USD/MXN) in Fleet.
+Business automatically creates an unpaid accepted order once, including on
+later registrations, and keeps a stable appliance link. Records with no price
+appear as pending in Orders and Customers. Existing matching manual orders
+require an explicit link to avoid guessing or duplicating historical payments.
+Price changes or removal in Fleet never overwrite or delete the Business ledger.
+Business retains its own installation progress, payment records, component
+warranties, receipts and documents. Existing support and manual health registry
+data remain on disk; their duplicated UI was removed.
