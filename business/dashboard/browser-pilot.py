@@ -77,6 +77,13 @@ def main():
                     expect(page.locator('#orderBreakdown')).to_be_visible()
                     assert page.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'),width
                 page.set_viewport_size({'width':1440,'height':900})
+                page.locator('#dashboardLanguage').click()
+                expect(page.get_by_role('heading',name='Tu negocio de un vistazo')).to_be_visible()
+                expect(page.locator('html')).to_have_attribute('lang','es')
+                expect(page.locator('#businessAppearance')).to_have_text('Apariencia: automática')
+                page.locator('#dashboardLanguage').click()
+                expect(page.get_by_role('heading',name='Your business at a glance')).to_be_visible()
+                expect(page.locator('html')).to_have_attribute('lang','en')
 
                 page.locator('nav [data-tab=hardware]').click()
                 expect(page.get_by_text('Dell OptiPlex 7060 MT i5 16GB 256GB SSD')).to_be_visible()
