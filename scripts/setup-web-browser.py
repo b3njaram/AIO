@@ -56,6 +56,8 @@ with tempfile.TemporaryDirectory() as tmp:
             for width in (1440, 1024, 768, 390):
                 page.set_viewport_size({'width':width,'height':900})
                 left=page.locator('#serviceCard').bounding_box();right=page.locator('#fleetSupport').bounding_box()
+                steps=page.locator('#steps').bounding_box();assert steps['y']+steps['height']<=left['y']+1,(width,steps,left)
+                page.locator('#optSoulseek').scroll_into_view_if_needed();assert page.locator('#optSoulseek').evaluate('(e)=>{const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e}')
                 if width>800:
                     assert right['x']>=left['x']+left['width']-1,(width,left,right)
                     assert page.locator('main').bounding_box()['width']>=width*0.85

@@ -14,7 +14,13 @@ const q=JSON.parse(fs.readFileSync(0,'utf8'));
 if(q.action==='list'){
  console.log(JSON.stringify(listAccounts().map(({id,username,isAdmin,disabled})=>({id,username,isAdmin,disabled}))));
 }else if(q.action==='create'){
- db.transaction(()=>createAccount(q.username,q.password)).immediate();
+ db.transaction(()=>{
+  const id=createAccount(q.username,q.password);
+  if(q.role==='admin'){
+   const result=db.prepare('UPDATE users SET is_admin=1 WHERE id=? AND is_admin=0').run(id);
+   if(result.changes!==1)throw Error('Account role could not be assigned');
+  }
+ }).immediate();
  console.log(JSON.stringify({ok:true}));
 }else{
  db.transaction(()=>{
@@ -33,6 +39,10 @@ def installed(i):return set(env(i)['COMPOSE_PROFILES'].split(','))
 def password(v):
     if not isinstance(v,str) or not 12<=len(v)<=128 or any(ord(c)<32 or ord(c)==127 for c in v):raise ValueError('Use 12–128 printable characters')
     return v
+def account_role(q):
+    role=q.get('role','user')
+    if role not in ('user','admin'):raise ValueError('Choose a User or Admin role')
+    return role
 def username(v):
     if not isinstance(v,str) or not re.fullmatch(r'[A-Za-z0-9][A-Za-z0-9_.-]{2,39}',v):raise ValueError('Invalid username')
     return v
@@ -81,6 +91,7 @@ def photo_accounts(instance, request):
     fields = {'app', 'action', 'admin_email', 'admin_password'}
     if action == 'create':
         fields.update(('name', 'email', 'password', 'consent'))
+        if 'role' in request:fields.add('role');account_role(request)
     if action not in ('list', 'create') or set(request) != fields or 'photos' not in installed(instance):
         raise ValueError('Invalid Immich account request')
     for field in ('admin_email', 'email') if action == 'create' else ('admin_email',):
@@ -118,10 +129,10 @@ def account(i,q):
     if app == 'files' and action == 'inspect':
         return nextcloud_account(i, q)
     if q.get('consent') is not True:raise ValueError('Explicit owner approval required')
-    if action=='create' and set(q)=={'app','action','username','password','consent'}:
-        u=username(q['username']);pw=password(q['password'])
-        if app=='movies':return movie(i,{'action':'create','username':u,'password':pw})
-        call(i,['exec','-T','-u','www-data','nextcloud','sh','-c','IFS= read -r OC_PASS && export OC_PASS && exec php occ user:add --password-from-env -- "$1"','jobbi-account',u],pw+'\n')
+    if action=='create' and set(q) in ({'app','action','username','password','consent'},{'app','action','username','password','consent','role'}):
+        u=username(q['username']);pw=password(q['password']);role=account_role(q)
+        if app=='movies':return movie(i,{'action':'create','username':u,'password':pw,**({'role':role} if 'role' in q else {})})
+        call(i,['exec','-T','-u','www-data','nextcloud','sh','-c',('IFS= read -r OC_PASS && export OC_PASS && exec php occ user:add --password-from-env --group=admin -- "$1"' if role=='admin' else 'IFS= read -r OC_PASS && export OC_PASS && exec php occ user:add --password-from-env -- "$1"'),'jobbi-account',u],pw+'\n')
         return {'ok':True}
     if app == 'files' and action in ('enable', 'disable', 'reset-password'):
         return nextcloud_account(i, q)

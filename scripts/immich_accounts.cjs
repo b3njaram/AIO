@@ -22,11 +22,12 @@ async function main() {
       return {users: (await response.json()).map(u => ({username: u.name, email: u.email, isAdmin: u.isAdmin === true}))};
     }
     if (q.action !== 'create') throw Error('Unsupported operation');
-    const body = {name: q.name, email: q.email, password: q.password, isAdmin: false, shouldChangePassword: true};
+    const admin = q.role === 'admin';
+    const body = {name: q.name, email: q.email, password: q.password, isAdmin: admin, shouldChangePassword: true};
     const response = await fetch('http://127.0.0.1:2283/api/admin/users', options('POST', body, token));
     if (!response.ok) throw Error('Creation failed');
     const user = await response.json();
-    if (user.email !== q.email || user.isAdmin !== false) throw Error('Check created account');
+    if (user.email !== q.email || user.isAdmin !== admin) throw Error('Check created account');
     return {ok: true};
   } finally {
     const closed = await fetch('http://127.0.0.1:2283/api/auth/logout', options('POST', null, token));

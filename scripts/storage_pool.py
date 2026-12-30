@@ -196,6 +196,24 @@ def format_disk(config,request):
     return {'formatted':True,'message':'Formatted as ext4. Refresh and attach the new volume.'}
 
 def volume_mount(v):return MOUNTS/('volume-'+v['id'][:24])
+def volume_data_root(v):
+    base=volume_mount(v)/'JobbiSoft-data'
+    folder=v.get('folder')
+    if folder is None:return base
+    if not isinstance(folder,str) or not NAME.fullmatch(folder):raise ValueError('Invalid managed volume folder')
+    return base/folder
+
+def volume_parameters(q):
+    name=q.get('label');folder=q.get('folder');minimum=q.get('minimum_gb')
+    if not isinstance(name,str) or not 1<=len(name.strip())<=60 or any(ord(c)<32 or ord(c)==127 for c in name):raise ValueError('Enter a volume name (1–60 characters)')
+    if not isinstance(folder,str) or not NAME.fullmatch(folder):raise ValueError('Use a safe folder slug: lowercase letters, numbers and hyphens')
+    if type(minimum) is not int or not 0<=minimum<=1000000:raise ValueError('Enter a valid minimum free capacity in GB')
+    return name.strip(),folder,minimum*1000000000
+
+def capacity(path):
+    f=os.statvfs(path);total=f.f_blocks*f.f_frsize;free=f.f_bavail*f.f_frsize
+    return {'total':total,'free':free,'used':max(0,total-free)}
+
 def mounted_row(p):
     result=subprocess.run(['findmnt','--json','--mountpoint',str(p),'--output','TARGET,MAJ:MIN,FSTYPE,UUID,OPTIONS'],capture_output=True,text=True,timeout=15)
     if result.returncode==1:return None
@@ -233,6 +251,7 @@ def mount_volume(config,v):
         if not mount_matches(p,v,device):raise ValueError('Managed mount verification failed')
     directory(p,0o755)
     directory(p/'JobbiSoft-data')
+    if v.get('folder'):directory(volume_data_root(v))
     return p
 def attach(config,id):
     d=selected(config,id,'can_attach')
@@ -243,6 +262,27 @@ def attach(config,id):
     # The registry is durable before mounting: a retry will reconcile it.
     save_layout(s)
     mount_volume(config,v)
+def create_volume(config,q):
+    # Adopt a supported, unmounted filesystem; never format existing data here.
+    # The requested folder is within the broker-managed mount, never a host path.
+    name,folder,minimum=volume_parameters(q)
+    d=selected(config,q['id'],'can_attach')
+    if d['identity']['size']<minimum:raise ValueError('Selected device is smaller than the requested free capacity')
+    attach(config,q['id'])
+    s=layout();v=s['volumes'][q['id']]
+    try:
+        mount=mount_volume(config,v)
+        if capacity(mount)['free']<minimum:raise ValueError('Not enough free space on this volume')
+        new={**v,'label':name,'folder':folder}
+        destination=volume_data_root(new)
+        if destination.exists() or destination.is_symlink():raise ValueError('Choose a new folder; existing files were left untouched')
+        directory(destination)
+        s['volumes'][q['id']]=new;save_layout(s)
+    except (OSError,ValueError,subprocess.SubprocessError):
+        detach(config,q['id'],True)
+        raise
+    return {'accepted':True,'volume':q['id'],'path':str(destination)}
+
 def detach(config,id,confirm):
     s=layout();v=s['volumes'].get(id)
     if not v or confirm is not True:raise ValueError('Select an attached volume')
@@ -317,10 +357,10 @@ def storage_status(config):
         p=volume_mount(v);row=mounted_row(p)
         try:matched=bool(row and mount_matches(p,v,verified_volume(config,v)))
         except (OSError,ValueError,subprocess.SubprocessError):matched=False
-        try:f=os.statvfs(p) if matched else None
-        except OSError:matched=False;f=None
+        try:space=capacity(p) if matched else {'total':None,'free':None,'used':None}
+        except OSError:matched=False;space={'total':None,'free':None,'used':None}
         volumes.append({'id':v['id'],'label':v['label'],'uuid':v['uuid'],'filesystem':v['identity']['filesystem'],
-            'connected':matched,'total':f.f_blocks*f.f_frsize if f else None,'free':f.f_bavail*f.f_frsize if f else None})
+            'connected':matched,'path':str(volume_data_root(v)),**space})
     try:
         from storage_migration import targets
         i=active(config);paths=targets(config,i)
@@ -334,7 +374,7 @@ def storage_status(config):
     except (OSError,ValueError,KeyError,subprocess.SubprocessError):groups=[]
     base=[]
     for name in ('data','docker'):
-        f=os.statvfs(config[name]);base.append({'kind':name,'total':f.f_blocks*f.f_frsize,'free':f.f_bavail*f.f_frsize})
+        base.append({'kind':name,'device':os.stat(config[name]).st_dev,'path':str(config[name]),**capacity(config[name])})
     return {'available':True,'base':base,'drives':drives,'physical_drives':physical,'volumes':volumes,'groups':sorted(groups,key=lambda x:x['group']),
             'retained':[{'id':k,'project':r['project'],'volume':r.get('volume','default'),'name':r['name']} for k,r in s['retained'].items()],
             'job':{k:j[k] for k in ('phase','message','operation','resume_phase') if k in j}}
@@ -394,6 +434,10 @@ def response(config,q):
             if j['phase'] not in PENDING or j['phase']=='formatting':raise ValueError('No resumable storage job; inspect interrupted format manually')
             start_worker()
         return {'accepted':True}
+    if q.get('operation')=='create-volume' and set(q)=={'operation','id','label','folder','minimum_gb','confirm'} and q['confirm'] is True:
+        with locked():
+            if job()['phase'] in PENDING or job()['phase']=='review':raise ValueError('Finish storage maintenance first')
+            return create_volume(config,q)
     if q.get('operation')=='assign' and set(q)=={'operation','groups','volume','confirm'} and q['confirm'] is True:
         enqueue(config,q);return {'accepted':True}
     if q.get('operation')=='format' and set(q)=={'operation','id','confirm'}:

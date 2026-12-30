@@ -22,6 +22,28 @@ def main():
             expect(page.locator('#summaryReachable')).to_have_text('1')
             expect(page.locator('#summaryStorage')).to_have_text('50%')
             expect(page.locator('#apps .badge').first).to_contain_text('Reachable')
+            assert page.locator('[data-app=music] .badge').evaluate("(e)=>getComputedStyle(e,'::before').backgroundColor") == page.locator('.availability-row.reachable').evaluate("(e)=>getComputedStyle(e,'::before').backgroundColor")
+            assert 'conic-gradient' in page.locator('#availabilityRing').evaluate('(e)=>getComputedStyle(e).backgroundImage')
+            assert page.locator('#privateWorkspace').count()==0
+            page.locator('#customizeHome').click()
+            page.locator('#homeAccent').select_option('teal')
+            assert page.locator('html').get_attribute('data-home-accent')=='teal'
+            page.locator('#homeWidgetChoices input').nth(1).uncheck()
+            expect(page.locator('.health-overview')).to_be_hidden()
+            page.get_by_role('button',name='Move down Jobbi Music').click()
+            assert page.locator('#apps .app').first.get_attribute('data-app')=='passwords'
+            page.reload();expect(page.locator('#apps .app')).to_have_count(3)
+            assert page.locator('#apps .app').first.get_attribute('data-app')=='passwords'
+            expect(page.locator('.health-overview')).to_be_hidden()
+            page.locator('#customizeHome').click();page.locator('#resetHome').click();page.locator('#customizeHome').click()
+            expect(page.locator('.health-overview')).to_be_visible()
+            if width==1280:
+                assert page.locator('#apps').evaluate('(e)=>getComputedStyle(e).columnCount')=='2'
+                page.set_viewport_size({'width':1280,'height':410});page.evaluate('window.scrollTo(0,document.body.scrollHeight)')
+                assert abs(page.locator('.home-rail').bounding_box()['y'])<=2
+                assert abs(page.locator('header').bounding_box()['y'])<=2
+                page.set_viewport_size({'width':1280,'height':800});page.evaluate('window.scrollTo(0,0)')
+
             expect(page.locator('#statusPage')).to_be_hidden()
             expect(page.locator('#ownerTab')).to_be_visible()
             page.locator('#ownerTab').click();expect(page.locator('#ownerAccessNotice')).to_contain_text('not configured')

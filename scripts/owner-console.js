@@ -29,7 +29,7 @@ const appPreferences={
  tasks:{label:['Maximum task API page size','Máximo de elementos por página de API de tareas'],options:[['50','50','50'],['100','100','100'],['200','200','200']]},
  monitor:{label:['Monitoring log format','Formato de registros de monitoreo'],options:[['text','Text','Texto'],['json','JSON','JSON']]}
 };
-function render(){text('ownerNavigationLabel','Appliance','Servidor');text('ownerAccountLabel','Account','Cuenta');renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',location.pathname==='/storage'?'Storage Manager':managementPage?'Server management':updatesPage?'Application updates':'Owner tools',location.pathname==='/storage'?'Administrador de almacenamiento':managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();renderGuidedSsh();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('ownerUsernameLabel','Username','Usuario');text('codeLabel','Password','Contraseña');text('rememberOwnerLabel','Remember this device','Recordar este dispositivo');text('ownerLoginHelp','First sign-in? Use username owner and the one-time setup password.','¿Primer acceso? Usa el usuario propietario y la contraseña inicial de un solo uso.');text('login','Sign in','Iniciar sesión');text('logout','Sign out','Cerrar sesión');text('editOwnerCredentials','Change sign-in','Cambiar acceso');text('ownerCredentialsTitle','Choose your owner credentials','Elige tus credenciales');text('ownerCredentialsHelp','Choose your own username and a password of at least 12 characters.','Elige tu usuario y una contraseña de al menos 12 caracteres.');text('newOwnerLabel','Username','Usuario');text('newOwnerPasswordLabel','New password','Nueva contraseña');text('confirmOwnerPasswordLabel','Confirm password','Confirmar contraseña');text('saveOwnerCredentials','Save credentials','Guardar credenciales');if($('ownerCredentials').dataset.initial==='1')text('cancelOwnerCredentials','Sign out','Cerrar sesión');else text('cancelOwnerCredentials','Cancel','Cancelar');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;$('ownerHeaderContext').textContent=document.querySelector('.workspace-toolbar [aria-current=page]')?.textContent||$('title').textContent;}
+function render(){text('ownerNavigationLabel','Appliance','Servidor');text('ownerAccountLabel','Account','Cuenta');renderManagement();renderRecovery();renderIndexers();renderUpdates();renderHostUpdate();document.documentElement.lang=es?'es':'en';text('lang','Español','English');text('title',location.pathname==='/account'?'Account':location.pathname==='/storage'?'Storage Manager':managementPage?'Server management':updatesPage?'Application updates':'Owner tools',location.pathname==='/account'?'Cuenta':location.pathname==='/storage'?'Administrador de almacenamiento':managementPage?'Administración del servidor':updatesPage?'Actualizaciones de aplicaciones':'Herramientas del propietario');renderFleet();renderSshSupport();renderFleetMaintenance();renderSshProvision();renderGuidedSsh();$('updates').hidden=!updatesPage;text('ownerView','Owner tools','Herramientas del propietario');text('updateView','Updates','Actualizaciones');text('ownerUsernameLabel','Username','Usuario');text('codeLabel','Password','Contraseña');text('rememberOwnerLabel','Remember this device','Recordar este dispositivo');text('ownerLoginHelp','First sign-in? Use username owner and the one-time setup password.','¿Primer acceso? Usa el usuario propietario y la contraseña inicial de un solo uso.');text('login','Sign in','Iniciar sesión');text('logout','Sign out','Cerrar sesión');text('editOwnerCredentials','Account','Cuenta');text('ownerCredentialsTitle',location.pathname==='/account'?'Change sign-in':'Choose your owner credentials',location.pathname==='/account'?'Cambiar acceso':'Elige tus credenciales');text('supportPermissionsTitle','Support permissions','Permisos de soporte');text('supportPermissionsHelp','Optional. Authorize automatic Fleet setup and persistent technician access once. You can withdraw permission at any time.','Opcional. Autoriza una vez la configuración automática de Fleet y el acceso persistente del técnico. Puedes retirar el permiso en cualquier momento.');text('fleetAutoSupportLabel','Allow automatic technician access','Permitir acceso automático del técnico');text('routinePermissionsTitle','Routine maintenance authorization','Autorización de mantenimiento rutinario');text('ownerCredentialsHelp','Choose your own username and a password of at least 12 characters.','Elige tu usuario y una contraseña de al menos 12 caracteres.');text('newOwnerLabel','Username','Usuario');text('newOwnerPasswordLabel','New password','Nueva contraseña');text('confirmOwnerPasswordLabel','Confirm password','Confirmar contraseña');text('saveOwnerCredentials','Save credentials','Guardar credenciales');if($('ownerCredentials').dataset.initial==='1')text('cancelOwnerCredentials','Sign out','Cerrar sesión');else text('cancelOwnerCredentials','Cancel','Cancelar');text('tmdbTitle','StreamHub catalog','Catálogo de StreamHub');text('tmdbHelp','Get your TMDB v3 API key from your TMDB account. It is verified and stored privately on this server.','Obtén tu clave API v3 de TMDB. Se verifica y guarda de forma privada en este servidor.');text('keyLabel','API key (v3)','Clave API (v3)');text('save','Save and apply','Guardar y aplicar');text('soulHelp','Web username: jobbi-local. Reveal the generated web password below. This is not the Soulseek network account.','Usuario web: jobbi-local. Muestra la contraseña web generada. No es la cuenta de red Soulseek.');text('reveal','Reveal password','Mostrar contraseña');for(const id of ['login','save','reveal','logout'])$(id).disabled=busy;$('ownerHeaderContext').textContent=document.querySelector('.workspace-toolbar [aria-current=page]')?.textContent||$('title').textContent;}
 function forgetSession(){for(const name of ['localStorage','sessionStorage']){try{window[name].removeItem(SESSION_KEY)}catch{}}}
 function rememberSession(value){forgetSession();token=value;try{(rememberOwner?localStorage:sessionStorage).setItem(SESSION_KEY,value)}catch{}}
 function savedSession(){try{const saved=localStorage.getItem(SESSION_KEY);if(saved){rememberOwner=true;return saved}rememberOwner=false;return sessionStorage.getItem(SESSION_KEY)||''}catch{return ''}}
@@ -38,15 +38,15 @@ async function api(data){const r=await request('/api/action',data);if(r.status==
 async function auth(data){const r=await request('/api/auth',data);const result=await r.json();if(!r.ok){const e=Error(authMessage(result.error||'Sign-in failed'));e.status=r.status;throw e}return result;}
 
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
-$('lang').onclick=async()=>{const initial=$('ownerUsername');if(!token&&initial.dataset.bootstrapDefault==='1')initial.value=es?'owner':'propietario';es=!es;try{localStorage.setItem('jobbi-dashboard-lang',es?'es':'en')}catch{}render();if(managementPage&&token&&!$('tools').hidden){try{await refreshDiagnostics()}catch{text('managementNotice','Diagnostics unavailable.','Diagnósticos no disponibles.')}}};
-async function openWorkspace(){const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;document.body.classList.add('authenticated-workspace');updateWorkspaceNav();$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await loadUpdateCenter();await refreshHostUpdate()}catch{ text('releaseInfo','Update status unavailable.','No se pudo consultar el estado.') }}}
+$('lang').onclick=async()=>{const initial=$('ownerUsername');if(!token&&initial.dataset.bootstrapDefault==='1')initial.value=es?'owner':'propietario';es=!es;try{localStorage.setItem('jobbi-dashboard-lang',es?'es':'en')}catch{}render();updateWorkspaceNav();if(managementPage&&token&&!$('tools').hidden){try{await refreshDiagnostics()}catch{text('managementNotice','Diagnostics unavailable.','Diagnósticos no disponibles.')}}};
+async function openWorkspace(){const s=await api({action:'status'});$('unlock').hidden=true;$('tools').hidden=false;document.body.classList.add('authenticated-workspace');updateWorkspaceNav();if(location.pathname==='/account')void loadSupportPermissions();$('soulseek').hidden=!s.soulseek;fleetState=s.fleet_agent||'disabled';try{await fleetGrant({action:'grant-status'})}catch{};try{await refreshSshSupport()}catch{};text('status',s.tmdb?'TMDB key configured.':'No TMDB key configured.',s.tmdb?'Clave TMDB configurada.':'Sin clave TMDB.');$('indexerPanel').hidden=!s.prowlarr;try{await recoveryStatus()}catch{}try{await updateStatus()}catch{}const id=location.hash.slice(1);if(['tmdb','soulseek','updates','indexerPanel','recovery'].includes(id))$(id).scrollIntoView();if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}if(updatesPage){try{await loadUpdateCenter();await refreshHostUpdate()}catch{ text('releaseInfo','Update status unavailable.','No se pudo consultar el estado.') }}}
 function showCredentials(initial){$('unlock').hidden=true;$('ownerCredentials').hidden=false;$('newOwner').value=ownerName;$('newOwnerPassword').value='';$('confirmOwnerPassword').value='';$('cancelOwnerCredentials').textContent=initial?tr('Sign out','Cerrar sesión'):tr('Cancel','Cancelar');$('ownerCredentials').dataset.initial=initial?'1':'0';}
 async function enterOwner(result){ownerName=result.username;if(result.setup_required){showCredentials(true);text('status','Set your own password before using Owner Tools.','Elige tu contraseña antes de usar las herramientas.');return}await openWorkspace();}
 $('unlock').onsubmit=e=>{e.preventDefault();if(busy)return;const username=$('ownerUsername').value,password=$('code').value;$('code').value='';busy=true;render();(async()=>{try{rememberOwner=$('rememberOwner').checked;const result=await auth({action:'login',username,password});rememberSession(result.token);await enterOwner(result)}catch(e){forgetSession();lockView();$('status').textContent=e.message||tr('Sign-in failed.','Error de acceso.')}finally{busy=false;render()}})()};
-$('editOwnerCredentials').onclick=()=>showCredentials(false);
-$('cancelOwnerCredentials').onclick=()=>{if($('ownerCredentials').dataset.initial==='1')$('logout').click();else $('ownerCredentials').hidden=true};
+
+$('cancelOwnerCredentials').onclick=()=>{if($('ownerCredentials').dataset.initial==='1')$('logout').click();else {history.pushState(null,'','/');navigateWorkspace()}};
 $('ownerCredentials').onsubmit=e=>{e.preventDefault();if(busy)return;const username=$('newOwner').value,password=$('newOwnerPassword').value;if(password!==$('confirmOwnerPassword').value){text('status','Passwords do not match.','Las contraseñas no coinciden.');return}busy=true;render();(async()=>{try{const result=await auth({action:'change',username,password});forgetSession();lockView();rememberSession(result.token);delete $('ownerUsername').dataset.bootstrapDefault;$('ownerUsername').value=result.username;await enterOwner(result);text('status','Owner credentials updated.','Credenciales actualizadas.')}catch(e){$('status').textContent=e.message}finally{busy=false;render()}})()};
-function lockView(){token='';$('ownerCredentials').hidden=true;$('ownerCredentials').reset();$('code').value='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};guidedSshState={phase:'none'};$('sshGuidedKeys').textContent='';$('sshGuidedTechnical').open=false;$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;document.body.classList.remove('authenticated-workspace');$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''}
+function lockView(){token='';$('tools').before($('ownerCredentials'),$('supportPermissions'));$('ownerCredentials').hidden=true;$('ownerCredentials').reset();$('code').value='';serviceCatalog=null;$('serviceDns').value='';$('serviceSoulseekUsername').value='';$('serviceSoulseekPassword').value='';$('serviceConfigure').reset();$('serviceDnsSettings').reset();$('serviceNextcloudSettings').reset();$('serviceNextcloudCurrent').textContent='';clearServiceSettings();$('serviceGroup').replaceChildren();$('serviceLifecycleResult').textContent='';$('serviceProgress').textContent='';$('multiAccounts').reset();$('multiResults').replaceChildren();$('multiTargets').replaceChildren();$('musicAuth').value='';$('musicRows').replaceChildren();$('musicCreate').reset();$('vaultInvite').reset();$('vaultRows').replaceChildren();$('taskCreate').reset();$('taskRows').replaceChildren();$('sshPublic').value='';$('sshAssignment').value='';fleetMaintenanceRequest=null;fleetStanding={operations:[]};drawStandingChoices();$('fleetMaintenanceStatus').textContent='';renderFleetMaintenance();$('photoAccounts').reset();$('photoUsers').replaceChildren();$('accountPassword').value='';$('accountOtherPassword').value='';$('accountIncludeOther').checked=false;renderAccountTargets();$('accountUsername').value='';$('accountRows').replaceChildren();$('diagnosticsRows').replaceChildren();diagnosticTimeline=[];diagnosticService='';clearLiveLogs();$('diagnosticsLive').checked=false;$('diagnosticsTimeline').replaceChildren();$('diagnosticsTimelineTitle').textContent='';$('diagnosticsFilter').value='';$('diagnosticsSummary').textContent='';$('managementNotice').textContent='';sshSupportState={state:'unknown'};guidedSshState={phase:'none'};$('sshGuidedKeys').textContent='';$('sshGuidedTechnical').open=false;$('sshConsent').checked=false;$('fleetCode').value='';$('fleetConsent').checked=false;fleetState='disabled';$('key').value='';$('secret').textContent='';$('secret').hidden=true;$('tools').hidden=true;$('supportPermissions').hidden=true;document.body.classList.remove('authenticated-workspace');$('indexerForm').hidden=true;$('indexerFields').replaceChildren();$('indexerInstalled').replaceChildren();$('indexerStatus').textContent='';$('unlock').hidden=false;$('status').textContent=''}
 $('logout').onclick=async()=>{try{if(token)await auth({action:'logout'})}catch{}finally{forgetSession();lockView();render()}};
 $('tmdbForm').onsubmit=e=>{e.preventDefault();const key=$('key').value;$('key').value='';action(async()=>{text('status','Verifying and applying key…','Verificando y aplicando clave…');await api({action:'tmdb',key});text('status','Saved. Reload StreamHub.','Guardada. Recarga StreamHub.')})};
 $('reveal').onclick=()=>action(async()=>{if(!$('secret').hidden){$('secret').textContent='';$('secret').hidden=true;return}const s=await api({action:'soulseek'});$('secret').textContent=s.username+' / '+s.password;$('secret').hidden=false});
@@ -219,7 +219,7 @@ function renderSshSupport(){
  $('sshNext').textContent=standing?(verified?tr('Open the appliance in Fleet and refresh setup status to connect.','Abre el equipo en Fleet y actualiza el estado para conectarte.'):tr('Your approval is saved. Retry the relay connection, then refresh Fleet. Do not approve again or revoke access just to reconnect.','Tu autorización está guardada. Reconecta el relé y actualiza Fleet. No necesitas autorizar de nuevo ni revocar el acceso.')):active?tr('End this session when diagnostics are finished.','Finaliza esta sesión al terminar el diagnóstico.'):ready?tr('Choose administrator access or temporary diagnostics below.','Elige acceso de administrador o diagnóstico temporal abajo.'):tr('Ask your technician to request guided setup in Fleet, then check setup below.','Pide al técnico iniciar la configuración en Fleet y consulta abajo.');
  $('sshStanding').hidden=standing||active; $('sshStanding').disabled=busy||!ready||fleetState!=='enabled';
  $('sshTemporary').hidden=!ready; if(!ready)$('sshConsent').checked=false;
- $('sshStop').hidden=!(active||standing);$('sshStop').disabled=busy;
+ $('sshStop').hidden=!active;$('sshStop').disabled=busy;
  $('sshReconnect').hidden=!standing||verified; $('sshReconnect').disabled=busy;
  $('sshStart').disabled=busy||!ready||fleetState!=='enabled'||!$('sshConsent').checked;
  $('sshRefresh').disabled=busy;
@@ -611,85 +611,67 @@ $('logsSearch').oninput=renderLogRows;$('logsLevel').onchange=renderLogRows;$('l
 $('logsRefresh').onclick=refreshLiveLogs;$('logsLive').onchange=()=>{if($('logsLive').checked)refreshLiveLogs()};
 setInterval(()=>{if(managementPage&&$('logsLive').checked)refreshLiveLogs()},3000);
 
+const roleApps=new Set(['movies','files','music','photos']);
 function buildBulkAccounts(){
- const available={movies:'StreamHub',files:'Nextcloud',music:'Jobbi Music',photos:'Immich',tasks:'Vikunja',passwords:'Vaultwarden'};
- const installed=new Set(managementCaps.account_apps);
- for(const [id,flag] of Object.entries({music:'music_accounts',photos:'photo_accounts',tasks:'task_accounts',passwords:'vault_accounts'})){
-  if(managementCaps[flag])installed.add(id);
- }
+ const available={movies:'StreamHub',files:'Nextcloud',music:'Jobbi Music',photos:'Immich',tasks:'Vikunja',passwords:'Vaultwarden'},installed=new Set(managementCaps.account_apps);
+ for(const [id,flag] of Object.entries({music:'music_accounts',photos:'photo_accounts',tasks:'task_accounts',passwords:'vault_accounts'}))if(managementCaps[flag])installed.add(id);
  const host=$('multiTargets');host.replaceChildren();
  for(const [id,title] of Object.entries(available)){
   if(!installed.has(id))continue;
   const row=document.createElement('div');row.dataset.app=id;
-  const label=document.createElement('label'),check=document.createElement('input');
-  check.type='checkbox';check.onchange=renderBulkAccounts;label.append(check,title);row.append(label);
-  if(id!=='passwords'){
-   const field=document.createElement('label'),caption=document.createElement('span'),input=document.createElement('input');
-   input.type='password';input.autocomplete='new-password';input.minLength=12;input.maxLength=128;
-   field.append(caption,input);row.append(field);
-  }
-  host.append(row);
+  const label=document.createElement('label'),check=document.createElement('input');check.type='checkbox';check.onchange=renderBulkAccounts;label.append(check,title);row.append(label);
+  const role=document.createElement('select');role.className='form-control';role.setAttribute('aria-label',title+' role');role.hidden=true;
+  for(const value of ['user','admin']){if(value==='admin'&&!roleApps.has(id))continue;const opt=document.createElement('option');opt.value=value;opt.textContent=value==='admin'?'Admin':'User';role.append(opt)}row.append(role);host.append(row)
  }
- $('multiAccounts').hidden=!host.children.length;
- renderBulkAccounts();
+ $('multiAccounts').hidden=!host.children.length;renderBulkAccounts()
 }
 $('multiSelectAll').onchange=()=>{for(const row of $('multiTargets').children)row.querySelector('[type=checkbox]').checked=$('multiSelectAll').checked;renderBulkAccounts()};
-$('multiSharedPassword').oninput=renderBulkAccounts;
+$('multiPerServiceRole').onchange=renderBulkAccounts;
+$('multiRole').onchange=()=>{for(const row of $('multiTargets').children){const role=row.querySelector('select');role.value=roleApps.has(row.dataset.app)?$('multiRole').value:'user'}renderBulkAccounts()};
 function renderBulkAccounts(){
- text('multiSelectAllLabel','Select all services','Seleccionar todos los servicios');
- text('multiSharedPasswordLabel','Shared initial password (optional)','Contraseña inicial compartida (opcional)');
- text('multiTitle','Provision accounts together','Crear cuentas en varias aplicaciones');
- text('multiUsernameLabel','Username','Usuario');text('multiEmailLabel','User email','Correo del usuario');
- text('multiNameLabel','Full name','Nombre completo');text('multiMusicLabel','Music administrator password','Contraseña del administrador de música');
- text('multiAdminLabel','Immich administrator email','Correo del administrador de Immich');text('multiAuthLabel','Immich administrator password','Contraseña del administrador de Immich');
- text('multiSubmit','Provision selected accounts','Crear las cuentas seleccionadas');
+ text('multiSelectAllLabel','Select all services','Seleccionar todos los servicios');text('multiSharedPasswordLabel','Initial password','Contraseña inicial');
+ text('multiTitle','Provision accounts together','Crear cuentas en varias aplicaciones');text('multiUsernameLabel','Username','Usuario');text('multiEmailLabel','User email','Correo del usuario');
+ text('multiRoleLabel','Role for selected services','Rol para los servicios seleccionados');text('multiPerRoleLabel','Choose roles by service','Elegir roles por servicio');
+ text('multiRoleHelp','Vikunja and Vaultwarden support ordinary accounts only here. Vaultwarden sends an invitation; the user sets the vault password.','Vikunja y Vaultwarden solo admiten cuentas normales aquí. Vaultwarden envía una invitación; el usuario crea su contraseña.');
+ text('multiNativeAuthTitle','Existing administrator authorization','Autorización del administrador existente');text('multiNativeAuthHelp','Required by Navidrome and Immich; these are not the new user’s password.','Requerida por Navidrome e Immich; no es la contraseña del nuevo usuario.');
+ text('multiMusicLabel','Music administrator password','Contraseña del administrador de música');text('multiAdminLabel','Immich administrator email','Correo del administrador de Immich');text('multiAuthLabel','Immich administrator password','Contraseña del administrador de Immich');text('multiSubmit','Provision selected accounts','Crear las cuentas seleccionadas');
  const chosen=[];
- for(const row of $('multiTargets').children){
-  const check=row.querySelector('[type=checkbox]'),secret=row.querySelector('[type=password]');
-  if(check.checked)chosen.push(row.dataset.app);
-  if(secret){
-   secret.disabled=!check.checked||busy;secret.required=check.checked&&!$('multiSharedPassword').value;secret.parentElement.hidden=!check.checked;
-   secret.previousElementSibling.textContent=tr('Initial password / override','Contraseña inicial / personalizada')+' · '+check.parentElement.textContent;
-  }
- }
- for(const [field,ids] of Object.entries({multiUsername:['movies','files','music','tasks'],multiName:['photos'],multiEmail:['music','tasks','photos','passwords'],multiMusic:['music'],multiAdmin:['photos'],multiAuth:['photos']})){
-  const needed=chosen.some(id=>ids.includes(id)),input=$(field);
-  input.parentElement.hidden=!needed;input.disabled=!needed||busy;input.required=needed;
- }
+ for(const row of $('multiTargets').children){const check=row.querySelector('[type=checkbox]'),role=row.querySelector('select');if(check.checked)chosen.push(row.dataset.app);check.disabled=busy;role.hidden=!check.checked||!$('multiPerServiceRole').checked;role.disabled=busy||!roleApps.has(row.dataset.app);for(const opt of role.options)opt.textContent=opt.value==='admin'?tr('Admin','Administrador'):tr('User','Usuario')}
+ for(const opt of $('multiRole').options)opt.textContent=opt.value==='admin'?tr('Admin','Administrador'):tr('User','Usuario');
+ for(const [field,needed] of Object.entries({multiUsername:chosen.some(x=>x!=='passwords'),multiEmail:!!chosen.length,multiMusic:chosen.includes('music'),multiAdmin:chosen.includes('photos'),multiAuth:chosen.includes('photos')})){const input=$(field);input.parentElement.hidden=!needed;input.disabled=!needed||busy;input.required=needed}
+ $('multiNativeAuth').hidden=!chosen.some(x=>x==='music'||x==='photos');
+ if(!$('multiNativeAuth').hidden&&[...$('multiNativeAuth').querySelectorAll('input')].some(x=>x.required&&!x.value))$('multiNativeAuth').open=true;
  const count=$('multiTargets').children.length,all=$('multiSelectAll'),shared=$('multiSharedPassword');
  all.checked=count>0&&chosen.length===count;all.indeterminate=chosen.length>0&&chosen.length<count;all.disabled=busy||!count;
- shared.disabled=busy||!chosen.some(id=>id!=='passwords');shared.parentElement.hidden=!chosen.some(id=>id!=='passwords');
- $('multiSubmit').disabled=!chosen.length||busy;
+ shared.disabled=busy||!chosen.some(id=>id!=='passwords');shared.parentElement.hidden=!chosen.some(id=>id!=='passwords');shared.required=!shared.parentElement.hidden;
+ $('multiRole').disabled=busy||!chosen.length;$('multiPerServiceRole').disabled=busy||!chosen.length;$('multiSubmit').disabled=!chosen.length||busy;
 }
 $('multiAccounts').onsubmit=e=>{
  e.preventDefault();if(busy)return;
- const form=$('multiAccounts'),username=$('multiUsername').value,email=$('multiEmail').value;
+ const form=$('multiAccounts'),username=$('multiUsername').value,email=$('multiEmail').value,password=$('multiSharedPassword').value;
  const targets=[...$('multiTargets').children].filter(row=>row.querySelector('input').checked);
  const jobs=targets.map(row=>{
   const app=row.dataset.app,q={app,action:app==='passwords'?'invite':'create',consent:true};
-  if(app!=='passwords')q.password=row.querySelector('[type=password]').value||$('multiSharedPassword').value;
+  if(app!=='passwords')q.password=password;
+  if(roleApps.has(app)){const role=$('multiPerServiceRole').checked?row.querySelector('select').value:$('multiRole').value;q.role=role}
   if(['music','files','movies','tasks'].includes(app))q.username=username;
   if(['music','tasks','photos','passwords'].includes(app))q.email=email;
   if(app==='music')q.admin_password=$('multiMusic').value;
-  if(app==='photos')Object.assign(q,{name:$('multiName').value,admin_email:$('multiAdmin').value,admin_password:$('multiAuth').value});
-  return q;
+  if(app==='photos')Object.assign(q,{name:username,admin_email:$('multiAdmin').value,admin_password:$('multiAuth').value});
+  return q
  });
- if(jobs.some(q=>q.action==='create'&&(!q.password||q.password.length<12))){text('managementNotice','Enter an initial password of at least 12 characters for each selected service.','Escribe una contraseña inicial de al menos 12 caracteres para cada servicio seleccionado.');return;}
- if(!jobs.length||!confirm(tr('Provision the selected accounts and send any selected vault invitation?','¿Crear las cuentas seleccionadas y enviar la invitación a la bóveda si está seleccionada?')))return;
+ if(!jobs.length||!confirm(tr('Create the selected accounts with the displayed roles and send any vault invitation?','¿Crear las cuentas seleccionadas con los roles indicados y enviar la invitación a la bóveda?')))return;
  const session=token;form.querySelectorAll('[type=password]').forEach(input=>input.value='');
  const results=$('multiResults');results.replaceChildren();
  action(async()=>{
   for(const [index,q] of jobs.entries()){
    if(!token||token!==session)return;
-   let success=false;
-   try{success=(await managementApi(q)).ok===true;}catch{}
+   let success=false;try{success=(await managementApi(q)).ok===true}catch{}
    if(!token||token!==session)return;
-   const row=targets[index],check=row.querySelector('[type=checkbox]'),li=document.createElement('li');
-   if(success)check.checked=false;
-   li.textContent=check.parentElement.textContent+' · '+(success?(q.action==='invite'?tr('Invited','Invitación enviada'):tr('Created','Creada')):tr('Check the account list before retrying','Consulta la lista antes de reintentar'));
-   results.append(li);
+   const row=targets[index],check=row.querySelector('[type=checkbox]'),li=document.createElement('li');if(success)check.checked=false;
+   li.textContent=check.parentElement.textContent+' · '+(success?(q.action==='invite'?tr('Invited','Invitación enviada'):tr('Created','Creada')):tr('Check the account list before retrying','Consulta la lista antes de reintentar'));results.append(li)
   }
- });
+ })
 };
 
 function changeAppPower(start){
@@ -977,8 +959,16 @@ function updateWorkspaceNav(){
  document.body.classList.toggle('updates-workspace',updatesPage);
  document.body.classList.toggle('management-workspace',managementPage);
  document.body.classList.toggle('storage-workspace',path==='/storage');
+ const account=path==='/account',signedIn=!!token&&!$('tools').hidden;
+ // Keep the Account page below the persistent navigation after authentication;
+ // the bootstrap credential form remains accessible before sign-in.
+ if(account&&signedIn){$('tools').append($('ownerCredentials'),$('supportPermissions'))}else{const tools=$('tools');tools.before($('ownerCredentials'),$('supportPermissions'))}
+ document.body.classList.toggle('account-workspace',account);
+ $('supportPermissions').hidden=!(account&&signedIn);
+ if(signedIn){if(account&&$('ownerCredentials').hidden)showCredentials(false);else if(!account){$('ownerCredentials').hidden=true;$('ownerCredentials').reset()}}
+ 
  $('storageManager').hidden=path!=='/storage';
- for(const id of ['ownerView','updateView','managementView','storageView']){
+ for(const id of ['ownerView','updateView','managementView','storageView','editOwnerCredentials']){
   const a=$(id);if(a.pathname===path)a.setAttribute('aria-current','page');else a.removeAttribute('aria-current');
  }
  const nav=document.querySelector('.workspace-toolbar'),active=nav.querySelector('[aria-current=page]');$('ownerHeaderContext').textContent=active?.textContent||tr('Owner tools','Herramientas del propietario');
@@ -989,8 +979,9 @@ async function navigateWorkspace(){
  if(!token||$('tools').hidden)return;
  if(managementPage){try{await loadManagement()}catch{text('managementNotice','Management unavailable.','Administración no disponible.')}}
  if(updatesPage){try{await loadUpdateCenter();await refreshHostUpdate()}catch{text('releaseInfo','Update status unavailable.','No se pudo consultar el estado.')}}
+ if(location.pathname==='/account')await loadSupportPermissions();
 }
-for(const id of ['ownerView','updateView','managementView','storageView']){
+for(const id of ['ownerView','updateView','managementView','storageView','editOwnerCredentials']){
  $(id).addEventListener('click',e=>{if(e.ctrlKey||e.metaKey||e.shiftKey||e.altKey||e.button!==0||!token)return;e.preventDefault();if(busy)return;history.pushState(null,'',$(id).href);navigateWorkspace();window.scrollTo({top:0,behavior:'instant'})});
 }
 window.addEventListener('popstate',navigateWorkspace);
@@ -1006,3 +997,8 @@ updateWorkspaceNav();
  button.onclick=()=>{theme=theme==='system'?'dark':theme==='dark'?'light':'system';try{localStorage.setItem('jobbi-home-theme',theme)}catch{}apply()};
  new MutationObserver(apply).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});apply();
 })();
+
+async function loadSupportPermissions(){
+ try{const state=await api({action:'ssh_support',request:{action:'automatic-status'}});$('fleetAutoSupport').checked=state.enabled===true;$('fleetAutoSupport').disabled=!state.enrolled; text('fleetAutoSupportStatus',state.enrolled?'':'Enroll with Fleet to enable support. ',state.enrolled?'':'Inscríbete en Fleet para activar el soporte. ')}catch{text('fleetAutoSupportStatus','Support settings unavailable.','Configuración de soporte no disponible.')}
+}
+$('fleetAutoSupport').onchange=async()=>{const input=$('fleetAutoSupport'),enabled=input.checked;if(!confirm(enabled?tr('Allow the enrolled JobbiSoft technician persistent administrative SSH access after Fleet verifies its assignment?','¿Permitir acceso SSH administrativo persistente al técnico inscrito después de verificar su asignación?'):tr('Withdraw automatic access and stop the technician connection?','¿Retirar el acceso automático y cerrar la conexión del técnico?'))){input.checked=!enabled;return}input.disabled=true;try{await api({action:'ssh_support',request:{action:'automatic-consent',enabled,consent:true}})}catch{text('fleetAutoSupportStatus','Permission change failed.','No se pudo cambiar el permiso.')}finally{await loadSupportPermissions()}};

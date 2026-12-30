@@ -67,14 +67,14 @@ def local_stage(config,t,jid):
     p.directory(folder);sub=folder/jid;p.directory(sub)
     return sub/t['key']
 def external_stage(config,s,volume,t,jid):
-    mount=p.mount_volume(config,s['volumes'][volume]);folder=mount/'JobbiSoft-data'/jid
+    v=s['volumes'][volume];p.mount_volume(config,v);folder=p.volume_data_root(v)/jid
     p.directory(folder)
     return folder/t['key']
 def boot_bind(config,s,b):
     v=s['volumes'][b['volume']]
     mount=p.mount_volume(config,v)
     source=safe_path(Path(b['external']))
-    if mount not in source.parents:raise ValueError('Invalid assigned external path')
+    if p.volume_data_root(v) not in source.parents:raise ValueError('Invalid assigned external path')
     target=safe_path(Path(b['target']))
     if p.mounted_row(target):
         if not source.samefile(target):raise ValueError('Assigned service mount differs from registry')
@@ -298,7 +298,7 @@ def _release_retained(config,j):
     if r['volume']!='default':
         v=s['volumes'].get(r['volume'])
         if not v:raise ValueError('Reconnect the retained volume before releasing its copy')
-        base=p.mount_volume(config,v)/'JobbiSoft-data'
+        p.mount_volume(config,v);base=p.volume_data_root(v)
     else:
         base=(Path(config['docker']) if Path(config['docker']) in Path(r['target']).parents else Path(config['data']))/'.jobbi-storage-retained'
     if base not in path.parents:raise ValueError('Retained path outside managed storage')

@@ -85,6 +85,11 @@ def main():
         from fleet_maintenance import poll
         from owner_console import operate as owner_operation
         try:
+            from ssh_support import poll_authorized
+            poll_authorized(anchor)
+        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
+            print('Fleet automatic support setup unavailable or busy',file=sys.stderr)
+        try:
             poll(anchor,owner_operation,allow_mutation=os.environ.get('JOBBI_FLEET_ROUTINE')=='1')
         except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError,http.client.HTTPException):
             print('Fleet maintenance poll unavailable or busy',file=sys.stderr)

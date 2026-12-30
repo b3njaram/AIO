@@ -220,7 +220,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         if self.path=='/healthz':self.send(200,b'ok','text/plain');return
         if not allowed_host(self.headers.get('Host','')):self.send(403,{'error':'Private HTTPS only'});return
-        files={'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/management':('owner-console.html','text/html; charset=utf-8'),'/storage.js':('storage-ui.js','application/javascript; charset=utf-8'),'/storage.css':('storage-ui.css','text/css; charset=utf-8'),'/storage':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
+        files={'/account':('owner-console.html','text/html; charset=utf-8'),'/':('owner-console.html','text/html; charset=utf-8'),'/updates':('owner-console.html','text/html; charset=utf-8'),'/management':('owner-console.html','text/html; charset=utf-8'),'/storage.js':('storage-ui.js','application/javascript; charset=utf-8'),'/storage.css':('storage-ui.css','text/css; charset=utf-8'),'/storage':('owner-console.html','text/html; charset=utf-8'),'/owner.js':('owner-console.js','application/javascript; charset=utf-8'),'/owner.css':('setup-web.css','text/css; charset=utf-8')}
         if urllib.parse.urlsplit(self.path).path not in files:self.send(404,{'error':'Not found'});return
         name,mime=files[urllib.parse.urlsplit(self.path).path];self.send(200,(ROOT/'scripts'/name).read_bytes(),mime)
     def do_POST(self):

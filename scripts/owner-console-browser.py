@@ -7,6 +7,7 @@ token='a'*43
 session_token='b'*43
 authenticated=False
 changed=False
+automatic=False
 login_count=0
 calls=[]
 photo_installed=False
@@ -25,9 +26,9 @@ group={'id':'photos','name':'Immich','installed':'old','state':'no_release','ven
 center_fixture={'enabled':True,'auto_install':False,'last_attempt':0,'last_success':0,'status':'not_checked','groups':[group],'sources':[],'plan':{'state':'no_release','installed':'fixture','services':[]}}
 update_fixture={'state':'idle','running':False,'pending':False}
 def route(r):
-    global ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending,authenticated,changed,login_count
+    global automatic,ssh_ready,ssh_standing,photo_installed,soulseek_installed,validation_review,route_pending,config_pending,authenticated,changed,login_count
     path=r.request.url.split('jobbi-fixture.test',1)[1]
-    assets={'/storage':('owner-console.html','text/html'),'/storage.js':('storage-ui.js','application/javascript'),'/storage.css':('storage-ui.css','text/css'),'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
+    assets={'/account':('owner-console.html','text/html'),'/storage':('owner-console.html','text/html'),'/storage.js':('storage-ui.js','application/javascript'),'/storage.css':('storage-ui.css','text/css'),'/':('owner-console.html','text/html'),'/updates':('owner-console.html','text/html'),'/management':('owner-console.html','text/html'),'/owner.js':('owner-console.js','application/javascript'),'/owner.css':('setup-web.css','text/css')}
     if path in assets:
         name,mime=assets[path];r.fulfill(status=200,content_type=mime,body=(ROOT/name).read_text());return
     if path=='/api/auth':
@@ -145,6 +146,18 @@ def route(r):
         elif q['action']=='timeline':payload={'events':[{'at':'2026-12-03T18:00:00Z','type':'warning'}]}
         elif q['action']=='restart':payload={'running':True,'health':'healthy'}
         else:raise AssertionError(q)
+    elif action=='storage':
+        drive={'id':'a'*64,'device':'/dev/sdb1','label':'Media disk','identity':{'size':200000000000,'filesystem':'ext4','uuid':'fixture'},'can_attach':True,'can_format':False,'can_inspect':False,'mounts':[],'protected':False,'kind':'part'}
+        created=any(c.get('action')=='storage' and c.get('request',{}).get('operation')=='create-volume' for c in calls)
+        if q['operation']=='status':
+            payload={'available':True,'base':[{'kind':'data','device':1,'total':100000000000,'free':60000000000,'used':40000000000},{'kind':'docker','device':1,'total':100000000000,'free':60000000000,'used':40000000000}], 'drives':[] if created else [drive],'volumes':[{'id':'a'*64,'label':'Media','path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media','filesystem':'ext4','connected':True,'total':200000000000,'free':150000000000,'used':50000000000}] if created else [],'groups':[{'group':'music','volumes':['default'],'paths':1}],'retained':[],'job':{'phase':'idle'}}
+        elif q['operation']=='create-volume':
+            assert q=={'operation':'create-volume','id':'a'*64,'label':'Media','folder':'media','minimum_gb':50,'confirm':True}
+            payload={'accepted':True,'volume':'a'*64,'path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media'}
+        elif q['operation']=='assign':
+            assert q=={'operation':'assign','groups':['music'],'volume':'a'*64,'confirm':True}
+            payload={'accepted':True}
+        else:raise AssertionError(q)
     elif action=='host_update_status':payload=host
     elif action=='host_update_verify':payload={'at':'fixture','revision_matches':True,'inventory_complete':True,'services':{'healthy':3,'failed':0,'unverified':1}}
     elif action=='host_update':
@@ -155,7 +168,10 @@ def route(r):
         else:raise AssertionError(q)
         payload={'accepted':True}
     elif action=='ssh_support':
-        if q['action']=='status':payload=ssh_standing or {'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
+        if q['action']=='automatic-status':payload={'enabled':automatic,'enrolled':True}
+        elif q['action']=='automatic-consent':
+            assert q['consent'] is True;automatic=q['enabled'];payload={'enabled':automatic,'enrolled':True}
+        elif q['action']=='status':payload=ssh_standing or {'state':'ready' if ssh_ready else 'not_configured','relay':'relay.example.com'}
         elif q['action']=='guided-status':payload={'phase':'configured','relay':'relay.example.com','port':20000,'fingerprints':{k:'SHA256:'+'a'*64 for k in ('relay_host_key','appliance_host_key','technician_key')}}
         elif q['action']=='prepare':
             assert q=={'action':'prepare','consent':True};payload=ssh_setup_fixture
@@ -228,53 +244,39 @@ with sync_playwright() as pw:
     expect(page.locator('#updates')).to_be_hidden()
     page.locator('#fleetCode').fill('b'*43);page.locator('#fleetConsent').check();page.locator('#fleetEnable').click()
     expect(page.locator('#fleetState')).to_have_text('Connected')
+    expect(page.locator('#fleetMaintenance')).to_be_hidden()
+    expect(page.locator('#sshProvision')).to_be_hidden()
+    expect(page.locator('#sshAdmin')).to_be_hidden()
+    page.locator('#editOwnerCredentials').click();expect(page).to_have_url('http://jobbi-fixture.test/account')
+    expect(page.locator('#editOwnerCredentials')).to_have_attribute('aria-current','page')
+    expect(page.locator('#ownerCredentials')).to_be_visible()
+    expect(page.locator('#tmdb')).to_be_hidden()
+    expect(page.locator('#fleetAutoSupport')).to_be_enabled()
+    page.once('dialog',lambda d:d.dismiss());page.locator('#fleetAutoSupport').click()
+    expect(page.locator('#fleetAutoSupport')).not_to_be_checked()
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetAutoSupport').click()
+    expect(page.locator('#fleetAutoSupport')).to_be_checked()
+    page.once('dialog',lambda d:d.accept());page.locator('#fleetAutoSupport').click()
+    expect(page.locator('#fleetAutoSupport')).not_to_be_checked()
+    page.locator('#routinePermissions summary').click()
     page.locator('#fleetStandingChoices input[value="diagnostics"]').check()
     page.once('dialog',lambda d:d.accept());page.locator('#fleetStandingSave').click()
     expect(page.locator('#fleetStandingState')).to_contain_text('Authorized until')
     page.locator('#fleetStandingRevoke').click()
     expect(page.locator('#fleetStandingState')).to_have_text('No standing permission')
-    page.locator('#fleetMaintenanceRefresh').click();expect(page.locator('#fleetMaintenanceRequest')).to_contain_text('Restart service')
-    page.once('dialog',lambda d:d.dismiss());page.locator('#fleetMaintenanceApprove').click()
-    assert not any(x.get('action')=='fleet_maintenance' and x['request'].get('action')=='approve' for x in calls)
-    page.once('dialog',lambda d:d.accept());page.locator('#fleetMaintenanceApprove').click()
-    expect(page.locator('#fleetMaintenanceStatus')).to_contain_text('succeeded')
-    page.locator('#sshProvisionTitle').click()
-    page.once('dialog',lambda d:d.accept());page.locator('#sshPrepare').click()
-    expect(page.locator('#sshPublic')).to_have_value(json.dumps(ssh_setup_fixture,indent=2))
-    page.locator('#sshAssignment').fill('{"fixture":true}')
-    page.once('dialog',lambda d:d.dismiss());page.locator('#sshApply').click()
-    assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='apply' for x in calls)
-    page.once('dialog',lambda d:d.accept());page.locator('#sshApply').click()
-    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
-    expect(page.locator('#sshStart')).to_be_disabled()
-    page.locator('#sshConsent').check();expect(page.locator('#sshStart')).to_be_enabled()
-    page.locator('#sshStart').click();expect(page.locator('#sshStatusBadge')).to_have_text('Temporary session')
-    expect(page.locator('#sshStop')).to_be_enabled();page.locator('#sshStop').click()
-    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
-    expect(page.locator('#sshStanding')).to_be_visible()
-    page.once('dialog',lambda d:d.dismiss());page.locator('#sshStanding').click()
-    assert not any(x.get('action')=='ssh_support' and x['request'].get('action')=='standing-enable' for x in calls)
-    page.once('dialog',lambda d:d.accept());page.locator('#sshStanding').click()
-    expect(page.locator('#sshAuthorization')).to_have_text('Administrator authorized')
-    expect(page.locator('#sshStatusBadge')).to_have_text('Relay offline')
-    expect(page.locator('#sshStanding')).to_be_hidden()
-    expect(page.locator('#sshTemporary')).to_be_hidden()
-    page.locator('#sshGuidedCheck').click()
-    expect(page.locator('#sshGuidedStatus')).to_contain_text('already authorized')
-    expect(page.locator('#sshGuidedKeys')).to_be_hidden()
-    page.locator('#sshGuidedTechnicalTitle').click()
-    expect(page.locator('#sshGuidedKeys')).to_be_visible()
-    for width in (1440,1000,820,650,390,320):
-        page.set_viewport_size({'width':width,'height':900})
-        assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
-        assert page.locator('#sshGuided').evaluate('(e)=>e.scrollWidth<=e.clientWidth+1'),width
-    page.once('dialog',lambda d:d.dismiss());page.locator('#sshReconnect').click()
-    assert not any(x.get('request',{}).get('action')=='standing-reconnect' for x in calls)
-    page.once('dialog',lambda d:d.accept());page.locator('#sshReconnect').click()
-    expect(page.locator('#sshStatusBadge')).to_have_text('Relay connected')
-    expect(page.locator('#sshReconnect')).to_be_hidden()
-    page.once('dialog',lambda d:d.accept());page.locator('#sshStop').click()
-    expect(page.locator('#sshStatusBadge')).to_have_text('Configured')
+    page.locator('#storageView').click();expect(page.locator('#ownerCredentials')).to_be_hidden()
+    expect(page.locator('#stVolumes')).to_contain_text('60.0 GB')
+    expect(page.locator('#stVolumes')).to_contain_text('40.0 GB')
+    expect(page.locator('#stVolumes')).to_contain_text('100.0 GB')
+    expect(page.locator('#stVolumes progress')).to_have_count(1)
+    page.locator('#stAll').click()
+    page.locator('#stCreateToggle').click()
+    page.locator('#stCreateName').fill('Media');page.locator('#stCreateFolder').fill('media');page.locator('#stCreateCapacity').fill('50')
+    page.once('dialog',lambda d:d.accept());page.locator('#stCreateSubmit').click()
+    expect(page.locator('#stDestination')).to_have_value('a'*64)
+    expect(page.locator('#stVolumes')).to_contain_text('150.0 GB')
+    page.once('dialog',lambda d:d.accept());page.locator('#stAssign').click()
+    expect(page.locator('#stNotice')).to_contain_text('Request accepted')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})
         assert page.evaluate('document.documentElement.scrollWidth<=window.innerWidth+1'),width
@@ -407,17 +409,21 @@ with sync_playwright() as pw:
     multi=page.locator('#multiAccounts')
     multi.get_by_label('Select all services').check()
     assert multi.locator('#multiTargets input[type=checkbox]:not(:checked)').count()==0
+    assert multi.locator('#multiTargets input[type=password]').count()==0
+    expect(page.locator('#multiSharedPassword')).to_be_visible()
+    page.locator('#multiPerServiceRole').check();expect(page.locator('[data-app=files] select')).to_be_visible();page.locator('#multiPerServiceRole').uncheck()
     multi.get_by_label('Select all services').uncheck()
     multi.get_by_label('Vikunja',exact=True).check()
     multi.get_by_label('Vaultwarden',exact=True).check()
     page.locator('#multiUsername').fill('fixture_bulk')
     page.locator('#multiEmail').fill('bulk@example.test')
-    multi.get_by_label('Shared initial password (optional)').fill('fixture-tasks-secret')
+    multi.get_by_label('Initial password',exact=True).fill('fixture-tasks-secret')
     page.once('dialog',lambda d:d.accept());page.locator('#multiSubmit').click()
     expect(page.locator('#multiResults')).to_contain_text('Vaultwarden · Invited')
     expect(page.locator('#multiResults')).to_contain_text('Vikunja · Check the account list')
     expect(multi.get_by_label('Vaultwarden',exact=True)).not_to_be_checked()
-    expect(multi.get_by_label('Initial password / override · Vikunja')).to_have_value('')
+    expect(page.locator('#multiSharedPassword')).to_have_value('')
+    assert multi.locator('#multiTargets input[type=password]').count()==0
     page.get_by_role('button',name='Recent events',exact=True).click()
     expect(page.locator('#diagnosticsTimeline')).to_contain_text('Warning')
     page.locator('#diagnosticsFilter').fill('no result')

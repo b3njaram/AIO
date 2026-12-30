@@ -153,9 +153,66 @@ def guided(i,q):
     else:raise ValueError('Invalid guided setup action')
     return guided_status(i)
 
+AUTO_CONSENT='.fleet-automatic-ssh.json'
+
+def automatic_status(i):
+    from fleet_maintenance import enrolled_identity
+    from standing_support import enabled
+    identity=enrolled_identity(i)
+    try:record=private_read(i/AUTO_CONSENT,os.getuid())
+    except FileNotFoundError:record=None
+    return {'enrolled':bool(identity),'enabled':bool(identity and record=={'identity':identity}) or enabled()}
+
+def automatic_settings(i,q):
+    from fleet_maintenance import enrolled_identity
+    if q=={'action':'automatic-status'}:return automatic_status(i)
+    if set(q)!={'action','enabled','consent'} or q['action']!='automatic-consent' or type(q['enabled']) is not bool or q['consent'] is not True:
+        raise ValueError('Explicit owner approval required')
+    with (i/'.ssh-support.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX)
+        if q['enabled']:
+            identity=enrolled_identity(i)
+            if not identity:raise ValueError('Enroll with Fleet first')
+            atomic(i/AUTO_CONSENT,{'identity':identity})
+            audit(i,'automatic_administrator_access_authorized')
+        else:
+            (i/AUTO_CONSENT).unlink(missing_ok=True)
+            audit(i,'automatic_administrator_access_revoked')
+    if not q['enabled']:
+        operate(i,{'action':'stop'})
+    return automatic_status(i)
+
+def poll_authorized(i):
+    """Only poll and apply a verified Fleet assignment after separate local consent.
+    No health-only enrollment, arbitrary command, or expired maintenance grant
+    can implicitly enable standing administrator access.
+    """
+    from fleet_maintenance import enrolled_identity
+    from standing_support import enabled
+    fleet_agent.identity(i)
+    with (i/'.ssh-support.lock').open('a') as lock:
+        fcntl.flock(lock,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        identity=enrolled_identity(i)
+        try:record=private_read(i/AUTO_CONSENT,os.getuid())
+        except FileNotFoundError:return
+        if not identity or record!={'identity':identity} or enabled() or unit_active():return
+        status=guided_status(i);phase=status['phase']
+        if phase=='requested':
+            guided(i,{'action':'guided-prepare','request':status['request'],'consent':True})
+            return
+        if phase=='assigned':
+            guided(i,{'action':'guided-apply','request':status['request'],'digest':status['digest'],'consent':True})
+        elif phase!='configured':return
+        config=configured(i)
+        if config and config.get('transport')=='cloudflare':
+            from backup_drive_client import call
+            call({'operation':'ssh-standing-enable','consent':True})
+            audit(i,'administrator_access_authorized')
+
 def operate(i,q):
     fleet_agent.identity(i)
     if q=={'action':'status'}:return state(i)
+    if isinstance(q,dict) and q.get('action') in ('automatic-status','automatic-consent'):return automatic_settings(i,q)
     with (i/'.ssh-support.lock').open('a') as lock:
         fcntl.flock(lock,fcntl.LOCK_EX)
         c=configured(i)
@@ -182,6 +239,7 @@ def operate(i,q):
             audit(i,'administrator_reconnect_requested')
             return state(i)
         if q=={'action':'stop'}:
+            (i/AUTO_CONSENT).unlink(missing_ok=True)
             from standing_support import enabled
             if enabled():
                 from backup_drive_client import call

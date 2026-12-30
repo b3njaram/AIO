@@ -32,3 +32,10 @@
 .physical-drive{border:1px solid var(--line);border-radius:14px;background:var(--card);padding:12px;min-width:0}
 .physical-drive summary{cursor:pointer;color:var(--ink);font-weight:700;padding:8px;overflow-wrap:anywhere}
 .physical-drive .storage-card{margin:10px 0;background:var(--bg);min-width:0}
+.storage-capacity{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px;padding:10px 0;border-bottom:1px solid var(--line)}
+.storage-capacity-label,.storage-capacity progress{grid-column:1/-1}
+.storage-capacity progress{height:8px;accent-color:var(--accent)}
+.storage-value{min-width:0;display:flex;flex-direction:column;gap:3px}
+.storage-value small{color:var(--muted);font-size:11px}.storage-value strong{font-size:16px;font-variant-numeric:tabular-nums;white-space:normal}
+#stCreateVolume{margin:12px 0;padding:14px;border:1px solid var(--line);border-radius:6px;background:var(--bg)}
+#stCreateVolume[hidden]{display:none!important}#stCreatePath{overflow-wrap:anywhere;font-size:12px}

@@ -301,3 +301,33 @@ body{font-family:var(--tblr-font-sans-serif);font-size:14px;background:var(--bg)
 .owner-workspace .workspace-toolbar::before{display:none}
 @media(max-width:999px){.home-workspace .home-rail,.owner-workspace .workspace-toolbar{padding:6px 10px;overflow-x:auto}.home-workspace .home-rail nav button,.owner-workspace .workspace-toolbar a{white-space:nowrap}.home-workspace .home-summary{gap:8px}.home-workspace .home-summary article{padding:12px;min-height:88px}.home-workspace .home-summary article strong{font-size:22px}}
 
+
+/* Optional services span the entire wizard only after the account checklist
+   stops sticking. Never let the completed checklist overlay its controls. */
+.home-setup #wizard:has(#optional:not([hidden])) #steps{position:static;grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(145px,1fr));align-items:stretch}
+.home-setup #wizard:has(#optional:not([hidden])) #optional{grid-column:1/-1;grid-row:auto;position:relative;min-width:0}
+.home-setup #wizard:has(#optional:not([hidden])) #steps button{min-height:36px}
+.owner-workspace #tools .workspace-toolbar a,.owner-workspace #tools .workspace-toolbar button{min-height:34px;padding:7px 10px;gap:8px;font-size:13px;font-weight:500}
+.owner-workspace #tools .workspace-toolbar .owner-nav-label{margin:12px 8px 3px;font-size:11px;letter-spacing:.025em}
+.owner-workspace .owner-rail-brand{margin:0 4px 12px;padding:8px 7px 12px;border-bottom:1px solid var(--line)}
+.owner-workspace #tools .workspace-toolbar #editOwnerCredentials{margin-top:0}
+.owner-workspace #tools .workspace-toolbar [aria-current=page]{color:var(--accent);background:var(--soft)}
+.owner-workspace #tools .workspace-toolbar #editOwnerCredentials:before{content:'⚙'}
+.owner-workspace #tools .workspace-toolbar #logout:before{content:'↪'}
+.account-workspace.authenticated-workspace #tools>section:not(#supportPermissions){display:none!important}
+.account-workspace #tools #ownerCredentials,.account-workspace #tools #supportPermissions{grid-column:1/-1;justify-self:start;width:100%}
+.account-workspace.authenticated-workspace #ownerCredentials{max-width:620px;margin:20px 0;padding:20px}
+.owner-workspace #fleetMaintenance,.owner-workspace #sshProvision,.owner-workspace #sshAdmin{display:none!important}
+.owner-workspace #multiTargets{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:6px}
+.owner-workspace #multiTargets>div{min-width:0;padding:8px;border:1px solid var(--line);border-radius:6px}
+.owner-workspace #multiTargets label{display:flex;align-items:center;gap:6px}
+.owner-workspace #multiTargets select{width:100%;margin:5px 0 0}
+.owner-workspace #multiTargets select[hidden]{display:none!important}
+.owner-workspace #multiRoleOverride{margin-top:6px}
+@media(min-width:1000px){.authenticated-workspace.owner-workspace main{padding-left:244px}.authenticated-workspace.owner-workspace #tools .workspace-toolbar{width:218px;padding:14px 12px;gap:2px;align-items:stretch;justify-content:flex-start}.authenticated-workspace.owner-workspace #tools .workspace-toolbar:after{display:none}}
+.account-workspace.authenticated-workspace #supportPermissions{max-width:620px;margin:16px 0;padding:20px;background:var(--card);border:1px solid var(--line);border-radius:6px}
+.account-workspace.authenticated-workspace #supportPermissions h2{margin-top:0}
+#supportPermissions[hidden]{display:none!important}
+#multiNativeAuth[hidden],#multiAccounts label[hidden]{display:none!important}
+.owner-workspace #tools .account-bulk{grid-column:1/-1}
+.owner-workspace #tools #multiAccounts{border-top:3px solid var(--accent)}

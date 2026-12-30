@@ -8,7 +8,7 @@ from active_instance import env
 
 
 def operate(instance, request):
-    from owner_management import call, username, password
+    from owner_management import call, username, password, account_role
     config = env(instance)
     if 'music' not in config['COMPOSE_PROFILES'].split(',') or config['BIND_IP'] != '127.0.0.1':
         raise ValueError('Private music installation required')
@@ -16,6 +16,7 @@ def operate(instance, request):
     fields = {'app','action','admin_password'}
     extras = {'list':set(), 'create':{'username','email','password','consent'},
               'reset-password':{'username','id','password','consent'}, 'remove':{'username','id','consent'}}
+    if action=='create' and 'role' in request:fields.add('role');account_role(request)
     if action not in extras or set(request) != fields | extras[action]:
         raise ValueError('Unsupported music account operation')
     admin_password = request['admin_password']
@@ -54,7 +55,7 @@ def operate(instance, request):
         return {'users':[{'username':u['userName'],'id':u['id'],'managed':u['isAdmin'] is False} for u in users]}
     if action=='create':
         exchange('POST','/api/user',{'userName':name,'name':name,'email':request['email'],
-                                     'password':request['password'],'isAdmin':False})
+                                     'password':request['password'],'isAdmin':account_role(request)=='admin'})
     else:
         # Resolve the submitted identifier to an ordinary account from the
         # authenticated local list; never concatenate a request into an endpoint.

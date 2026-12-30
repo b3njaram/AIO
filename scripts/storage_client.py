@@ -21,7 +21,9 @@ def guard(instance):
         rows=json.loads(raw)['filesystems']
         # The mount UUID and path within that filesystem must agree, so a
         # different directory on the same disk is not accidentally accepted.
-        rel='/'+str(Path(b['source']).relative_to(Path(b['source']).parents[2]))
+        source=Path(b['source']).relative_to('/mnt/jobbi-storage')
+        if len(source.parts)<4 or not source.parts[0].startswith('volume-') or source.parts[1]!='JobbiSoft-data' or '..' in source.parts:raise ValueError('Invalid managed source path')
+        rel='/'+str(Path(*source.parts[1:]))
         if len(rows)!=1 or rows[0].get('uuid')!=b['uuid'] or rows[0].get('fsroot')!=rel:
             raise ValueError('Assigned application storage missing or changed')
 def independent(path):
