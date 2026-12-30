@@ -51,7 +51,7 @@ class CenterTests(unittest.TestCase):
         anchor=Path('/test')
         ref='docker.io/navidrome/navidrome@sha256:'+'a'*64
         groups=[{'id':'music','vendor_state':'available','vendor_candidates':{'navidrome':ref}}]
-        with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=False),patch.object(releases,'fetch_manifest',return_value=None),patch.object(releases,'groups',return_value=groups),patch.object(center,'running_rows',return_value=[]),patch.object(center,'source_versions',return_value=[]),patch.object(center,'stable_vendor_candidates',return_value=({'navidrome':ref},False)),patch.object(releases,'apply',return_value={'state':'complete'}) as apply:
+        with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=False),patch.object(releases,'fetch_manifest',return_value=None),patch.object(releases,'groups',return_value=groups),patch.object(center,'running_rows',return_value=[{'service':'navidrome'}]),patch.object(center,'source_versions',return_value=[]),patch.object(center,'record_changed_images'),patch.object(center,'stable_vendor_candidates',return_value=({'navidrome':ref},False)),patch.object(releases,'apply',return_value={'state':'complete'}) as apply:
             self.assertEqual(center.update_all(anchor,lambda i:Path('/backup')),{'state':'complete'})
             apply.assert_called_once_with(anchor,Path('/backup'),'upstream',True,group=None,upstream=True,running_only=True,vendor_refs={'navidrome':ref})
 
@@ -60,12 +60,27 @@ class CenterTests(unittest.TestCase):
         with patch.object(center.cutover,'out',return_value=json.dumps({'services':{'navidrome':{'image':'pinned'},'slskd':{'build':{'context':'local'}}}})),patch.object(center.cutover,'ctl'):
             self.assertEqual(center.stable_vendor_candidates(Path('/test'),groups),({'navidrome':'ref'},True))
 
-    def test_approved_new_release_uses_running_only_reviewed_path(self):
-        anchor=Path('/test')
-        manifest={'tag':'jobbi-home-v1.2.3'}
-        with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=manifest),patch.object(releases,'plan',return_value={'state':'available'}),patch.object(releases,'apply',return_value={'state':'complete'}) as apply:
-            self.assertEqual(center.update_all(anchor,lambda i:Path('/backup')),{'state':'complete'})
-            apply.assert_called_once_with(anchor,Path('/backup'),manifest['tag'],True,manifest=manifest,running_only=True)
+    def test_approved_new_release_continues_to_vendor_updates(self):
+        anchor=Path('/test');manifest={'tag':'jobbi-home-v1.2.3'}
+        ref='docker.io/library/vaultwarden@sha256:'+'a'*64
+        groups=[{'id':'passwords','vendor_state':'available','vendor_candidates':{'vaultwarden':ref}}]
+        with patch.object(center,'resolve',return_value=anchor),patch.object(releases,'pending',return_value=None),patch.object(releases,'fetch_manifest',return_value=manifest),patch.object(releases,'plan',return_value={'state':'available'}),patch.object(releases,'groups',return_value=groups),patch.object(center,'source_versions',return_value=[]),patch.object(center,'running_rows',return_value=[{'service':'vaultwarden'}]),patch.object(center,'record_changed_images'),patch.object(center,'stable_vendor_candidates',return_value=({'vaultwarden':ref},False)),patch.object(releases,'apply',return_value={'state':'complete'}) as apply:
+            self.assertEqual(center.update_all(anchor,lambda i:Path('/backup'),allow_local_vendor=True),{'state':'complete'})
+            self.assertEqual(apply.call_count,2)
+            self.assertEqual(apply.call_args_list[0].args,(anchor,Path('/backup'),manifest['tag'],True))
+            self.assertTrue(apply.call_args_list[0].kwargs['running_only'])
+            self.assertEqual(apply.call_args_list[1].kwargs['vendor_refs'],{'vaultwarden':ref})
+            self.assertTrue(apply.call_args_list[1].kwargs['allow_local_vendor'])
+
+    def test_update_date_only_tracks_changed_verified_image(self):
+        with tempfile.TemporaryDirectory() as d:
+            a=Path(d);old='sha256:'+'a'*64;new='sha256:'+'b'*64
+            (a/'image-inventory.json').write_text(json.dumps({'services':{'dashboard':{'id':new},'backend':{'id':old}}}))
+            with patch.object(center,'resolve',return_value=a),patch.object(center.time,'time',return_value=100):
+                center.record_changed_images(a,{'dashboard':old,'backend':old})
+            groups=center.group_update_dates(a,[{'id':'home','services':['dashboard']},{'id':'movies','services':['backend']}],center.state(a))
+            self.assertEqual(groups[0]['last_updated'],100)
+            self.assertIsNone(groups[1]['last_updated'])
 
     def test_check_without_feed_caches_sources_and_vendor_results(self):
         with tempfile.TemporaryDirectory() as d:
@@ -92,23 +107,23 @@ class CenterTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as d:
             a=Path(d)
             plan={'state':'available','available':'jobbi-home-v1.2.3'}
-            with patch.object(center,'storage_busy',return_value=False),patch('owner_recovery.operation_lock',return_value=contextlib.nullcontext()),patch.object(center,'resolve',return_value=a),patch('owner_recovery.destination',return_value=Path('/backup')),patch.object(releases,'apply') as apply:
+            with patch.object(center,'storage_busy',return_value=False),patch('owner_recovery.operation_lock',return_value=contextlib.nullcontext()),patch.object(center,'resolve',return_value=a),patch('owner_recovery.destination',return_value=Path('/backup')),patch.object(center,'update_all') as apply,patch.object(releases,'pending',return_value=False):
                 with patch.object(center,'check_now',return_value={**center.state(a),'plan':plan}):
                     self.assertTrue(center.scheduled(a,center.MONTH))
                     apply.assert_not_called()
                 center.install_preference(a,True)
                 with patch.object(center,'check_now',return_value={**center.state(a),'plan':plan}):
                     self.assertTrue(center.scheduled(a,center.MONTH))
-                    apply.assert_called_once_with(a,Path('/backup'),plan['available'],True,running_only=True)
+                    apply.assert_called_once();self.assertEqual(apply.call_args.args[0],a)
 
     def test_update_job_does_not_wait_for_browser_request(self):
         with tempfile.TemporaryDirectory() as d:
             a=Path(d);started=threading.Event();finish=threading.Event();done=threading.Event()
-            def work(*args):
+            def work(*args,**kwargs):
                 started.set()
                 finish.wait(5)
                 done.set()
-            with patch.object(center,'storage_busy',return_value=False),patch('owner_recovery.operation_lock',return_value=contextlib.nullcontext()),patch.object(releases,'write_job'),patch.object(releases,'job',return_value={'state':'queued'}),patch.object(center,'update_all',side_effect=work):
+            with patch.object(center,'storage_busy',return_value=False),patch('owner_recovery.operation_lock',return_value=contextlib.nullcontext()),patch.object(releases,'write_job'),patch.object(releases,'job',return_value={'state':'queued'}),patch.object(center,'update_all',side_effect=work),patch.object(center,'check_now'),patch.object(releases,'pending',return_value=False):
                 result=center.launch(a,lambda i:None)
                 self.assertTrue(result['running'])
                 self.assertTrue(started.wait(2))

@@ -77,6 +77,23 @@ class DriveTests(unittest.TestCase):
                 self.assertEqual(result['path'],str(mounted/'JobbiSoft-data/music'))
                 self.assertEqual(state['volumes'][q['id']]['folder'],'music')
                 fmt.assert_not_called()
+    def test_builtin_destination_never_formats_and_is_registered(self):
+        with tempfile.TemporaryDirectory() as temp:
+            base=Path(temp)/'.jobbi-storage-volumes';root=Path('/srv/data/.jobbi-storage-volumes')
+            row={'uuid':'11111111','fstype':'ext4'}
+            q={'id':'builtin','label':'Music','folder':'music','minimum_gb':1}
+            with patch.object(p,'builtin_info',return_value=(base,root,row)),patch.object(p,'layout',return_value=self.s),patch.object(p,'capacity',return_value={'free':2*10**9}),patch.object(p,'directory',side_effect=lambda path:path.mkdir(exist_ok=True)),patch.object(p,'save_layout'),patch.object(p,'mount_volume') as mount,patch.object(p,'format_disk') as fmt:
+                result=p.create_volume({'data':temp},q)
+                v=self.s['volumes'][result['volume']]
+                self.assertEqual(v['kind'],'builtin')
+                self.assertEqual(v['fsroot'],str(root/v['id']))
+                self.assertTrue((base/v['id']).is_dir())
+                mount.assert_called_once();fmt.assert_not_called()
+                with self.assertRaisesRegex(ValueError,'new folder'):p.create_volume({'data':temp},q)
+                with self.assertRaisesRegex(ValueError,'free space'):p.create_volume({'data':temp},{**q,'minimum_gb':3})
+                self.assertTrue(self.choices()['/dev/sdc']['can_attach'])
+                with self.assertRaisesRegex(ValueError,'cannot be ejected'):p.detach({},v['id'],True)
+
     def test_existing_folder_rejected_and_preserved(self):
         q={'id':'a'*64,'label':'Music','folder':'music','minimum_gb':0}
         with tempfile.TemporaryDirectory() as temp:
@@ -128,5 +145,11 @@ class MigrationTests(unittest.TestCase):
         with patch.object(c,'state',return_value=st),patch.object(c.subprocess,'check_output',return_value=json.dumps({'filesystems':[{'uuid':'u','fsroot':'/JobbiSoft-data/music/job/key'}]})):
             c.guard(Path('/srv/test'))
         with patch.object(c,'state',return_value=st),patch.object(c.subprocess,'check_output',return_value=json.dumps({'filesystems':[{'uuid':'u','fsroot':'/JobbiSoft-data/job/key'}]})):
+            with self.assertRaises(ValueError):c.guard(Path('/srv/test'))
+    def test_guard_checks_builtin_mount_root(self):
+        s={'phase':'complete','bindings':[{'project':'jobbi-test','target':'/a','uuid':'u','mount_root':'/data/.jobbi-storage-volumes/id','source':'/mnt/jobbi-storage/volume-id/JobbiSoft-data/music/job/key'}]}
+        with patch.object(c,'state',return_value=s),patch.object(c.subprocess,'check_output',return_value=json.dumps({'filesystems':[{'uuid':'u','fsroot':'/data/.jobbi-storage-volumes/id/JobbiSoft-data/music/job/key'}]})):
+            c.guard(Path('/srv/test'))
+        with patch.object(c,'state',return_value=s),patch.object(c.subprocess,'check_output',return_value=json.dumps({'filesystems':[{'uuid':'u','fsroot':'/JobbiSoft-data/music/job/key'}]})):
             with self.assertRaises(ValueError):c.guard(Path('/srv/test'))
 if __name__=='__main__':unittest.main()

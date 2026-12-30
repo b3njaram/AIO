@@ -100,6 +100,29 @@ def source_versions(i, names):
     return result
 
 
+def image_ids(i):
+    try:
+        rows=json.loads((i/'image-inventory.json').read_text())['services']
+        return {k:v['id'] for k,v in rows.items() if isinstance(v,dict) and re.fullmatch(r'sha256:[a-f0-9]{64}',str(v.get('id','')))}
+    except (OSError,ValueError,TypeError,KeyError):return {}
+
+
+def record_changed_images(anchor,before):
+    current=image_ids(resolve(anchor));prior=state(anchor)
+    history=dict(prior.get('image_update_history',{}));when=int(time.time())
+    for name,image in current.items():
+        if name in before and before[name]!=image:history[name]={'image':image,'at':when}
+    if history!=prior.get('image_update_history',{}):save(anchor,{**prior,'image_update_history':history})
+
+
+def group_update_dates(i,groups,prior):
+    current=image_ids(i);history=prior.get('image_update_history',{})
+    for g in groups:
+        dates=[v['at'] for name in g.get('services',[]) if (v:=history.get(name)) and v.get('image')==current.get(name) and type(v.get('at')) is int]
+        g['last_updated']=max(dates,default=None)
+    return groups
+
+
 def check_now(anchor, now=None):
     """Called under the stable owner operation lock."""
     now = int(time.time()) if now is None else now
@@ -117,7 +140,7 @@ def check_now(anchor, now=None):
                 'state': 'no_release', 'installed': installed.get('image_release') or installed['aio_commit'][:12], 'services': []}
         except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
             plan = {'state': 'unknown', 'installed': installed['aio_commit'][:12], 'services': []}
-        groups = releases.groups(i, manifest, running_only=True)
+        groups = group_update_dates(i,releases.groups(i, manifest, running_only=True),prior)
         sources = source_versions(i, names)
         partial = plan['state'] == 'unknown' or any(g.get('vendor_state') == 'unknown' for g in groups) or any(not x['latest'] for x in sources)
         return save(anchor, {**prior, 'last_attempt': now, 'last_success': prior['last_success'] if partial else now,
@@ -146,8 +169,8 @@ def scheduled(anchor, now=None):
             else:
                 # Only the same checked approved release; never schedule a
                 # vendor migration or an unnecessary refresh of current pins.
-                if plan.get('state')=='available':releases.apply(anchor,b,plan['available'],True,running_only=True)
-                else:update_all(anchor,destination)
+                update_all(anchor,destination)
+                if not releases.pending(anchor):check_now(anchor)
         return True
 
 
@@ -230,15 +253,15 @@ def refresh_running(anchor):
         return releases.job(anchor)
 
 
-def stable_vendor_candidates(i,groups):
+def stable_vendor_candidates(i,groups,allow_local_vendor=False):
     """Keep custom recipes and paired applications intact."""
     specs=json.loads(cutover.out(cutover.ctl(i,'config','--format','json')))['services']
     refs={};blocked=False
     for g in groups:
         if g.get('vendor_state')!='available':continue
         candidates=g.get('vendor_candidates',{})
-        if not candidates:blocked=True;continue
-        eligible={name:ref for name,ref in candidates.items() if name in specs and not specs[name].get('build')}
+        if not candidates or (g.get('vendor_requires_review') and not allow_local_vendor):blocked=True;continue
+        eligible={name:ref for name,ref in candidates.items() if name in specs and (allow_local_vendor or not specs[name].get('build'))}
         if bool(set(eligible)&{'immich-server','immich-machine-learning'}) and not {'immich-server','immich-machine-learning'}<=set(eligible):
             eligible={k:v for k,v in eligible.items() if k not in ('immich-server','immich-machine-learning')}
         if set(eligible)!=set(candidates):blocked=True
@@ -246,38 +269,55 @@ def stable_vendor_candidates(i,groups):
     return refs,blocked
 
 
-def update_all(anchor, destination, group=None):
-    """Apply compatible packages or trusted stable vendor digests; preserve local builds."""
+def update_all(anchor, destination, group=None, allow_local_vendor=False):
+    """One owner action: package phase, then remaining verified vendor updates."""
     if releases.pending(anchor):raise ValueError('Recover interrupted update first')
     i=resolve(anchor)
-    manifest_unknown=False
+    manifest_unknown=False;package_installed=False;incompatible=False
     try:m=releases.fetch_manifest()
     except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):m=None;manifest_unknown=True
     if m:
-        p=releases.plan(i,m,group=group,running_only=True) if group else releases.plan(i,m,running_only=True)
+        p=releases.plan(i,m,group=group,running_only=True)
         if p['state']=='available':
             b=destination(i)
             if b is None:
                 releases.write_job(anchor,'backup_required',m['tag']);return releases.job(anchor)
-            return releases.apply(anchor,b,m['tag'],True,manifest=m,running_only=True,**({'group':group} if group else {}))
-        if p['state'] not in ('current','no_release','incompatible'):
+            before=image_ids(i)
+            result=releases.apply(anchor,b,m['tag'],True,manifest=m,running_only=True,**({'group':group} if group else {}))
+            if result.get('state') not in ('complete','current'):return result
+            package_installed=result.get('state')=='complete'
+            if package_installed:record_changed_images(anchor,before)
+            # The transactional update may promote a new production instance.
+            i=resolve(anchor)
+        elif p['state'] in ('incompatible','unknown'):
+            incompatible=p['state']=='incompatible';manifest_unknown|=p['state']=='unknown'
+        elif p['state'] not in ('current','no_release'):
             releases.write_job(anchor,p['state'],m['tag']);return releases.job(anchor)
     groups=releases.groups(i,m,running_only=True)
     if group:groups=[g for g in groups if g['id']==group]
-    refs,blocked=stable_vendor_candidates(i,groups) if any(g.get('vendor_state')=='available' for g in groups) else ({},False)
+    refs,blocked=(stable_vendor_candidates(i,groups,allow_local_vendor=allow_local_vendor) if allow_local_vendor else stable_vendor_candidates(i,groups)) if any(g.get('vendor_state')=='available' for g in groups) else ({},False)
     names={r['service'] for r in running_rows(i)}
     if group:names&=set(next((g['services'] for g in groups),[]))
+    # Never send stopped or disabled apps to the direct update transaction.
+    refs={k:v for k,v in refs.items() if k in names}
+    if bool(set(refs)&{'immich-server','immich-machine-learning'}) and not {'immich-server','immich-machine-learning'}<=set(refs):
+        refs={k:v for k,v in refs.items() if k not in ('immich-server','immich-machine-learning')};blocked=True
     sources=source_versions(i,names)
     unknown=manifest_unknown or any(g.get('vendor_state')=='unknown' for g in groups) or any(not x['latest'] for x in sources)
-    pending=blocked or any(x['newer'] for x in sources) or bool(m and p['state']=='incompatible')
+    pending=blocked or any(x['newer'] for x in sources) or incompatible or any(g.get('upstream_newer') and g.get('vendor_state')!='available' for g in groups)
     if refs:
         b=destination(i)
         if b is None:releases.write_job(anchor,'backup_required','upstream');return releases.job(anchor)
-        result=releases.apply(anchor,b,'upstream',True,group=group,upstream=True,running_only=True,vendor_refs=refs)
+        before=image_ids(i)
+        result=releases.apply(anchor,b,'upstream',True,group=group,upstream=True,running_only=True,vendor_refs=refs,**({'allow_local_vendor':True} if allow_local_vendor else {}))
+        if result.get('state')=='complete':record_changed_images(anchor,before)
         if (pending or unknown) and result.get('state') in ('complete','current'):
             releases.write_job(anchor,'complete_with_remaining','upstream');return releases.job(anchor)
         return result
-    releases.write_job(anchor,'review_required' if pending else 'unknown' if unknown else 'current')
+    if package_installed:
+        if pending or unknown:releases.write_job(anchor,'complete_with_remaining',m['tag'])
+        else:releases.write_job(anchor,'complete',m['tag'])
+    else:releases.write_job(anchor,'review_required' if pending else 'unknown' if unknown else 'current')
     return releases.job(anchor)
 
 def launch(anchor, destination, group=None):
@@ -295,10 +335,16 @@ def launch(anchor, destination, group=None):
                 outcome['accepted'] = True
                 accepted.set()
                 try:
-                    update_all(anchor, destination, group)
+                    update_all(anchor, destination, group, allow_local_vendor=True)
                 except BaseException:
-                    if releases.job(anchor).get('state') in ('queued', 'refreshing'):
+                    if releases.job(anchor).get('state') not in ('review','rolled_back','failed'):
                         releases.write_job(anchor, 'failed')
+                finally:
+                    # Cache observed post-update versions while the operation lock
+                    # is still held. The browser's status poll waits for this.
+                    if not releases.pending(anchor):
+                        try:check_now(anchor)
+                        except (OSError,ValueError,KeyError,TypeError,subprocess.SubprocessError):pass
         except (OSError, ValueError, subprocess.SubprocessError):
             if not accepted.is_set():
                 outcome['accepted'] = False

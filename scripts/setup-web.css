@@ -331,3 +331,23 @@ body{font-family:var(--tblr-font-sans-serif);font-size:14px;background:var(--bg)
 #multiNativeAuth[hidden],#multiAccounts label[hidden]{display:none!important}
 .owner-workspace #tools .account-bulk{grid-column:1/-1}
 .owner-workspace #tools #multiAccounts{border-top:3px solid var(--accent)}
+
+/* Compact update controls and disclosure-based diagnostics. */
+
+.owner-workspace .update-row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+.owner-workspace .update-row>strong{flex:1;min-width:120px}
+.owner-workspace .update-row .available-update,.owner-workspace .compact-update .available-update{background:#3155b7;color:#fff;border:1px solid #6488e3;min-height:34px;margin:0;padding:6px 13px;align-self:auto;box-shadow:0 0 0 2px color-mix(in srgb,#6488e3 22%,transparent);font-weight:650}
+.owner-workspace .available-update:not(:disabled):hover{background:#4269d3}
+.owner-workspace .available-update:disabled{opacity:.55;box-shadow:none}
+.owner-workspace #appUpdateCards{grid-template-columns:repeat(auto-fit,minmax(min(100%,220px),1fr));margin-top:14px;gap:12px}
+.owner-workspace #tools .compact-update{padding:14px;gap:5px}
+.owner-workspace .compact-update h3{margin:0 0 4px}
+.owner-workspace .compact-update p{margin:0;font-size:13px}
+.owner-workspace .compact-update-actions{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:8px}
+.owner-workspace .compact-update-actions span[data-tone=warning]{color:var(--warn,#e0a33a)}
+.owner-workspace .diagnostics-card{display:block!important;grid-column:1/-1;align-self:start}
+.owner-workspace .diagnostics-card summary{display:list-item;cursor:pointer;font-weight:650;font-size:15px;min-height:20px}
+.owner-workspace .diagnostics-card .diagnostics-count{float:right;color:var(--muted);font-size:12px;font-weight:500}
+.owner-workspace .diagnostics-card[open] summary{margin-bottom:12px}
+.owner-workspace .management-grid>.management-card:has(#serviceCatalogRefresh){grid-column:1/-1}
+.owner-workspace .management-grid{align-items:start}

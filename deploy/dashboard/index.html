@@ -242,6 +242,12 @@ SOFTWARE.
 @media(min-width:701px) and (max-width:930px){.home-workspace{--home-rail-width:205px}}
 @media(max-width:930px){.home-workspace #apps{column-count:1}}
 @media(max-width:700px){.home-workspace .home-rail{position:sticky;top:0;z-index:6;overflow:visible}.home-workspace .home-rail nav{overflow-x:auto}}
+/* Override Tabler navbar distribution: the brand and navigation stay together at the top. */
+@media(min-width:701px){
+.home-workspace .home-rail{justify-content:flex-start!important;align-items:stretch}
+.home-workspace .home-rail .rail-brand{flex:0 0 auto;margin:0 0 12px;padding:8px 10px 12px}
+.home-workspace .home-rail .home-navigation{flex:0 0 auto;justify-content:flex-start!important;align-content:start;margin:0}
+}
 </style></head><body><main class="home-workspace">
 <header><div class="workspace-location"><b>JobbiSoft Home</b><span aria-hidden="true">/</span><span id="activePage">Your apps</span></div><button id="lang" type="button">Español</button></header>
 <div class="welcome"><div><small id="eyebrow">JOBBISOFT HOME</small><h1 id="title">Your cloud.</h1><p class="muted" id="lead" hidden></p></div><div class="welcome-mark" id="homeIcon" aria-hidden="true"></div></div>

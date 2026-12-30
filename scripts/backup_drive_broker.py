@@ -86,7 +86,7 @@ def inventory(config):
         protected.update(parents)
     # A registered service drive is never eligible as an independent backup, even when disconnected.
     from storage_pool import layout
-    reserved={v['identity']['hardware'] for v in layout()['volumes'].values()}
+    reserved={v['identity']['hardware'] for v in layout()['volumes'].values() if v.get('kind')!='builtin'}
     protected|={k for k,d in nodes.items() if d['type']=='disk' and (d.get('wwn') or d.get('serial')) in reserved}
     return select_devices(nodes,identify_aliases(),protected,fstab_devices())
 def mounted():

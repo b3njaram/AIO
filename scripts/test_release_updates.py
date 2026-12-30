@@ -99,6 +99,15 @@ class UpdateTests(unittest.TestCase):
             with patch.object(m.cutover,'out',return_value=json.dumps(config)):
                 self.assertEqual(m.vendor_check('tasks',{'vikunja'},{},Path('/fixture'))['vendor_state'],'unknown')
 
+    def test_checked_vendor_version_can_be_offered_for_explicit_review(self):
+        ref='docker.io/vaultwarden/server@sha256:'+'a'*64
+        with patch.object(m,'matched_vendor_tags',return_value={'vaultwarden':'docker.io/vaultwarden/server:latest'}),patch.object(m,'remote_vendor_ref',return_value=ref),patch.object(m,'vendor_baselines',return_value={}):
+            checked=m.vendor_check('passwords',{'vaultwarden'},{},Path('/fixture'),{'upstream_newer':True})
+            self.assertEqual(checked['vendor_state'],'available')
+            self.assertTrue(checked['vendor_requires_review'])
+            self.assertEqual(checked['vendor_candidates'],{'vaultwarden':ref})
+            self.assertEqual(m.vendor_check('passwords',{'vaultwarden'},{},Path('/fixture'))['vendor_state'],'unknown')
+
     def test_nextcloud_updates_one_major_at_a_time(self):
         self.assertEqual(m.nextcloud_channel(33,35,False),'33-apache')
         self.assertEqual(m.nextcloud_channel(33,35,True),'34-apache')

@@ -13,6 +13,7 @@ from restore import verified_archives,metadata
 from provisioning_retry import run_network
 import production_cutover as cutover
 import backup_drive_client
+from service_disabled import denied_services
 ROOT=Path(__file__).resolve().parents[1]
 API='https://api.github.com/repos/b3njaram/AIO/releases?per_page=100'
 TAG=re.compile(r'jobbi-home-v(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})\.(0|[1-9]\d{0,5})')
@@ -227,7 +228,7 @@ def latest_release(repo):
         data=json.loads(raw)
     tag=data.get('tag_name')
     return tag if data.get('draft') is False and data.get('prerelease') is False and numeric_version(tag) else None
-def nextcloud_major(i):
+def nextcloud_version(i):
     port=int(env(i)['CLOUD_PORT'])
     if not 1024<=port<=65535:raise ValueError('Invalid Nextcloud port')
     class NoRedirect(urllib.request.HTTPRedirectHandler):
@@ -237,7 +238,8 @@ def nextcloud_major(i):
         status=json.loads(response.read(65536))
     match=re.fullmatch(r'([1-9][0-9]{0,2})\.[0-9]+\.[0-9]+(?:\.[0-9]+)?',status.get('version',''))
     if not match or status.get('installed') is not True or status.get('maintenance') is not False or status.get('needsDbUpgrade') is not False:raise ValueError('Nextcloud must be healthy before updating')
-    return int(match[1])
+    return '.'.join(status['version'].split('.')[:3])
+def nextcloud_major(i):return int(nextcloud_version(i).split('.')[0])
 def nextcloud_channel(current,latest,already_current):
     if type(current) is not int or type(latest) is not int or not 1<=current<=latest<=999:raise ValueError('Invalid Nextcloud version sequence')
     return str(min(current+int(already_current),latest))+'-apache'
@@ -256,14 +258,18 @@ def matched_vendor_tags(mapping,i=None,release=None):
         already_current=vendor_baselines(i,release or {},{'nextcloud':mapping['nextcloud']}).get('nextcloud')==same
         mapping['nextcloud']='docker.io/library/nextcloud:'+nextcloud_channel(current,latest[0],already_current)
     return mapping
-def vendor_check(key,names,release,i):
+def vendor_check(key,names,release,i,info=None):
     if not (names&set(VENDOR_IMAGES.get(key,{}))):return {}
     try:
         mapping=matched_vendor_tags(vendor_selection(names,key),i,release)
         refs={k:remote_vendor_ref(v) for k,v in mapping.items()}
         previous=vendor_baselines(i,release,mapping)
         state='unknown' if set(previous)!=set(refs) else 'current' if all(previous[k]==v for k,v in refs.items()) else 'available'
-        return {'vendor_state':state,'vendor_candidates':refs}
+        # An independently reported newer version plus checked immutable vendor
+        # refs can be offered to the owner even if a qualified image has no known
+        # upstream digest. Never silently choose this path on a scheduled run.
+        review=state=='unknown' and bool((info or {}).get('upstream_newer')) and key!='files'
+        return {'vendor_state':'available' if review else state,'vendor_candidates':refs,'vendor_requires_review':review}
     except (OSError,ValueError,TypeError,KeyError,subprocess.SubprocessError):
         return {'vendor_state':'unknown','vendor_candidates':{}}
 def upstream_after(release,all_names,images):
@@ -280,7 +286,7 @@ def numeric_version(value):
     if isinstance(value,str) and VERSION_TEXT.fullmatch(value):
         return tuple(map(int,value.lstrip('v').split('.')))
     return None
-def upstream_info(key,rows):
+def upstream_info(key,rows,i=None):
     if key not in UPSTREAM:return {}
     repo,service=UPSTREAM[key]
     row=next((r for r in rows if r['service']==service),None)
@@ -291,6 +297,7 @@ def upstream_info(key,rows):
         if not re.fullmatch('[a-f0-9]{64}',cid):raise ValueError('Invalid container identity')
         label=subprocess.check_output(['docker','inspect','--format','{{index .Config.Labels "org.opencontainers.image.version"}}',cid],text=True,stderr=subprocess.DEVNULL,timeout=5).strip()
         if numeric_version(label):current=label
+        if not current and key=='files' and i is not None:current=nextcloud_version(i)
     except (OSError,KeyError,ValueError,subprocess.SubprocessError):pass
     try:
         latest=latest_release(repo)
@@ -299,17 +306,32 @@ def upstream_info(key,rows):
 def groups(i,manifest=None,running_only=False):
     r=json.loads((i/'release.json').read_text())
     rows=cutover.snapshot(i)
-    names={x['service'] for x in rows if not running_only or x['running']}
+    names={x['service'] for x in rows if not running_only or x['running'] and x['service'] not in denied_services(i)}
     with ThreadPoolExecutor(max_workers=4) as pool:
         keys=[k for k,(_,services) in APP_GROUPS.items() if names&services]
-        upstream=dict(zip(keys,pool.map(lambda k:{**upstream_info(k,rows),**vendor_check(k,names,r,i)},keys)))
+        def status(k):
+            info=upstream_info(k,rows,i)
+            return {**info,**vendor_check(k,names,r,i,info)}
+        upstream=dict(zip(keys,pool.map(status,keys)))
     result=[]
     for key,(label,services) in APP_GROUPS.items():
         chosen=names&services
         if not chosen:continue
         versions={installed_tag(r,k) or r['aio_commit'][:12] for k in chosen}
         p=plan(i,manifest,key,rows=rows,running_only=running_only) if manifest else {'state':'no_release'}
-        result.append({'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),'vendor_services':sorted(chosen&set(VENDOR_IMAGES.get(key,{}))),'vendor_images':{k:v for k,v in r.get('upstream_image_refs',{}).items() if k in chosen},**upstream.get(key,{})})
+        source_pin=r.get('source_pins',{}).get({'music':'navidrome','movies':'movies'}.get(key,''))
+        primary={'home':'dashboard','music':'jobbi-music','movies':'frontend','photos':'immich-server','files':'nextcloud','passwords':'vaultwarden','tasks':'vikunja','dns':'pihole','monitor':'uptime-kuma'}[key]
+        version_label=installed_tag(r,primary) if key in ('home','music','movies') else None
+        vendor_ref=r.get('upstream_image_refs',{}).get(primary)
+        if not version_label and vendor_ref:version_label='sha256:'+vendor_ref.rsplit(':',1)[-1][:12]
+        if not version_label and source_pin:version_label=source_pin[:12]
+        if key=='home' and not version_label:version_label=r['aio_commit'][:12]
+        if not version_label:
+            try:
+                ident=json.loads((i/'image-inventory.json').read_text())['services'][primary]['id']
+                if re.fullmatch(r'sha256:[a-f0-9]{64}',ident):version_label=ident[:19]
+            except (OSError,ValueError,KeyError,TypeError):pass
+        result.append({'app_version':version_label,'id':key,'name':label,'installed':', '.join(sorted(versions)),'state':p['state'],'services':sorted(chosen),'available':p.get('available'),'vendor_services':sorted(chosen&set(VENDOR_IMAGES.get(key,{}))),'vendor_images':{k:v for k,v in r.get('upstream_image_refs',{}).items() if k in chosen},**upstream.get(key,{})})
     return result
 def plan(i,m,group=None,rows=None,running_only=False):
     r=json.loads((i/'release.json').read_text())
@@ -317,10 +339,14 @@ def plan(i,m,group=None,rows=None,running_only=False):
     if installed and not r.get('upstream_image_refs') and version(installed)>=version(m['tag']):return {'state':'current','installed':installed,'available':m['tag'],'services':[]}
     if contract(r) not in m['compatible']:return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     rows=cutover.snapshot(i) if rows is None else rows;names={x['service'] for x in rows}
-    selected=selected_services({x['service'] for x in rows if x['running']} if running_only else names,group)
+    selected=selected_services({x['service'] for x in rows if x['running'] and x['service'] not in denied_services(i)} if running_only else names,group)
+    if running_only:
+        selected-=set(r.get('upstream_image_refs',{}))
+        if not selected:return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     tags=[installed_tag(r,n) for n in selected]
     if tags and all(t and version(t)>=version(m['tag']) for t in tags):return {'state':'current','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if any(t and version(t)>version(m['tag']) for t in tags):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
+    if running_only:selected={n for n in selected if not (installed_tag(r,n) and version(installed_tag(r,n))==version(m['tag']))}
     if names-set(m['images']):return {'state':'incompatible','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     if not cutover.lifecycle_ready(i,rows):return {'state':'services_unhealthy','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':[]}
     return {'state':'available','installed':installed or r['aio_commit'][:12],'available':m['tag'],'services':sorted(selected),'all_services':sorted(names)}
@@ -420,7 +446,7 @@ def resume_original(anchor):
         (i/'.backup-running-services').unlink(missing_ok=True)
         (i/'.app-update-intent.json').unlink(missing_ok=True)
     clear_pending(anchor);write_job(anchor,'rolled_back',p['tag'])
-def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running_only=False,vendor_refs=None):
+def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running_only=False,vendor_refs=None,allow_local_vendor=False):
     if confirmed is not True:raise ValueError('Approve update downtime')
     if pending(anchor):raise ValueError('Previous update needs reconciliation')
     i=resolve(anchor)
@@ -430,18 +456,18 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
         if tag!='upstream' or manifest is not None:raise ValueError('Invalid vendor request')
         current=cutover.snapshot(i);names={x['service'] for x in current}
         if not cutover.lifecycle_ready(i,current):raise ValueError('Restore service health first')
-        selected={x['service'] for x in current if not running_only or x['running']}
+        selected={x['service'] for x in current if not running_only or x['running'] and x['service'] not in denied_services(i)}
         if vendor_refs is None:
             vendor=matched_vendor_tags(vendor_selection(selected,group),i,json.loads((i/'release.json').read_text()))
         else:
-            # Automatic updates must use exactly the already checked immutable
-            # references, never silently replace a locally built image.
+            # Use exactly the checked immutable references. Only the explicit
+            # owner-confirmed route may replace a locally built vendor image.
             specs=json.loads(cutover.out(cutover.ctl(i,'config','--format','json')))['services']
             allowed={k:v for g,images in VENDOR_IMAGES.items() if group is None or group==g for k,v in images.items() if k in selected}
             if not vendor_refs or not set(vendor_refs)<=set(allowed):raise ValueError('Invalid automatic vendor selection')
             if ('immich-server' in vendor_refs)!=('immich-machine-learning' in vendor_refs):raise ValueError('Immich images must update together')
             for name,ref in vendor_refs.items():
-                if specs.get(name,{}).get('build') or not DIGEST.fullmatch(ref) or ref.split('@')[0]!=allowed[name].rsplit(':',1)[0]:
+                if (specs.get(name,{}).get('build') and not allow_local_vendor) or not DIGEST.fullmatch(ref) or ref.split('@')[0]!=allowed[name].rsplit(':',1)[0]:
                     raise ValueError('Automatic update cannot replace a local build')
             vendor=vendor_refs
         p={'services':sorted(vendor),'all_services':sorted(names)}

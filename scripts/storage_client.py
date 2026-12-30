@@ -23,18 +23,21 @@ def guard(instance):
         # different directory on the same disk is not accidentally accepted.
         source=Path(b['source']).relative_to('/mnt/jobbi-storage')
         if len(source.parts)<4 or not source.parts[0].startswith('volume-') or source.parts[1]!='JobbiSoft-data' or '..' in source.parts:raise ValueError('Invalid managed source path')
-        rel='/'+str(Path(*source.parts[1:]))
+        root=Path(b.get('mount_root','/'))
+        if not root.is_absolute() or '..' in root.parts:raise ValueError('Invalid managed filesystem root')
+        rel=str(root/Path(*source.parts[1:]))
         if len(rows)!=1 or rows[0].get('uuid')!=b['uuid'] or rows[0].get('fsroot')!=rel:
             raise ValueError('Assigned application storage missing or changed')
 def independent(path):
     s=state()
-    if not s['volumes']:return
+    physical=[v for v in s['volumes'] if v.get('kind')!='builtin']
+    if not physical:return
     from storage_manager import topology,source_for,ancestry
     n=topology();source=source_for(path)
     disks={k for k in ancestry(n,source) if n[k]['type']=='disk'}
     if not disks:raise ValueError('Cannot verify backup storage independence')
     hardware={n[k].get('wwn') or n[k].get('serial') for k in disks}
-    if any(v['identity']['hardware'] in hardware for v in s['volumes']):
+    if any(v['identity']['hardware'] in hardware for v in physical):
         raise ValueError('Backup destination overlaps managed application storage')
 def request(q,timeout=90):
     return call({'operation':'storage-pool','request':q},timeout=timeout)

@@ -63,9 +63,9 @@ def route(r):
             center_fixture['enabled']=q['enabled'];payload=center_fixture
         elif q['action']=='auto-install':
             center_fixture['auto_install']=q['enabled'];payload=center_fixture
-        elif q['action']=='update-all':
-            assert q=={'action':'update-all','consent':True}
-            update_fixture.update(state='current');payload=update_fixture
+        elif q['action'] in ('update-all','update-group'):
+            assert q==({'action':'update-all','consent':True} if q['action']=='update-all' else {'action':'update-group','group':'photos','consent':True})
+            update_fixture.update(state='complete');group.update(vendor_state='current',upstream_installed='v3.4.3',upstream_newer=False,last_updated=1798675200);payload=update_fixture
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
@@ -150,9 +150,9 @@ def route(r):
         drive={'id':'a'*64,'device':'/dev/sdb1','label':'Media disk','identity':{'size':200000000000,'filesystem':'ext4','uuid':'fixture'},'can_attach':True,'can_format':False,'can_inspect':False,'mounts':[],'protected':False,'kind':'part'}
         created=any(c.get('action')=='storage' and c.get('request',{}).get('operation')=='create-volume' for c in calls)
         if q['operation']=='status':
-            payload={'available':True,'base':[{'kind':'data','device':1,'total':100000000000,'free':60000000000,'used':40000000000},{'kind':'docker','device':1,'total':100000000000,'free':60000000000,'used':40000000000}], 'drives':[] if created else [drive],'volumes':[{'id':'a'*64,'label':'Media','path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media','filesystem':'ext4','connected':True,'total':200000000000,'free':150000000000,'used':50000000000}] if created else [],'groups':[{'group':'music','volumes':['default'],'paths':1}],'retained':[],'job':{'phase':'idle'}}
+            payload={'available':True,'base':[{'kind':'data','device':1,'total':100000000000,'free':60000000000,'used':40000000000},{'kind':'docker','device':1,'total':100000000000,'free':60000000000,'used':40000000000}], 'drives':[],'builtin_destination':{'id':'builtin','free':60000000000,'filesystem':'ext4'},'volumes':[{'id':'a'*64,'label':'Media','kind':'builtin','path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media','filesystem':'ext4','connected':True,'total':200000000000,'free':150000000000,'used':50000000000}] if created else [],'groups':[{'group':'music','volumes':['default'],'paths':1}],'retained':[],'job':{'phase':'idle'}}
         elif q['operation']=='create-volume':
-            assert q=={'operation':'create-volume','id':'a'*64,'label':'Media','folder':'media','minimum_gb':50,'confirm':True}
+            assert q=={'operation':'create-volume','id':'builtin','label':'Media','folder':'media','minimum_gb':50,'confirm':True}
             payload={'accepted':True,'volume':'a'*64,'path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media'}
         elif q['operation']=='assign':
             assert q=={'operation':'assign','groups':['music'],'volume':'a'*64,'confirm':True}
@@ -213,7 +213,16 @@ with sync_playwright() as pw:
     expect(page.locator('#autoInstallUpdates')).not_to_be_checked()
     page.locator('#autoInstallUpdates').check();expect(page.locator('#autoInstallUpdates')).to_be_checked()
     page.locator('#autoInstallUpdates').uncheck()
-    page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Up to date')
+    expect(page.locator('#updateSummary .available-update')).to_be_enabled()
+    page.once('dialog',lambda d:d.dismiss());page.locator('#updateSummary .available-update').click()
+    assert not any(x.get('request',{}).get('action')=='update-group' for x in calls)
+    page.once('dialog',lambda d:d.accept());page.locator('#updateSummary .available-update').click()
+    expect(page.locator('#updateSummary .available-update')).to_have_count(0)
+    assert {'action':'updates','request':{'action':'update-group','group':'photos','consent':True}} in calls
+    group.update(vendor_state='available',upstream_installed='v3.4.2',upstream_newer=True)
+    page.locator('#refresh').click();expect(page.locator('#updateSummary .available-update')).to_be_enabled()
+    page.once('dialog',lambda d:d.accept());page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Update complete')
+    expect(page.locator('#updateSummary .available-update')).to_have_count(0)
     assert {'action':'updates','request':{'action':'update-all','consent':True}} in calls
     page.locator('#updateAdvanced summary').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
@@ -228,14 +237,10 @@ with sync_playwright() as pw:
     page.once('dialog',lambda d:d.accept());page.locator('#hostRollback').click()
     expect(page.locator('#hostReboot')).to_be_visible()
     expect(page.locator('#fleetCard')).to_be_hidden()
-    expect(page.locator('#upstreamAll')).to_be_enabled()
-    direct=page.get_by_role('button',name='Update from upstream')
-    expect(direct).to_be_enabled()
-    page.once('dialog',lambda d:d.dismiss());direct.click()
-    assert not any(x.get('request',{}).get('action')=='upstream' for x in calls)
-    page.once('dialog',lambda d:d.accept());direct.click()
-    expect(direct).to_be_enabled()
-    assert {'action':'updates','request':{'action':'upstream','group':'photos','consent':True}} in calls
+    expect(page.locator('#appUpdateCards')).to_contain_text('v3.4.3')
+    expect(page.locator('#appUpdateCards')).to_contain_text('Last updated:')
+    expect(page.locator('#appUpdateCards .available-update')).to_have_count(0)
+    expect(page.locator('#upstreamAll')).to_have_count(0)
     ssh_ready=False
     page.goto('http://jobbi-fixture.test/')
     expect(page.locator('#tools')).to_be_visible()
@@ -258,12 +263,7 @@ with sync_playwright() as pw:
     expect(page.locator('#fleetAutoSupport')).to_be_checked()
     page.once('dialog',lambda d:d.accept());page.locator('#fleetAutoSupport').click()
     expect(page.locator('#fleetAutoSupport')).not_to_be_checked()
-    page.locator('#routinePermissions summary').click()
-    page.locator('#fleetStandingChoices input[value="diagnostics"]').check()
-    page.once('dialog',lambda d:d.accept());page.locator('#fleetStandingSave').click()
-    expect(page.locator('#fleetStandingState')).to_contain_text('Authorized until')
-    page.locator('#fleetStandingRevoke').click()
-    expect(page.locator('#fleetStandingState')).to_have_text('No standing permission')
+    expect(page.locator('#routinePermissions')).to_have_count(0)
     page.locator('#storageView').click();expect(page.locator('#ownerCredentials')).to_be_hidden()
     expect(page.locator('#stVolumes')).to_contain_text('60.0 GB')
     expect(page.locator('#stVolumes')).to_contain_text('40.0 GB')
@@ -271,6 +271,8 @@ with sync_playwright() as pw:
     expect(page.locator('#stVolumes progress')).to_have_count(1)
     page.locator('#stAll').click()
     page.locator('#stCreateToggle').click()
+    expect(page.locator('#stCreateDevice')).to_have_value('builtin')
+    expect(page.locator('#stCreateDevice')).to_be_enabled()
     page.locator('#stCreateName').fill('Media');page.locator('#stCreateFolder').fill('media');page.locator('#stCreateCapacity').fill('50')
     page.once('dialog',lambda d:d.accept());page.locator('#stCreateSubmit').click()
     expect(page.locator('#stDestination')).to_have_value('a'*64)
@@ -283,6 +285,8 @@ with sync_playwright() as pw:
     page.goto('http://jobbi-fixture.test/management')
     expect(page.locator('#tools')).to_be_visible()
     assert login_count==1
+    expect(page.locator('#diagnosticsDrawer')).not_to_have_attribute('open','')
+    page.locator('#diagnosticsDrawer summary').click()
     expect(page.locator('#diagnosticsRows')).to_contain_text('backend');expect(page.locator('#accountRows')).to_contain_text('fixture')
     for width in (1440,768,390):
         page.set_viewport_size({'width':width,'height':900})

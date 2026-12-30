@@ -38,6 +38,8 @@ def main():
             page.locator('#customizeHome').click();page.locator('#resetHome').click();page.locator('#customizeHome').click()
             expect(page.locator('.health-overview')).to_be_visible()
             if width==1280:
+                brand=page.locator('.rail-brand').bounding_box();nav=page.locator('#workspaceNavLabel').bounding_box()
+                assert nav['y']-(brand['y']+brand['height'])<44
                 assert page.locator('#apps').evaluate('(e)=>getComputedStyle(e).columnCount')=='2'
                 page.set_viewport_size({'width':1280,'height':410});page.evaluate('window.scrollTo(0,document.body.scrollHeight)')
                 assert abs(page.locator('.home-rail').bounding_box()['y'])<=2
