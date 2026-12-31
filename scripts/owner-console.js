@@ -33,8 +33,8 @@ function render(){text('ownerNavigationLabel','Appliance','Servidor');text('owne
 function forgetSession(){for(const name of ['localStorage','sessionStorage']){try{window[name].removeItem(SESSION_KEY)}catch{}}}
 function rememberSession(value){forgetSession();token=value;try{(rememberOwner?localStorage:sessionStorage).setItem(SESSION_KEY,value)}catch{}}
 function savedSession(){try{const saved=localStorage.getItem(SESSION_KEY);if(saved){rememberOwner=true;return saved}rememberOwner=false;return sessionStorage.getItem(SESSION_KEY)||''}catch{return ''}}
-async function request(path,data){const headers={'Content-Type':'application/json','X-Jobbi-Owner':'1'};if(token)headers.Authorization='Bearer '+token;return fetch(path,{method:'POST',headers,body:JSON.stringify(data),cache:'no-store'});}
-async function api(data){const r=await request('/api/action',data);if(r.status===401){forgetSession();lockView();text('status','Session ended. Sign in again.','Sesión terminada. Inicia sesión de nuevo.')}if(!r.ok)throw Error('request');return r.json();}
+async function request(path,data,timeout=0){const headers={'Content-Type':'application/json','X-Jobbi-Owner':'1'};if(token)headers.Authorization='Bearer '+token;return fetch(path,{method:'POST',headers,body:JSON.stringify(data),cache:'no-store',...(timeout?{signal:AbortSignal.timeout(timeout)}:{})});}
+async function api(data,timeout=0){const r=await request('/api/action',data,timeout);if(r.status===401){forgetSession();lockView();text('status','Session ended. Sign in again.','Sesión terminada. Inicia sesión de nuevo.')}if(!r.ok)throw Error('request');return r.json();}
 async function auth(data){const r=await request('/api/auth',data);const result=await r.json();if(!r.ok){const e=Error(authMessage(result.error||'Sign-in failed'));e.status=r.status;throw e}return result;}
 
 async function action(fn){if(busy)return;busy=true;render();try{await fn()}catch{text('status','Operation failed. Check your code, settings or connection.','Operación fallida. Revisa tu código, ajustes o conexión.')}finally{busy=false;render()}}
@@ -113,8 +113,8 @@ async function runCutover(request){const poll=setInterval(()=>recoveryStatus().c
 $('candidateSelect').onchange=renderRecovery;
 $('promoteCopy').onclick=()=>{if(!confirm(tr('Activate the selected restore point? Apps will temporarily stop. Changes after the backup will not appear in production. The original is retained.','¿Activar el punto de restauración? Las apps se detendrán temporalmente. Los cambios posteriores al respaldo no aparecerán en producción. Se conserva el original.')))return;action(()=>runCutover({operation:'promote',candidate:$('candidateSelect').value,consent:true}))};
 $('rollbackCopy').onclick=()=>{if(!confirm(tr('Return to the previous server? Confirm that no new customer writes will be lost or that you have reconciled them. Both data sets will be retained.','¿Volver al servidor anterior? Confirma que no se perderán cambios nuevos o que ya los has reconciliado. Se conservan ambos conjuntos de datos.')))return;action(()=>runCutover({operation:'rollback',consent:true}))};
-let updatePlan=null,updateJob=null,appUpdateGroups=[],centerState=null,checkingUpdates=false,checkFailure=false;
-const updateApi=request=>api({action:'updates',request});
+let updatePlan=null,updateJob=null,appUpdateGroups=[],centerState=null,checkingUpdates=false,checkFailure=false,updateConnectionLost=false;
+const updateApi=request=>api({action:'updates',request},request.action==='check-all'?240000:['status','center'].includes(request.action)?15000:0);
 function renderUpdates(){
  text('updateTitle','Keep your server up to date','Mantén tu servidor al día');
  text('updateMainTitle','Update all running services','Actualizar todos los servicios activos');
@@ -140,9 +140,10 @@ function renderUpdates(){
  $('updateProgress').textContent=(s?stages[s.state]||s.state:'')+(s?.detail?' · '+s.detail:'')+(s?.tag?' · '+s.tag:'')+(p?.state==='available'&&!recoveryReady?' · '+tr('Connect an approved backup disk first.','Conecta primero un disco de respaldo aprobado.'):'');
  const activity=$('updateActivity'),progress=$('updateServiceRows'),active=checkingUpdates||!!s?.running;
  activity.hidden=!checkingUpdates&&!checkFailure&&(!s||s.state==='idle')&&!$('updateProgress').textContent;
- $('updateSpinner').hidden=!active;
+ $('updateSpinner').hidden=!active||updateConnectionLost;
  $('updateActivityTitle').textContent=checkingUpdates?tr('Checking available versions','Buscando versiones disponibles'):active?tr('Application update in progress','Actualización de aplicaciones en curso'):tr('Update activity','Actividad de actualizaciones');
  if(checkingUpdates)$('updateProgress').textContent=tr('Contacting trusted release and vendor sources…','Consultando fuentes de versiones y proveedores confiables…');
+ else if(updateConnectionLost)$('updateProgress').textContent=tr('Connection lost. The last confirmed stage is shown below; reconnecting automatically.','Conexión perdida. Se muestra la última etapa confirmada; reconectando automáticamente.');
  else if(checkFailure)$('updateProgress').textContent=tr('Checking did not finish. Try Check now again.','No terminó la comprobación. Intenta buscar de nuevo.');
  progress.replaceChildren();
  const statusNames={waiting:tr('Waiting','En espera'),downloading:tr('Downloading','Descargando'),downloaded:tr('Downloaded','Descargado'),installing:tr('Installing','Instalando'),verifying:tr('Verifying','Verificando'),complete:tr('Complete','Completado'),current:tr('Up to date','Al día'),failed:tr('Failed','Falló'),rolled_back:tr('Rolled back','Revertido'),review:tr('Needs recovery','Requiere recuperación')};
@@ -154,7 +155,7 @@ function renderUpdates(){
  $('resumeUpdate').hidden=!s?.pending||cutoverPending;$('resumeUpdate').disabled=busy||!!s?.running;
  renderAppUpdates();
 }
-async function updateStatus(){updateJob=await updateApi({action:'status'});renderUpdates()}
+async function updateStatus(){updateJob=await updateApi({action:'status'});updateConnectionLost=false;renderUpdates()}
 function showUpdateCenter(s){centerState=s;updatePlan=s.plan;appUpdateGroups=s.groups||[];renderUpdates()}
 async function loadUpdateCenter(){showUpdateCenter(await updateApi({action:'center'}))}
 async function checkUpdates(){checkingUpdates=true;checkFailure=false;renderUpdates();try{showUpdateCenter(await updateApi({action:'check-all'}));try{await refreshHostUpdate()}catch{}}catch(e){checkFailure=true;throw e}finally{checkingUpdates=false;renderUpdates()}}
@@ -180,11 +181,12 @@ async function refreshCompletedUpdate(){
 function runApplicationUpdate(app=null){
  const name=app?.name||tr('all running applications','todas las aplicaciones activas');
  if(!confirm(tr('Update '+name+'? Apps may restart. Vendor images can replace local vendor patches. A verified independent backup and rollback copy are required.','¿Actualizar '+name+'? Las apps pueden reiniciarse. Las imágenes del proveedor pueden reemplazar parches locales del proveedor. Se requiere un respaldo independiente verificado y copia de recuperación.')))return;
+ checkFailure=false;
  action(async()=>{updateJob=await updateApi(app?{action:'update-group',group:app.id,consent:true}:{action:'update-all',consent:true});await refreshCompletedUpdate();renderUpdates()})
 }
 $('updateAll').onclick=()=>runApplicationUpdate();
 let updatePolling=false;
-setInterval(async()=>{if(!token||!updatesPage||updatePolling||!updateJob?.running)return;updatePolling=true;try{await refreshCompletedUpdate()}catch{}finally{updatePolling=false}},2000);
+setInterval(async()=>{if(!token||!updatesPage||updatePolling||(!updateJob?.running&&!updateConnectionLost))return;updatePolling=true;try{await refreshCompletedUpdate()}catch{updateConnectionLost=true;renderUpdates()}finally{updatePolling=false}},2000);
 $('resumeUpdate').onclick=()=>{if(!confirm(tr('Recover the interrupted update and restart the retained original if activation did not complete?','¿Recuperar la actualización interrumpida y reiniciar el original si no se completó la activación?')))return;action(async()=>{await updateApi({action:'resume',consent:true});await updateStatus();await recoveryStatus()})};
 render();
 
