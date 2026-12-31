@@ -27,7 +27,7 @@ def main():
     published=[(v,r) for v,r in tags if not r['draft'] and not r['prerelease']]
     current=max(published,key=lambda pair:pair[0],default=None)
     revision=subprocess.check_output(['git','rev-parse','HEAD'],text=True).strip()
-    reviewed=sorted({BASE,revision})
+    reviewed=sorted({BASE,revision,"c948ef8a3e5f48ac22989b1a504bc05a92ecf422"})
     if current:
         # Carry forward an already qualified exact contract, not every commit
         # in the repository. Do not publish an update which drops installed bases.

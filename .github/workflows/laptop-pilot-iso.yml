@@ -90,8 +90,14 @@ jobs:
         with:
           name: installed-disk-boot-${{ matrix.firmware }}-${{ github.sha }}
           path: /tmp/jobbi-disk-boot/*.log
+  stable-app-release:
+    if: ${{ github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/release/jobbi-home-1.0-rc' || contains(github.event.head_commit.message, '[installer-pilot]') }}
+    permissions:
+      contents: write
+      packages: write
+    uses: ./.github/workflows/automatic-app-release.yml
   publish:
-    needs: [iso, installed-disk]
+    needs: [iso, installed-disk, stable-app-release]
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

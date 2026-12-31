@@ -3,11 +3,7 @@ on:
   schedule:
     - cron: '17 6 * * *'
   workflow_dispatch:
-  push:
-    branches: [build/jobbi-home-mobile-4-1-iso]
-    paths:
-      - '.github/workflows/automatic-app-release.yml'
-      - 'scripts/automatic-app-release.py'
+  workflow_call:
 permissions:
   contents: write
   packages: write
@@ -25,7 +21,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         with:
-          ref: build/jobbi-home-mobile-4-1-iso
+          ref: ${{ github.event_name == 'schedule' && 'build/jobbi-home-mobile-4-1-iso' || (github.ref == 'refs/heads/main' && 'build/jobbi-home-mobile-4-1-iso' || github.sha) }}
           fetch-depth: 0
       - name: Discover stable source releases and exact compatible bases
         id: sources
