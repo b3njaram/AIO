@@ -89,10 +89,11 @@ def execute(i,q,operate):
             raise ValueError('Package update outcome requires review')
         return 'Package '+target+': '+data['state']
     if op=='vendor-update':
-        d=operate(i,{'action':'updates','request':{'action':'upstream','group':None if target=='all' else target,'consent':True}})
+        d=operate(i,{'action':'updates','request':{'action':'update-sync','group':None if target=='all' else target,'consent':True}})
         state=d.get('state')
+        if state=='complete_with_remaining':return 'Application updates installed; remaining versions require review'
         if state not in ('current','complete','completed','installed','succeeded','active','success','promoted','applied'):raise ValueError('Update outcome requires review')
-        return 'Vendor update: '+state
+        return 'Application updates: '+state
     if op=='backup':
         d=operate(i,{'action':'recovery','request':{'operation':'backup','consent':True}})
         if d.get('job',{}).get('state') != 'complete':

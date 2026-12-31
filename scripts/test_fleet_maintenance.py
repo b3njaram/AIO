@@ -115,6 +115,18 @@ class Tests(unittest.TestCase):
         self.assertIn('complete',result)
         run.assert_called_once_with(Path('/fixture'),{'action':'updates','request':{'action':'apply','tag':'jobbi-home-v1.0.0','consent':True}})
 
+    def test_operations_update_all_uses_verified_center(self):
+        root=Path('/fixture')
+        q={'operation':'vendor-update','target':'all'}
+        operation=Mock(return_value={'state':'complete'})
+        self.assertEqual(m.execute(root,q,operation),'Application updates: complete')
+        operation.assert_called_once_with(root,{'action':'updates','request':{'action':'update-sync','group':None,'consent':True}})
+        operation.return_value={'state':'complete_with_remaining'}
+        self.assertIn('remaining versions require review',m.execute(root,q,operation))
+        operation.return_value={'state':'failed'}
+        with self.assertRaises(ValueError):m.execute(root,q,operation)
+        # No pre-existing standing permission authorizes this combined mutation.
+        self.assertFalse(m.valid_scope(['vendor-update:all']))
     def test_activation_needs_exact_staged_or_rollback_destination(self):
         i=Path('/fixture')
         for phase,key in (('staged','target'),('rolling_back','previous')):

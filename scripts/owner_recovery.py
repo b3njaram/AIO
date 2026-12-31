@@ -99,6 +99,24 @@ def request(anchor,data):
             if isinstance(q,dict) and set(q)=={'action','enabled'} and q['action']=='schedule':return center.preference(anchor,q['enabled'])
             if isinstance(q,dict) and set(q)=={'action','enabled'} and q['action']=='auto-install':return center.install_preference(anchor,q['enabled'])
             if q=={'action':'check-all'}:return center.check_now(anchor)
+            # Operations already owns an authenticated, claimed maintenance
+            # request. Use the identical transactional update engine, but wait
+            # for the verified terminal outcome before recording its receipt.
+            if isinstance(q,dict) and set(q)=={'action','group','consent'} and q['action']=='update-sync' and q['consent'] is True:
+                group=q['group']
+                if group is not None and (not isinstance(group,str) or group not in updates.APP_GROUPS):raise ValueError('Unknown application')
+                from storage_client import busy
+                if busy():raise ValueError('Storage maintenance pending')
+                updates.write_job(anchor,'queued')
+                try:
+                    result=center.update_all(anchor,destination,group=group)
+                except BaseException:
+                    if updates.job(anchor)['state'] not in ('review','failed','rolled_back'):updates.write_job(anchor,'failed')
+                    raise
+                finally:
+                    try:center.check_now(anchor)
+                    except Exception:pass
+                return result
             if q=={'action':'check'}:return updates.check(anchor)
             if q=={'action':'groups'}:
                 try:manifest=updates.fetch_manifest()
