@@ -354,8 +354,22 @@ def job(anchor):
     p=anchor/JOB
     if not p.exists():return {'state':'idle'}
     return cutover.private_json(p)
-def write_job(anchor,state,tag=None,detail=None):
-    d={'state':state}
+def write_job(anchor,state,tag=None,detail=None,services=None,service_state=None):
+    previous={} if state=='queued' else job(anchor)
+    rows=dict(previous.get('services',{}))
+    if services is not None:
+        for name in services:rows[name]='waiting'
+    if detail and state=='downloading':rows[detail]='downloading'
+    if service_state:
+        name,status=service_state
+        rows[name]=status
+    phase={'backing_up':'downloaded','restoring':'downloaded','installing':'installing',
+           'activating':'verifying','complete':'complete','rolled_back':'rolled_back',
+           'failed':'failed','review':'review','current':'current'}.get(state)
+    if phase:
+        for name,status in rows.items():
+            if status not in ('complete','current','rolled_back','failed','review'):rows[name]=phase
+    d={'state':state,'services':rows,'updated_at':int(time.time())}
     if tag:d['tag']=tag
     if detail:d['detail']=detail
     cutover.write(anchor/JOB,d)
@@ -484,7 +498,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
     def check_disk():
         if mount_identity(b)!=backup_identity:raise ValueError('Backup disk changed or disconnected')
         backup_drive_client.check(b,backup_identity)
-    write_job(anchor,'downloading',tag)
+    write_job(anchor,'downloading',tag,services=p['services'])
     identities={}
     try:
         if upstream:
@@ -499,6 +513,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
                 old=subprocess.check_output(['docker','inspect','--format','{{.Image}}',cid],text=True,timeout=15).strip()
                 resolved[name]=(ref,identity)
                 if old!=identity:images[name]=ref;identities[name]=identity
+                write_job(anchor,'downloading',tag,service_state=(name,'downloaded' if old!=identity else 'current'))
             if set(images)&{'immich-server','immich-machine-learning'}:
                 for name in ('immich-server','immich-machine-learning'):images[name],identities[name]=resolved[name]
             if not images:
@@ -507,6 +522,7 @@ def apply(anchor,b,tag,confirmed,manifest=None,group=None,upstream=False,running
             for name,ref in images.items():
                 write_job(anchor,'downloading',tag,name)
                 identities[name]=pull_image(ref)
+                write_job(anchor,'downloading',tag,service_state=(name,'downloaded'))
         preflight(i,b);check_disk()
         # Hold an exact fresh snapshot, so no production writes occur between
         # the point-in-time backup and the new version taking over.

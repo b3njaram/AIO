@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """Pair one trusted lab client to TLS-only routes after successful account setup."""
-import ipaddress,json,os,pwd,re,subprocess,sys
+import ipaddress,json,os,pwd,re,stat,subprocess,sys,tempfile
 from pathlib import Path
 from account_progress import read
 ROOT=Path(__file__).resolve().parents[1]
@@ -11,6 +11,56 @@ def private_ip(s):
     ip=ipaddress.IPv4Address(s)
     if not any(ip in ipaddress.IPv4Network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')):raise ValueError('Lab LAN only')
     return str(ip)
+def maintenance_config(addr):
+    # The page is intentionally generic: a gateway failure alone does not prove
+    # that maintenance is running. Never expose service internals or credentials.
+    addr=private_ip(addr)
+    page=('<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">'
+          '<meta http-equiv="refresh" content="15"><title>JobbiSoft Home</title>'
+          '<style>body{font:16px system-ui;background:#f3f5fa;color:#182237;display:grid;place-items:center;min-height:100vh;margin:0}'
+          'main{max-width:480px;margin:24px;padding:32px;background:white;border:1px solid #d6deeb;border-radius:12px}'
+          'a{color:#315bb6}p{line-height:1.6}@media(prefers-color-scheme:dark){body{background:#111722;color:#e5eaf5}main{background:#192332;border-color:#35445a}a{color:#a4baff}}</style>'
+          '<main><h1>JobbiSoft Home</h1><h2>Service temporarily unavailable</h2>'
+          '<p>The service may be restarting or undergoing maintenance. This page retries in 15 seconds.</p>'
+          '<p lang="es">El servicio puede estar reiniciándose o en mantenimiento. Se reintentará en 15 segundos.</p>'
+          f'<p id="phase" role="status"></p><a href="https://{addr}:18080/">Open Home / Abrir Home</a></main>'
+          '<script>fetch("/__jobbi_maintenance_status",{cache:"no-store"}).then(r=>r.json()).then(s=>{const labels={queued:"Waiting / En espera",copying:"Copying and verifying data / Copiando y verificando datos",switching:"Connecting storage / Conectando almacenamiento",restart:"Verifying services / Verificando servicios",review:"Needs review / Requiere revisión"};document.getElementById("phase").textContent=labels[s.phase]||""}).catch(()=>{});</script></html>')
+    return ("error_page 502 504 =503 /__jobbi_service_unavailable;\n"
+            " location = /__jobbi_service_unavailable { internal; default_type text/html; "
+            "add_header Retry-After 15 always; return 503 '"+page+"'; }\n"
+            " location = /__jobbi_maintenance_status { alias /var/lib/jobbi-storage/gateway-status.json; default_type application/json; add_header Cache-Control no-store always; }")
+
+def ensure_maintenance():
+    """Upgrade an existing paired LAN gateway without changing its ACLs/routes."""
+    path=DIR/'nginx.conf'
+    if not path.exists():return
+    st=path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022:raise ValueError('Unsafe gateway configuration')
+    old=path.read_text()
+    if '__jobbi_service_unavailable' in old:return
+    addr=private_ip(json.loads((DIR/'setup.json').read_text())['address'])
+    pattern=r'(?m)^ location / \{\n  proxy_pass http://127\.0\.0\.1:([0-9]+);'
+    def replace(m):
+        if int(m.group(1)) not in PORTS+(18084,18089,18091,18092,18093):raise ValueError('Unexpected gateway route')
+        return ' '+maintenance_config(addr)+'\n'+m.group(0)
+    updated,n=re.subn(pattern,replace,old)
+    if not n or n!=len(re.findall(r'(?m)^server \{',old)):raise ValueError('Unrecognized gateway layout')
+    def write(content):
+        fd,tmp=tempfile.mkstemp(dir=path.parent)
+        try:
+            with os.fdopen(fd,'w') as f:
+                os.fchmod(f.fileno(),stat.S_IMODE(st.st_mode));f.write(content);f.flush();os.fsync(f.fileno())
+            os.replace(tmp,path)
+        finally:
+            if os.path.exists(tmp):os.unlink(tmp)
+    write(updated)
+    try:
+        subprocess.run(['/usr/sbin/nginx','-t','-c',str(path)],check=True,timeout=20)
+        if subprocess.run(['systemctl','is-active','--quiet','jobbi-pilot-gateway.service']).returncode==0:
+            subprocess.run(['systemctl','reload','jobbi-pilot-gateway.service'],check=True,timeout=20)
+    except BaseException:
+        write(old);raise
+
 def config(addr,client,optional=(),owner=False,prowlarr=False):
     addr,client=private_ip(addr),private_ip(client)
     if addr==client:raise ValueError('Pair a separate lab client')
@@ -29,6 +79,7 @@ def config(addr,client,optional=(),owner=False,prowlarr=False):
  deny all;
  if ($host != "{addr}") {{ return 421; }}
  {guard}
+ {maintenance_config(addr)}
  location / {{
   proxy_pass http://127.0.0.1:{port};
   proxy_http_version 1.1;

@@ -555,3 +555,11 @@ jobs:
             fi
           done
           if mountpoint -q /tmp/jobbi-music-upgrade-backup; then sudo umount /tmp/jobbi-music-upgrade-backup; fi
+  allocated-storage-pilot:
+    if: (inputs.full_stack == true) || (github.event_name == 'push' && contains(github.event.head_commit.message, '[release-gate]'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Real 5 GB allocation and Pi-hole migration on disposable VM
+        run: sudo env GITHUB_ACTIONS=true python3 scripts/test-storage-allocation-pilot.py "$USER"

@@ -25,6 +25,7 @@ DATA_FS={'ext4','xfs'}
 PLAIN_FS={'ext2','ext3','ext4','xfs','ntfs','exfat','vfat','fat'}
 PREVIEW_FS={'ext2','ext3','ext4','xfs','ntfs','exfat','vfat'}
 PENDING={'queued','copying','switching','restart','formatting'}
+class StorageBusy(BlockingIOError):pass
 def output(*args,timeout=30):
     return subprocess.check_output(args,text=True,stderr=subprocess.DEVNULL,timeout=timeout)
 def run(*args,timeout=120):
@@ -60,16 +61,24 @@ def publish():
     b=[{'project':x['project'],'target':x['target'],'uuid':s['volumes'][x['volume']]['uuid'],
         'source':x['external'],'mount_root':s['volumes'][x['volume']].get('fsroot','/')} for x in s['bindings'].values()]
     write(PUBLIC,{'phase':j['phase'],'bindings':b,'volumes':list(s['volumes'].values())},0o644)
+    # A deliberately minimal gateway snapshot; never publish storage paths,
+    # volume identities or other customer information to a service URL.
+    write(STATE/'gateway-status.json',{'phase':j['phase'] if j['phase'] in PENDING|{'review'} else 'idle'},0o644)
 def ensure():
     directory(STATE,0o755);directory(MOUNTS,0o755)
     STATE.chmod(0o755);MOUNTS.chmod(0o755)
     if not PUBLIC.exists():publish()
 @contextlib.contextmanager
-def locked():
+def locked(wait=0):
     ensure()
     fd=os.open(LOCK,os.O_WRONLY|os.O_CREAT|os.O_NOFOLLOW|os.O_CLOEXEC,0o600)
     try:
-        fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+        deadline=time.monotonic()+wait
+        while True:
+            try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+            except BlockingIOError:
+                if time.monotonic()>=deadline:raise StorageBusy('Storage lock is busy; retry shortly') from None
+                time.sleep(.25)
         yield
     finally:os.close(fd)
 
@@ -118,7 +127,7 @@ def choices(n,aliases,protected_disks,s):
                'uuid':d.get('uuid') or '', 'filesystem':fs}
         keyid=path_id(ident)
         known=next((v for v in registered.values() if v['identity']==ident),None)
-        other_managed={v['identity']['hardware'] for v in registered.values() if v.get('kind')!='builtin'}
+        other_managed={v['identity']['hardware'] for v in registered.values() if v.get('kind') not in ('builtin','allocated')}
         simple=bool(alias and hardware and ident['size'] and len(disks)==1 and not d.get('ro') and not d['children']
             and not any(n[k]['type'] not in ('disk','part') or (n[k].get('fstype') or '') in
                         ('swap','LVM2_member','linux_raid_member','crypto_LUKS','zfs_member') for k in members))
@@ -207,7 +216,7 @@ def volume_parameters(q):
     name=q.get('label');folder=q.get('folder');minimum=q.get('minimum_gb')
     if not isinstance(name,str) or not 1<=len(name.strip())<=60 or any(ord(c)<32 or ord(c)==127 for c in name):raise ValueError('Enter a volume name (1–60 characters)')
     if not isinstance(folder,str) or not NAME.fullmatch(folder):raise ValueError('Use a safe folder slug: lowercase letters, numbers and hyphens')
-    if type(minimum) is not int or not 0<=minimum<=1000000:raise ValueError('Enter a valid minimum free capacity in GB')
+    if type(minimum) is not int or not 1<=minimum<=1000000:raise ValueError('Enter an allocated capacity of at least 1 GB')
     return name.strip(),folder,minimum*1000000000
 
 def capacity(path):
@@ -273,30 +282,96 @@ def builtin_matches(p,v,source):
         and row.get('fstype')==v['identity']['filesystem']
         and {'rw','nodev','nosuid'}<=set(row['options'].split(',')) and p.samefile(source))
 
-def create_builtin(config,name,folder,minimum):
-    base,root,row=builtin_info(config)
-    if capacity(Path(config['data']))['free']<minimum:raise ValueError('Not enough free space on built-in storage')
-    directory(base)
-    id=path_id({'kind':'builtin','uuid':row['uuid'],'folder':folder})
-    s=layout()
-    if id in s['volumes']:raise ValueError('Choose a new folder name')
-    source=base/id
-    source.mkdir(mode=0o700) # exclusive: never adopt or overwrite an existing directory
-    v={'id':id,'kind':'builtin','uuid':row['uuid'],'identity':{'filesystem':row['fstype'],'uuid':row['uuid']},
-       'fsroot':str(root/id),'label':name,'folder':folder}
+def allocation_backing(config,v,mount=True):
+    parent=v.get('backing')
+    if parent=='builtin':
+        base,_,row=builtin_info(config)
+        if row['uuid']!=v['backing_uuid']:raise ValueError('Built-in filesystem changed')
+    else:
+        backing=layout()['volumes'].get(parent)
+        if not backing or backing.get('kind') in ('allocated','builtin') or backing['uuid']!=v['backing_uuid']:
+            raise ValueError('Allocation backing drive missing or changed')
+        base=(mount_volume(config,backing) if mount else volume_mount(backing)) / '.jobbi-storage-allocations'
+        if not mount and not mount_matches(volume_mount(backing),backing,verified_volume(config,backing)):raise ValueError('Backing drive unavailable')
+    if base.resolve()!=base:raise ValueError('Unsafe allocation directory')
+    if mount:directory(base)
+    else:
+        st=base.lstat()
+        if not stat.S_ISDIR(st.st_mode) or st.st_uid!=0 or st.st_mode&0o022:raise ValueError('Unsafe allocation directory')
+    return base
+
+def allocation_file(config,v,mount=True):
+    if not ID.fullmatch(v['id']) or type(v.get('allocated')) is not int or v['allocated']<10**9:raise ValueError('Invalid allocation identity')
+    path=allocation_backing(config,v,mount)/(v['id']+'.ext4')
+    st=path.lstat()
+    if not stat.S_ISREG(st.st_mode) or st.st_uid!=0 or st.st_nlink!=1 or st.st_mode&0o077 or st.st_size!=v['allocated'] or st.st_blocks*512<st.st_size:
+        raise ValueError('Allocated volume file missing, resized or not fully reserved')
+    return path
+
+def allocation_matches(p,v,path):
+    row=mounted_row(p)
+    if not row or row.get('uuid')!=v['uuid'] or row.get('fstype')!='ext4' or row.get('fsroot')!='/' or not {'rw','nodev','nosuid'}<=set(row['options'].split(',')):return False
+    # Verify the actual kernel loop device is backed by our exact private file.
+    mm=row.get('maj:min','')
+    if not re.fullmatch(r'[0-9]+:[0-9]+',mm):return False
+    sysdev=Path('/sys/dev/block')/mm
     try:
+        backing=Path((sysdev/'loop/backing_file').read_text().strip())
+        return backing.samefile(path) and int((sysdev/'loop/offset').read_text())==0 and int((sysdev/'size').read_text())*512==v['allocated']
+    except (OSError,ValueError):return False
+
+def create_allocation(config,backing,name,folder,size):
+    s=layout()
+    if backing=='builtin':
+        base,_,row=builtin_info(config);uuid_=row['uuid'];capacity_path=Path(config['data'])
+    else:
+        if backing not in s['volumes']:
+            selected(config,backing,'can_attach');attach(config,backing);s=layout()
+        disk=s['volumes'].get(backing)
+        if not disk or disk.get('kind') in ('allocated','builtin'):raise ValueError('Select a physical backing drive')
+        capacity_path=mount_volume(config,disk);base=capacity_path/'.jobbi-storage-allocations';uuid_=disk['uuid']
+    # Reserve all bytes up front; leave headroom for host metadata and logs.
+    if capacity(capacity_path)['free']<size+max(128*1024**2,size//100):
+        raise ValueError('Not enough free space to reserve this volume and filesystem headroom')
+    directory(base)
+    id=path_id({'kind':'allocated','backing':backing,'uuid':uuid_,'folder':folder})
+    if id in s['volumes']:raise ValueError('Choose a new folder name')
+    v={'id':id,'kind':'allocated','backing':backing,'backing_uuid':uuid_,'uuid':str(uuid.uuid4()),
+       'identity':{'filesystem':'ext4'},'allocated':size,'label':name,'folder':folder}
+    path=base/(id+'.ext4')
+    fd=os.open(path,os.O_CREAT|os.O_EXCL|os.O_RDWR|os.O_NOFOLLOW,0o600)
+    try:
+        os.posix_fallocate(fd,0,size);os.fsync(fd)
+    except BaseException:
+        os.close(fd);path.unlink();raise
+    else:os.close(fd)
+    # mkfs targets ONLY the freshly reserved regular file, never a block device.
+    try:
+        allocation_file(config,v)
+        run('/usr/sbin/mkfs.ext4','-F','-m','0','-U',v['uuid'],'-E','nodiscard,lazy_itable_init=0,lazy_journal_init=0',str(path),timeout=1800)
         mount_volume(config,v)
         s['volumes'][id]=v;save_layout(s)
-    except (OSError,ValueError,subprocess.SubprocessError):
-        # Never remove a directory that may now contain data. A partial mount is
-        # left for inspection if its identity cannot be proven.
-        p=volume_mount(v)
-        if builtin_matches(p,v,source):run('/usr/bin/umount',str(p))
+    except BaseException:
+        # Retain an uncertain filesystem for root inspection; never discard
+        # anything already mounted or registered.
+        if not mounted_row(volume_mount(v)) and id not in layout()['volumes']:
+            path.unlink(missing_ok=True)
         raise
     return {'accepted':True,'volume':id,'path':str(volume_data_root(v))}
 
 def mount_volume(config,v):
     p=volume_mount(v)
+    if v.get('kind')=='allocated':
+        path=allocation_file(config,v)
+        if not mounted_row(p):
+            directory(p)
+            if p.stat().st_mode&0o077 or any(p.iterdir()):raise ValueError('Unmounted target is not empty and private')
+            run('/usr/bin/mount','-t','ext4','-o','loop,rw,nodev,nosuid',str(path),str(p))
+        if not allocation_matches(p,v,path):
+            run('/usr/bin/udevadm','settle','--timeout=10',timeout=15)
+            if not allocation_matches(p,v,path):raise ValueError('Allocated volume mount identity mismatch')
+        directory(p/'JobbiSoft-data');directory(volume_data_root(v))
+        return p
     if v.get('kind')=='builtin':
         source=builtin_source(config,v)
         if not mounted_row(p):
@@ -331,31 +406,14 @@ def attach(config,id):
     save_layout(s)
     mount_volume(config,v)
 def create_volume(config,q):
-    # Adopt a supported, unmounted filesystem; never format existing data here.
-    # The requested folder is within the broker-managed mount, never a host path.
-    name,folder,minimum=volume_parameters(q)
-    if q['id']=='builtin':return create_builtin(config,name,folder,minimum)
-    d=selected(config,q['id'],'can_attach')
-    if d['identity']['size']<minimum:raise ValueError('Selected device is smaller than the requested free capacity')
-    attach(config,q['id'])
-    s=layout();v=s['volumes'][q['id']]
-    try:
-        mount=mount_volume(config,v)
-        if capacity(mount)['free']<minimum:raise ValueError('Not enough free space on this volume')
-        new={**v,'label':name,'folder':folder}
-        destination=volume_data_root(new)
-        if destination.exists() or destination.is_symlink():raise ValueError('Choose a new folder; existing files were left untouched')
-        directory(destination)
-        s['volumes'][q['id']]=new;save_layout(s)
-    except (OSError,ValueError,subprocess.SubprocessError):
-        detach(config,q['id'],True)
-        raise
-    return {'accepted':True,'volume':q['id'],'path':str(destination)}
+    name,folder,size=volume_parameters(q)
+    return create_allocation(config,q['id'],name,folder,size)
 
 def detach(config,id,confirm):
     s=layout();v=s['volumes'].get(id)
     if not v or confirm is not True:raise ValueError('Select an attached volume')
-    if v.get('kind')=='builtin':raise ValueError('Built-in storage cannot be ejected')
+    if v.get('kind') in ('builtin','allocated'):raise ValueError('Named volume data is retained; it cannot be ejected directly')
+    if any(x.get('backing')==id for x in s['volumes'].values()):raise ValueError('Backing drive contains allocated volumes')
     if any(x['volume']==id for x in s['bindings'].values()):raise ValueError('Move assigned services elsewhere before ejecting')
     if any(x['volume']==id for x in s['retained'].values()):raise ValueError('Release retained copies after a verified backup before ejecting')
     p=volume_mount(v)
@@ -425,12 +483,12 @@ def storage_status(config):
     volumes=[]
     for v in s['volumes'].values():
         p=volume_mount(v);row=mounted_row(p)
-        try:matched=bool(row and (builtin_matches(p,v,builtin_source(config,v)) if v.get('kind')=='builtin' else mount_matches(p,v,verified_volume(config,v))))
+        try:matched=bool(row and (allocation_matches(p,v,allocation_file(config,v,False)) if v.get('kind')=='allocated' else builtin_matches(p,v,builtin_source(config,v)) if v.get('kind')=='builtin' else mount_matches(p,v,verified_volume(config,v))))
         except (OSError,ValueError,subprocess.SubprocessError):matched=False
         try:space=capacity(p) if matched else {'total':None,'free':None,'used':None}
         except OSError:matched=False;space={'total':None,'free':None,'used':None}
         volumes.append({'id':v['id'],'label':v['label'],'uuid':v['uuid'],'filesystem':v['identity']['filesystem'],
-            'kind':v.get('kind','physical'),'connected':matched,'path':str(volume_data_root(v)),**space})
+            'kind':v.get('kind','physical'),'connected':matched,'path':str(volume_data_root(v)),**space,**({'allocated':v['allocated'],'total':v['allocated'],'used':v['allocated']-space['free'] if matched else None,'backing':v['backing']} if v.get('kind')=='allocated' else {})})
     try:
         from storage_migration import targets
         i=active(config);paths=targets(config,i)
@@ -465,7 +523,7 @@ def enqueue(config,q):
             d=selected(config,q['id'],'can_format')
             if q['confirm']!='ERASE '+d['id'][-8:]:raise ValueError('Enter the exact erase confirmation')
         save_job(j)
-        start_worker()
+    start_worker()
 def start_worker():
     run('/usr/bin/systemctl','start','--no-block','jobbi-storage-task.service')
 def response(config,q):
@@ -506,7 +564,7 @@ def response(config,q):
             if j['phase']=='review' and j.get('resume_phase') in ('queued','copying','switching','restart'):
                 j['phase']=j.pop('resume_phase');save_job(j)
             if j['phase'] not in PENDING or j['phase']=='formatting':raise ValueError('No resumable storage job; inspect interrupted format manually')
-            start_worker()
+        start_worker()
         return {'accepted':True}
     if q.get('operation')=='create-volume' and set(q)=={'operation','id','label','folder','minimum_gb','confirm'} and q['confirm'] is True:
         with locked():
@@ -526,7 +584,14 @@ def response(config,q):
         enqueue(config,q);return {'accepted':True}
     raise ValueError('Unsupported storage request')
 def work(config):
-    with locked():
+    for attempt in range(6):
+        try:return work_once(config)
+        except StorageBusy:
+            if attempt==5:raise
+            time.sleep(5)
+
+def work_once(config):
+    with locked(wait=120):
         j=job()
         if j['phase'] not in PENDING:return
         try:
@@ -544,6 +609,11 @@ def work(config):
                 result=release_retained(config,j)
             else:raise ValueError('Unknown storage job')
             save_job({**j,'phase':'complete','message':result.get('message','Complete')})
+        except StorageBusy:
+            # Lock contention is not a failed migration. Preserve the exact
+            # journal and retry without changing files or claiming completion.
+            j['message']='Waiting for another maintenance operation to finish.';save_job(j)
+            raise
         except (OSError,ValueError,KeyError,subprocess.SubprocessError) as exc:
             phase=j['phase']
             message=str(exc)[:400] if isinstance(exc,ValueError) else 'Command failed; check storage and retry'

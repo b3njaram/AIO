@@ -351,3 +351,16 @@ body{font-family:var(--tblr-font-sans-serif);font-size:14px;background:var(--bg)
 .owner-workspace .diagnostics-card[open] summary{margin-bottom:12px}
 .owner-workspace .management-grid>.management-card:has(#serviceCatalogRefresh){grid-column:1/-1}
 .owner-workspace .management-grid{align-items:start}
+
+/* Update activity uses the current theme's existing panel and text colors. */
+.update-activity{border:1px solid currentColor;border-color:var(--line,#64748b55);border-radius:12px;padding:18px;margin:14px 0;background:var(--panel,transparent)}
+.update-activity[hidden],.update-spinner[hidden]{display:none}
+.update-activity-heading{display:flex;align-items:center;gap:14px}
+.update-activity-heading h3,.update-activity-heading p{margin:0 0 5px}
+.update-spinner{width:26px;height:26px;flex:none;border:3px solid currentColor;border-right-color:transparent;border-bottom-color:transparent;border-radius:50%;animation:update-spin .9s linear infinite}
+@keyframes update-spin{to{transform:rotate(360deg)}}
+.update-service-rows{display:grid;gap:6px;margin-top:10px}
+.update-service-row{display:grid;grid-template-columns:34px minmax(0,1fr) auto;align-items:center;gap:10px;padding:8px 0;border-top:1px solid var(--line,#64748b55)}
+.update-service-row [data-stage=complete],.update-service-row [data-stage=current]{color:var(--success,#16834b)}
+.update-service-row [data-stage=failed],.update-service-row [data-stage=review]{color:var(--danger,#d65f55)}
+@media(prefers-reduced-motion:reduce){.update-spinner{animation:none}}

@@ -1,0 +1,66 @@
+name: Qualify and publish stable application updates
+on:
+  schedule:
+    - cron: '17 6 * * *'
+  workflow_dispatch:
+  push:
+    branches: [build/jobbi-home-mobile-4-1-iso]
+    paths:
+      - '.github/workflows/automatic-app-release.yml'
+      - 'scripts/automatic-app-release.py'
+permissions:
+  contents: write
+  packages: write
+concurrency:
+  group: jobbi-stable-app-publication
+  cancel-in-progress: false
+jobs:
+  stable:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 180
+    env:
+      GH_TOKEN: ${{ github.token }}
+      COMPOSE_PARALLEL_LIMIT: '1'
+      COMPOSE_BAKE: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: build/jobbi-home-mobile-4-1-iso
+          fetch-depth: 0
+      - name: Discover stable source releases and exact compatible bases
+        id: sources
+        run: python3 scripts/automatic-app-release.py "$RUNNER_TEMP/app-release"
+      - name: Compatibility, build, and immutable registry upload
+        if: steps.sources.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.sources.outputs.tag }}
+          COMPATIBLE_COMMITS: ${{ steps.sources.outputs.commits }}
+        run: |
+          set -euo pipefail
+          python3 scripts/generate-release-compatibility.py --tag "$RELEASE_TAG" --commits "$COMPATIBLE_COMMITS" --output "$RUNNER_TEMP/app-release/compatible.json"
+          printf '%s' "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          python3 scripts/build-app-release.py --tag "$RELEASE_TAG" --compatible "$RUNNER_TEMP/app-release/compatible.json" --source-pins "$RUNNER_TEMP/app-release/pins.json" --output "$RUNNER_TEMP/app-release/jobbi-update.json"
+          docker logout ghcr.io
+      - name: Verify anonymous immutable image access
+        if: steps.sources.outputs.tag != ''
+        run: |
+          set -euo pipefail
+          python3 -c 'import json,sys; print("\n".join(json.load(open(sys.argv[1]))["images"].values()))' "$RUNNER_TEMP/app-release/jobbi-update.json" > "$RUNNER_TEMP/refs"
+          while IFS= read -r ref; do docker manifest inspect "$ref" >/dev/null; done < "$RUNNER_TEMP/refs"
+      - name: Qualify real one-click application updates and rollback
+        if: steps.sources.outputs.tag != ''
+        run: python3 scripts/test-stable-app-release-pilot.py "$RUNNER_TEMP/app-release/jobbi-update.json"
+      - uses: actions/upload-artifact@v4
+        if: always() && steps.sources.outputs.tag != ''
+        with:
+          name: candidate-application-release
+          path: ${{ runner.temp }}/app-release/
+      - name: Publish qualified manifest
+        if: steps.sources.outputs.tag != ''
+        env:
+          RELEASE_TAG: ${{ steps.sources.outputs.tag }}
+        run: |
+          set -euo pipefail
+          revision="$(git rev-parse HEAD)"
+          gh release create "$RELEASE_TAG" "$RUNNER_TEMP/app-release/jobbi-update.json" "$RUNNER_TEMP/app-release/jobbi-sources.json" --draft --target "$revision" --title "$RELEASE_TAG" --notes 'Immutable application images; qualified using one-click Music and StreamHub updates, data retention, readiness and rollback on a disposable VM.'
+          gh release edit "$RELEASE_TAG" --draft=false --latest

@@ -65,7 +65,7 @@ def route(r):
             center_fixture['auto_install']=q['enabled'];payload=center_fixture
         elif q['action'] in ('update-all','update-group'):
             assert q==({'action':'update-all','consent':True} if q['action']=='update-all' else {'action':'update-group','group':'photos','consent':True})
-            update_fixture.update(state='complete');group.update(vendor_state='current',upstream_installed='v3.4.3',upstream_newer=False,last_updated=1798675200);payload=update_fixture
+            update_fixture.update(state='complete',services={'immich-server':'complete','immich-machine-learning':'complete'});group.update(vendor_state='current',upstream_installed='v3.4.3',upstream_newer=False,last_updated=1798675200);payload=update_fixture
         elif q['action']=='upstream':payload={'state':'complete'}
         else:raise AssertionError(q)
     elif action=='fleet':payload={'state':'enabled'}
@@ -150,9 +150,9 @@ def route(r):
         drive={'id':'a'*64,'device':'/dev/sdb1','label':'Media disk','identity':{'size':200000000000,'filesystem':'ext4','uuid':'fixture'},'can_attach':True,'can_format':False,'can_inspect':False,'mounts':[],'protected':False,'kind':'part'}
         created=any(c.get('action')=='storage' and c.get('request',{}).get('operation')=='create-volume' for c in calls)
         if q['operation']=='status':
-            payload={'available':True,'base':[{'kind':'data','device':1,'total':100000000000,'free':60000000000,'used':40000000000},{'kind':'docker','device':1,'total':100000000000,'free':60000000000,'used':40000000000}], 'drives':[],'builtin_destination':{'id':'builtin','free':60000000000,'filesystem':'ext4'},'volumes':[{'id':'a'*64,'label':'Media','kind':'builtin','path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media','filesystem':'ext4','connected':True,'total':200000000000,'free':150000000000,'used':50000000000}] if created else [],'groups':[{'group':'music','volumes':['default'],'paths':1}],'retained':[],'job':{'phase':'idle'}}
+            payload={'available':True,'base':[{'kind':'data','device':1,'total':100000000000,'free':60000000000,'used':40000000000},{'kind':'docker','device':1,'total':100000000000,'free':60000000000,'used':40000000000}], 'drives':[],'builtin_destination':{'id':'builtin','free':60000000000,'filesystem':'ext4'},'volumes':[{'id':'a'*64,'label':'Media','kind':'allocated','backing':'builtin','path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media','filesystem':'ext4','connected':True,'total':5000000000,'free':4500000000,'used':500000000}] if created else [],'groups':[{'group':'music','volumes':['default'],'paths':1}],'retained':[],'job':{'phase':'idle'}}
         elif q['operation']=='create-volume':
-            assert q=={'operation':'create-volume','id':'builtin','label':'Media','folder':'media','minimum_gb':50,'confirm':True}
+            assert q=={'operation':'create-volume','id':'builtin','label':'Media','folder':'media','minimum_gb':5,'confirm':True}
             payload={'accepted':True,'volume':'a'*64,'path':'/mnt/jobbi-storage/volume-'+'a'*24+'/JobbiSoft-data/media'}
         elif q['operation']=='assign':
             assert q=={'operation':'assign','groups':['music'],'volume':'a'*64,'confirm':True}
@@ -223,6 +223,12 @@ with sync_playwright() as pw:
     page.locator('#refresh').click();expect(page.locator('#updateSummary .available-update')).to_be_enabled()
     page.once('dialog',lambda d:d.accept());page.locator('#updateAll').click();expect(page.locator('#updateProgress')).to_contain_text('Update complete')
     expect(page.locator('#updateSummary .available-update')).to_have_count(0)
+    for mode in ('dark','light'):
+        page.evaluate("(mode)=>document.documentElement.dataset.theme=mode",mode)
+        expect(page.locator('#updateActivity')).to_be_visible()
+        expect(page.locator('#updateServiceRows')).to_contain_text('Immich')
+        expect(page.locator('#updateServiceRows [data-stage=complete]')).to_have_count(2)
+        expect(page.locator('#updateSpinner')).to_be_hidden()
     assert {'action':'updates','request':{'action':'update-all','consent':True}} in calls
     page.locator('#updateAdvanced summary').click()
     expect(page.locator('#appUpdateCards')).to_contain_text('Immich')
@@ -273,10 +279,10 @@ with sync_playwright() as pw:
     page.locator('#stCreateToggle').click()
     expect(page.locator('#stCreateDevice')).to_have_value('builtin')
     expect(page.locator('#stCreateDevice')).to_be_enabled()
-    page.locator('#stCreateName').fill('Media');page.locator('#stCreateFolder').fill('media');page.locator('#stCreateCapacity').fill('50')
+    page.locator('#stCreateName').fill('Media');page.locator('#stCreateFolder').fill('media');page.locator('#stCreateCapacity').fill('5')
     page.once('dialog',lambda d:d.accept());page.locator('#stCreateSubmit').click()
     expect(page.locator('#stDestination')).to_have_value('a'*64)
-    expect(page.locator('#stVolumes')).to_contain_text('150.0 GB')
+    expect(page.locator('#stVolumes')).to_contain_text('5.0 GB')
     page.once('dialog',lambda d:d.accept());page.locator('#stAssign').click()
     expect(page.locator('#stNotice')).to_contain_text('Request accepted')
     for width in (1440,768,390):

@@ -89,12 +89,11 @@ def source_versions(i, names):
         pin = pins[repo]
         latest = None
         try:
-            remote = subprocess.check_output(['git', 'ls-remote', 'https://github.com/b3njaram/'+('jobbi-music' if repo=='navidrome' else repo)+'.git', 'HEAD'],
-                                             text=True, stderr=subprocess.DEVNULL, timeout=20)
-            value = remote.strip().split()
-            if len(value) == 2 and value[1] == 'HEAD' and re.fullmatch('[a-f0-9]{40}', value[0]):
-                latest = value[0]
-        except (OSError, subprocess.SubprocessError):
+            from stable_app_sources import stable,resolve,BACKFILL,REPOSITORIES
+            rows=releases.fetch_json('https://api.github.com/repos/b3njaram/'+REPOSITORIES[repo]+'/releases?per_page=100',2097152)
+            selected=stable([rows])
+            latest=resolve(REPOSITORIES[repo],selected['tag_name']) if selected else BACKFILL[repo]
+        except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError):
             pass
         result.append({'id': repo, 'installed': pin, 'latest': latest, 'newer': bool(latest and latest != pin)})
     return result

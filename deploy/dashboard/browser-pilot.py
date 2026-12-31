@@ -1,11 +1,11 @@
 """Test the customer launcher with disposable status/config fixtures."""
 from pathlib import Path
 from playwright.sync_api import sync_playwright,expect
-import json
+import json,os
 def main():
     html=Path(__file__).with_name('index.html').read_text()
     with sync_playwright() as pw:
-        browser=pw.chromium.launch()
+        browser=pw.chromium.launch(executable_path=os.environ.get("PLAYWRIGHT_CHROMIUM_EXECUTABLE") or None)
         for width in (1280,390):
             page=browser.new_page(viewport={'width':width,'height':800},reduced_motion='reduce')
             errors=[];page.on('pageerror',lambda e:errors.append(str(e)))
@@ -79,6 +79,13 @@ def main():
             expect(page.locator('#monitoringRows')).to_contain_text('Jobbi Music')
             expect(page.locator('#monitorHistory')).to_contain_text('75%')
             expect(page.locator('#monitorHistory')).to_contain_text('21 ms')
+            for theme in ('light','dark'):
+                page.evaluate("(theme)=>document.documentElement.setAttribute('data-theme',theme)",theme)
+                live=page.locator('#monitoringRows').bounding_box();history=page.locator('#monitorHistoryCard').bounding_box();advanced=page.locator('#advancedMonitoringCard').bounding_box()
+                assert 0<=advanced['y']-live['y']-live['height']<=24,(theme,live,advanced)
+                if width==1280:assert abs(live['y']-history['y'])<=2,(theme,live,history)
+                else:assert history['y']>=advanced['y']+advanced['height']
+
             page.locator('#networkTab').click()
             expect(page.locator('#networkCards')).to_contain_text('Pi-hole')
             page.locator('#statusTab').click()

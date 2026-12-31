@@ -25,13 +25,14 @@ def compatibility(path):
 def main():
     p=argparse.ArgumentParser(description=__doc__)
     p.add_argument('--tag',required=True);p.add_argument('--compatible',type=Path,required=True);p.add_argument('--output',type=Path,required=True)
+    p.add_argument('--source-pins',type=Path)
     a=p.parse_args();version(a.tag)
     if os.environ.get('GITHUB_ACTIONS')!='true' or os.geteuid()==0:raise ValueError('Run only as non-root operator on dedicated disposable CI')
     compatible=compatibility(a.compatible)
     if out('docker','ps','-aq'):raise ValueError('Require a fresh disposable Docker host')
     with tempfile.TemporaryDirectory(prefix='jobbi-release-build-') as tmp:
         parent=Path(tmp);i=parent/'laptop-test'
-        run(sys.executable,str(ROOT/'scripts/install.py'),'--name',i.name,'--data-root',str(parent),'--apps',PROFILES,'--base-port','18080','--local-dns-port','18094','--prepare-only')
+        run(sys.executable,str(ROOT/'scripts/install.py'),'--name',i.name,'--data-root',str(parent),'--apps',PROFILES,'--base-port','18080','--local-dns-port','18094','--prepare-only',*(['--release-source-pins',str(a.source_pins.resolve())] if a.source_pins else []))
         # Build a universal music image. Both optional adapters are activated
         # only by instance-local environment flags, never by embedded credentials.
         server=i/'sources/navidrome/jobbi-music/server'
@@ -74,6 +75,7 @@ def main():
         manifest={'schema':1,'tag':a.tag,'compatible':compatible,'images':refs}
         validate_manifest(manifest,a.tag)
         a.output.write_text(json.dumps(manifest,indent=2,sort_keys=True)+'\n')
+        run(*ctl,'down','--volumes','--remove-orphans')
         print('All',len(refs),'application images published by immutable digest. Manifest ready for draft review.')
 if __name__=='__main__':main()
 

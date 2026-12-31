@@ -63,45 +63,42 @@ class DriveTests(unittest.TestCase):
             with self.assertRaises(ValueError):p.preview_entries(root,['..'])
             with self.assertRaises(OSError):p.preview_entries(root,['link'])
     def test_named_volume_parameters_and_no_format(self):
-        q={'id':'a'*64,'label':'Music','folder':'music','minimum_gb':1}
-        self.assertEqual(p.volume_parameters(q),('Music','music',10**9))
+        q={'id':'a'*64,'label':'Music','folder':'music','minimum_gb':5}
+        self.assertEqual(p.volume_parameters(q),('Music','music',5*10**9))
         for folder in ('../etc','/etc','a/b','..','', 'a space'):
             with self.assertRaises(ValueError):p.volume_parameters({**q,'folder':folder})
-        with self.assertRaises(ValueError):p.volume_parameters({**q,'minimum_gb':True})
-        with tempfile.TemporaryDirectory() as temp:
-            mounted=Path(temp)/('volume-'+'a'*24);(mounted/'JobbiSoft-data').mkdir(parents=True)
-            v={'id':q['id'],'label':'Old','uuid':'fixture','identity':{}}
-            state={'volumes':{q['id']:v},'bindings':{},'retained':{}}
-            with patch.object(p,'MOUNTS',Path(temp)),patch.object(p,'selected',return_value={'identity':{'size':2*10**9}}),patch.object(p,'attach'),patch.object(p,'layout',return_value=state),patch.object(p,'mount_volume',return_value=mounted),patch.object(p,'capacity',return_value={'free':2*10**9}),patch.object(p,'directory',side_effect=lambda path:path.mkdir()),patch.object(p,'save_layout'),patch.object(p,'format_disk') as fmt:
-                result=p.create_volume({},q)
-                self.assertEqual(result['path'],str(mounted/'JobbiSoft-data/music'))
-                self.assertEqual(state['volumes'][q['id']]['folder'],'music')
-                fmt.assert_not_called()
-    def test_builtin_destination_never_formats_and_is_registered(self):
+        for cap in (0,-1,1.5,True):
+            with self.assertRaises(ValueError):p.volume_parameters({**q,'minimum_gb':cap})
+        with patch.object(p,'create_allocation',return_value={'accepted':True}) as allocate:
+            p.create_volume({},q)
+            allocate.assert_called_once_with({},q['id'],'Music','music',5*10**9)
+    def test_builtin_allocation_only_formats_new_regular_file(self):
         with tempfile.TemporaryDirectory() as temp:
             base=Path(temp)/'.jobbi-storage-volumes';root=Path('/srv/data/.jobbi-storage-volumes')
             row={'uuid':'11111111','fstype':'ext4'}
-            q={'id':'builtin','label':'Music','folder':'music','minimum_gb':1}
-            with patch.object(p,'builtin_info',return_value=(base,root,row)),patch.object(p,'layout',return_value=self.s),patch.object(p,'capacity',return_value={'free':2*10**9}),patch.object(p,'directory',side_effect=lambda path:path.mkdir(exist_ok=True)),patch.object(p,'save_layout'),patch.object(p,'mount_volume') as mount,patch.object(p,'format_disk') as fmt:
+            q={'id':'builtin','label':'Music','folder':'music','minimum_gb':5}
+            with patch.object(p,'builtin_info',return_value=(base,root,row)),patch.object(p,'layout',return_value=self.s),patch.object(p,'capacity',return_value={'free':6*10**9}),patch.object(p,'directory',side_effect=lambda path:path.mkdir(exist_ok=True)),patch.object(p,'save_layout'),patch.object(p,'mount_volume'),patch.object(p,'allocation_file'),patch.object(p.os,'posix_fallocate') as reserve,patch.object(p,'run') as run,patch.object(p,'format_disk') as fmt:
                 result=p.create_volume({'data':temp},q)
                 v=self.s['volumes'][result['volume']]
-                self.assertEqual(v['kind'],'builtin')
-                self.assertEqual(v['fsroot'],str(root/v['id']))
-                self.assertTrue((base/v['id']).is_dir())
-                mount.assert_called_once();fmt.assert_not_called()
+                self.assertEqual(v['kind'],'allocated')
+                self.assertEqual(v['allocated'],5*10**9)
+                self.assertTrue((base/(v['id']+'.ext4')).is_file())
+                self.assertEqual(reserve.call_args.args[1:],(0,5*10**9))
+                self.assertEqual(run.call_args.args[-1],str(base/(v['id']+'.ext4')))
+                fmt.assert_not_called()
                 with self.assertRaisesRegex(ValueError,'new folder'):p.create_volume({'data':temp},q)
-                with self.assertRaisesRegex(ValueError,'free space'):p.create_volume({'data':temp},{**q,'minimum_gb':3})
-                self.assertTrue(self.choices()['/dev/sdc']['can_attach'])
+                with self.assertRaisesRegex(ValueError,'free space'):p.create_volume({'data':temp},{**q,'minimum_gb':7})
                 with self.assertRaisesRegex(ValueError,'cannot be ejected'):p.detach({},v['id'],True)
-
-    def test_existing_folder_rejected_and_preserved(self):
-        q={'id':'a'*64,'label':'Music','folder':'music','minimum_gb':0}
+    def test_existing_allocation_file_never_overwritten(self):
         with tempfile.TemporaryDirectory() as temp:
-            mounted=Path(temp)/('volume-'+'a'*24);folder=mounted/'JobbiSoft-data/music';folder.mkdir(parents=True);(folder/'existing').write_text('preserve')
-            v={'id':q['id'],'label':'Old','uuid':'fixture','identity':{}}
-            with patch.object(p,'MOUNTS',Path(temp)),patch.object(p,'selected',return_value={'identity':{'size':2*10**9}}),patch.object(p,'attach'),patch.object(p,'layout',return_value={'volumes':{q['id']:v}}),patch.object(p,'mount_volume',return_value=mounted),patch.object(p,'capacity',return_value={'free':2*10**9}),patch.object(p,'detach') as detach:
-                with self.assertRaisesRegex(ValueError,'existing files'):p.create_volume({},q)
-                self.assertEqual((folder/'existing').read_text(),'preserve');detach.assert_called_once()
+            base=Path(temp)/'.jobbi-storage-volumes';base.mkdir()
+            q={'id':'builtin','label':'Music','folder':'music','minimum_gb':5}
+            row={'uuid':'11111111','fstype':'ext4'}
+            ident=p.path_id({'kind':'allocated','backing':'builtin','uuid':row['uuid'],'folder':'music'})
+            existing=base/(ident+'.ext4');existing.write_text('preserve')
+            with patch.object(p,'builtin_info',return_value=(base,Path('/data'),row)),patch.object(p,'layout',return_value=self.s),patch.object(p,'capacity',return_value={'free':6*10**9}),patch.object(p,'directory'),patch.object(p,'run') as run:
+                with self.assertRaises(FileExistsError):p.create_volume({'data':temp},q)
+                self.assertEqual(existing.read_text(),'preserve');run.assert_not_called()
 class MigrationTests(unittest.TestCase):
     def test_real_copy_hash_and_original_retained(self):
         with tempfile.TemporaryDirectory() as temp:

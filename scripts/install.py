@@ -77,10 +77,16 @@ def main():
     p.add_argument('--tz',default='Etc/UTC')
     p.add_argument('--offline-bundle',type=Path,help='Matching trusted private application bundle; host prerequisites must already exist')
     p.add_argument('--prepare-only',action='store_true')
+    p.add_argument('--release-source-pins',type=Path,help='CI-only stable source release build')
     p.add_argument('--resume-prepared',action='store_true',help='Resume the same online release before any project resources exist')
     p.add_argument('--allow-private-bootstrap',action='store_true',help='Explicitly permit first-run setup on a trusted private network')
     p.add_argument('--local-dns-port',type=int,help='Loopback-only DNS pilot on an unprivileged port')
     a=p.parse_args()
+    pins=PINS
+    if a.release_source_pins:
+        if os.environ.get('GITHUB_ACTIONS')!='true' or not a.prepare_only or a.offline_bundle or a.resume_prepared:p.error('Release source override is for fresh CI builds only')
+        pins=json.loads(a.release_source_pins.read_text())
+        if set(pins)!=set(PINS) or any(not isinstance(v,str) or not re.fullmatch('[a-f0-9]{40}',v) for v in pins.values()):p.error('Exact source commit pins required')
     if not re.fullmatch(r'[a-z0-9][a-z0-9-]{0,35}',a.name): p.error('Invalid name')
     if not re.fullmatch(r'[A-Za-z0-9_.-]{1,48}',a.music_admin): p.error('Invalid admin name')
     if not re.fullmatch(r'[A-Za-z0-9_+/-]+',a.tz): p.error('Invalid timezone')
@@ -124,7 +130,7 @@ def main():
         reserve(a.bind,a.local_dns_port or 53)
         reserve(a.bind,a.local_dns_port or 53,socket.SOCK_DGRAM)
     bundle=None
-    release={'aio_commit':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),'customer_patch_version':VERSION,'source_pins':{k:v for k,v in PINS.items() if ('music' if k=='navidrome' else 'movies') in apps}}
+    release={'aio_commit':subprocess.check_output(['git','-C',str(ROOT),'rev-parse','HEAD'],text=True).strip(),'customer_patch_version':VERSION,'source_pins':{k:v for k,v in pins.items() if ('music' if k=='navidrome' else 'movies') in apps}}
     if a.resume_prepared:
         expected={'COMPOSE_PROJECT_NAME':project,'COMPOSE_PROFILES':','.join(sorted(apps-{'remote'})),
                   'INSTANCE_DIR':str(instance),'BIND_IP':a.bind,'TZ':a.tz,'OWNER_UID':str(os.getuid()),
@@ -175,8 +181,9 @@ def main():
                 else:
                     run('git','init',str(target))
                     run('git','-C',str(target),'remote','add','origin','https://github.com/b3njaram/'+('jobbi-music' if repo=='navidrome' else repo)+'.git')
-                    run_network(['git','-C',str(target),'fetch','--depth=1','origin',PINS[repo]],phase='fetching '+repo,on_retry=lambda msg:progress(instance,msg))
+                    run_network(['git','-C',str(target),'fetch','--depth=1','origin',pins[repo]],phase='fetching '+repo,on_retry=lambda msg:progress(instance,msg))
                     run('git','-C',str(target),'checkout','--detach','FETCH_HEAD')
+                    if subprocess.check_output(['git','-C',str(target),'rev-parse','HEAD'],text=True).strip()!=pins[repo]:raise ValueError('Source commit mismatch')
                 apply(instance,repo)
             finally:
                 os.umask(old_umask)

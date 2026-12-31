@@ -30,7 +30,7 @@ def guard(instance):
             raise ValueError('Assigned application storage missing or changed')
 def independent(path):
     s=state()
-    physical=[v for v in s['volumes'] if v.get('kind')!='builtin']
+    physical=[v for v in s['volumes'] if v.get('kind') not in ('builtin','allocated')]
     if not physical:return
     from storage_manager import topology,source_for,ancestry
     n=topology();source=source_for(path)

@@ -1,9 +1,10 @@
 """Journaled cold copy, bind mounts and exact restart of an appliance project."""
-import contextlib, fcntl, hashlib, json, os, re, shutil, stat, subprocess
+import contextlib, fcntl, hashlib, json, os, re, shutil, stat, subprocess, time, urllib.request
 from pathlib import Path
 import storage_pool as p
 from service_disabled import ALL_GROUPS
-from production_cutover import snapshot
+from production_cutover import snapshot, ctl, out
+from active_instance import env
 from active_instance import resolve
 from restore import verified_archives,metadata
 from backup_mount import mount_identity
@@ -162,27 +163,104 @@ def maintenance_locks(config,i):
             st=os.fstat(fd)
             if not stat.S_ISREG(st.st_mode) or st.st_nlink!=1 or st.st_uid not in (config['uid'],0):raise ValueError('Unexpected maintenance lock')
             if st.st_uid==0:os.fchown(fd,config['uid'],config['gid'])
-            fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB)
+            deadline=time.monotonic()+180
+            while True:
+                try:fcntl.flock(fd,fcntl.LOCK_EX|fcntl.LOCK_NB);break
+                except BlockingIOError:
+                    if time.monotonic()>=deadline:raise p.StorageBusy('Maintenance is busy; waiting without changing files.')
+                    time.sleep(.5)
         yield
+def affected_rows(i,items):
+    groups={g for t in items for g in t['groups']}
+    affected=set().union(*(ALL_GROUPS[g] for g in groups))
+    # Include any other live consumers of the exact mounted paths, and
+    # dependent services. Refuse unexpected host/launcher consumers.
+    rows=snapshot(i)
+    destinations=[Path(t['target']) for t in items]
+    for r in rows:
+        mounts=json.loads(p.output('docker','inspect','--format','{{json .Mounts}}',r['id']))
+        for m in mounts:
+            if not m.get('Source'):continue
+            source=Path(m['Source'])
+            if any(source==t or source in t.parents or t in source.parents for t in destinations):
+                affected.add(r['service'])
+    specs=json.loads(out(ctl(i,'config','--format','json')))['services']
+    while True:
+        more={k for k,v in specs.items() if set(v.get('depends_on',{}))&affected}
+        if more<=affected:break
+        affected|=more
+    if 'dashboard' in affected:
+        raise ValueError('Selected paths are shared with the appliance control plane')
+    # Start dependencies before consumers; stop in reverse order.
+    chosen={x['service']:x for x in rows if x['service'] in affected}
+    ordered=[]
+    while chosen:
+        ready=sorted(k for k in chosen if not set(specs.get(k,{}).get('depends_on',{}))&chosen.keys())
+        if not ready:raise ValueError('Unexpected dependency cycle')
+        for k in ready:ordered.append(chosen.pop(k))
+    return ordered
+
 def same_rows(i,rows):
-    current=snapshot(i)
-    if {(x['id'],x['service']) for x in current}!={(x['id'],x['service']) for x in rows}:raise ValueError('Project containers changed during storage migration')
+    expected={(x['id'],x['service']) for x in rows}
+    selected={x['service'] for x in rows};current=[x for x in snapshot(i) if x['service'] in selected]
+    if {(x['id'],x['service']) for x in current}!=expected:raise ValueError('Project containers changed during storage migration')
     return current
 def stop_rows(i,rows):
-    current=same_rows(i,rows)
-    for x in current:p.run('docker','update','--restart','no',x['id'])
-    for x in current:
-        if x['running']:p.run('docker','stop','--time','30',x['id'],timeout=180)
+    current={x['id']:x for x in same_rows(i,rows)}
+    for x in rows:p.run('docker','update','--restart','no',x['id'])
+    for x in reversed(rows):
+        if current[x['id']]['running']:p.run('docker','stop','--time','30',x['id'],timeout=180)
     if any(x['running'] for x in same_rows(i,rows)):raise ValueError('An application is still running')
 def restart_rows(i,rows):
     current=same_rows(i,rows)
     if any(x['running'] and not next(y['running'] for y in rows if y['id']==x['id']) for x in current):
         raise ValueError('An originally stopped service started; review')
-    for x in sorted(rows,key=lambda x:0 if x['service'].endswith(('-db','-redis')) else 1):
+    for x in rows:
         if x['running']:p.run('docker','start',x['id'],timeout=180)
     for x in rows:p.run('docker','update','--restart',x['restart'],x['id'])
     if any(x['running']!=next(y['running'] for y in rows if y['id']==x['id']) for x in same_rows(i,rows)):
         raise ValueError('Original service set did not restart')
+
+def validate_capacity(config,j):
+    s=p.layout();required={}
+    for t in j['items']:
+        source=Path(t['target'])
+        size=int(p.output('/usr/bin/du','-s','-x','--apparent-size','--block-size=1','--',str(source),timeout=1800).split()[0])
+        if t['volume']=='default':
+            root=roots(config)[1] if roots(config)[1] in source.parents else roots(config)[0]
+        else:root=p.mount_volume(config,s['volumes'][t['volume']])
+        key=root.stat().st_dev
+        req=required.setdefault(key,[root,0]);req[1]+=size+max(8*1024**2,size//100)
+    for root,size in required.values():
+        if p.capacity(root)['free']<size:raise ValueError('Destination capacity is too small for the verified copy; original data retained')
+
+def verify_restarted(config,i,j):
+    s=p.layout()
+    for t in j['items']:
+        if t['volume']!='default':bind(config,s,s['bindings'][t['key']])
+        elif p.mounted_row(Path(t['target'])):raise ValueError('Unexpected mount after migration')
+    expected={x['id']:x for x in j['rows']}
+    groups={g for t in j['items'] for g in t['groups']}
+    # Launcher probes are scoped to moved running applications. The launcher
+    # itself remains reachable throughout the transaction.
+    groups={g for g in groups if any(x['running'] and x['service'] in ALL_GROUPS[g] for x in expected.values())}
+    ids=groups|({'navidrome'} if 'music' in groups else set())
+    port=int(env(i)['DASH_PORT'])
+    if not 1024<=port<=65535:raise ValueError('Invalid dashboard port')
+    opener=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+    deadline=time.monotonic()+300
+    while time.monotonic()<deadline:
+        current=same_rows(i,j['rows'])
+        healthy=all(x['running']==expected[x['id']]['running'] and (not x['running'] or x['health'] in ('healthy','none')) for x in current)
+        try:
+            with opener.open('http://127.0.0.1:'+str(port)+'/api/status',timeout=10) as response:
+                apps=json.loads(response.read(1024*1024))['apps']
+            checked={x['id']:x['state'] for x in apps if x['id'] in ids}
+            if healthy and all(checked.get(g)=='reachable' for g in ids if g not in ('soulseek','invidious')) and all(state=='reachable' for state in checked.values()):return
+        except (OSError,ValueError,KeyError,TypeError):pass
+        time.sleep(3)
+    raise ValueError('Services restarted but readiness is not verified. Original copies retained; review or resume.')
+
 def prepare(config,j):
     s=p.layout()
     for t in j['items']:
@@ -250,14 +328,28 @@ def execute(config,j):
             current=targets(config,i)
             if any(current.get(t['key'])!={k:t[k] for k in ('key','project','target','name','groups')} for t in j['items']):
                 raise ValueError('Service storage changed; refresh plan')
-            j['rows']=snapshot(i);j['phase']='copying';j['message']='Stopping apps and copying storage; originals retained.';p.save_job(j)
+            validate_capacity(config,j)
+            j['rows']=affected_rows(i,j['items'])
+            if not j['rows']:raise ValueError('No affected services found')
+            # Upgrade the paired-LAN proxy before disrupting any app.
+            import importlib.util
+            spec=importlib.util.spec_from_file_location('gateway',p.ROOT/'scripts/pilot-lan-gateway.py')
+            gateway=importlib.util.module_from_spec(spec);spec.loader.exec_module(gateway)
+            gateway.ensure_maintenance()
+            j['phase']='copying';j['message']='Copying selected application data; originals retained.';p.save_job(j)
         if j['phase']=='copying':
-            stop_rows(i,j['rows']);prepare(config,j)
+            stop_rows(i,j['rows'])
+            try:prepare(config,j)
+            except BaseException:
+                if j['phase']=='copying':restart_rows(i,j['rows'])
+                raise
         if j['phase']=='switching':
             stop_rows(i,j['rows']);switch(config,j)
         if j['phase']=='restart':
             restart_rows(i,j['rows'])
-            return {'message':'Storage assigned. Original copies retained until you release them.'}
+            j['message']='Verifying mount identity and application readiness.';p.save_job(j)
+            verify_restarted(config,i,j)
+            return {'message':'Storage assigned and services verified. Original copies retained until you release them.'}
         raise ValueError('Unexpected storage transaction phase')
 def cancel_copy(config,j):
     i=p.active(config)
